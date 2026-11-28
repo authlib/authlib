@@ -525,6 +525,68 @@ Fixed
   not the ``sub`` of the ID token returned by ``authorize_access_token``, per
   OpenID Connect Core §5.3.2. :issue:`1043`
 
+.. _changelog-1.9.10:
+
+Version 1.9.10 — 2026-11-19
+---------------------------
+
+Security
+~~~~~~~~
+
+- The client registration endpoint rejects a ``jwks`` that contains a private
+  key. A crafted RSA private key could use tens of seconds of CPU at import.
+  `GHSA-7wgf-r6fq-5h3c <https://github.com/authlib/authlib/security/advisories/GHSA-7wgf-r6fq-5h3c>`_
+
+.. _changelog-1.9.9:
+
+Version 1.9.9 — 2026-11-17
+--------------------------
+
+Security
+~~~~~~~~
+
+- A confidential client can no longer authenticate with its ``client_id``
+  only on the revocation, introspection and device authorization endpoints.
+  These endpoints accepted the ``none`` method from any client. This affected
+  the revocation and introspection endpoints when ``none`` was in their
+  ``CLIENT_AUTH_METHODS``, and the device authorization endpoint by default.
+  A confidential client whose method is missing from ``CLIENT_AUTH_METHODS``
+  now gets an ``invalid_client`` error on these endpoints. Add its method to
+  ``CLIENT_AUTH_METHODS``.
+  `GHSA-xjwv-fw68-2chh <https://github.com/authlib/authlib/security/advisories/GHSA-xjwv-fw68-2chh>`_
+
+.. _changelog-1.9.8:
+
+Version 1.9.8 — 2026-11-16
+--------------------------
+
+Security
+~~~~~~~~
+
+- The OAuth 1.0 server rejects HMAC-SHA1 and PLAINTEXT signatures from a
+  client without a client secret. Anyone could compute these signatures, and
+  impersonate a client registered with an RSA key only.
+  `GHSA-4gjv-v7fq-ghfp <https://github.com/authlib/authlib/security/advisories/GHSA-4gjv-v7fq-ghfp>`_
+- ``JsonWebEncryption`` rejects a JWE in ECDH-1PU key wrapping mode whose
+  ``enc`` is not AES_CBC_HMAC_SHA2 on decryption, as it already did on
+  encryption. A recipient could forge messages that other recipients accepted
+  as sent by the original sender.
+  `GHSA-5mqf-4prf-9r2m <https://github.com/authlib/authlib/security/advisories/GHSA-5mqf-4prf-9r2m>`_
+
+.. _changelog-1.9.7:
+
+Version 1.9.7 — 2026-11-15
+--------------------------
+
+Security
+~~~~~~~~
+
+- ``JsonWebEncryption.deserialize_json()`` rejects a JWE JSON Serialization
+  with more than 16 recipients. Set ``JsonWebEncryption.MAX_RECIPIENTS`` to
+  change the limit. A message with many recipients used to cost one
+  private-key operation per recipient.
+  `GHSA-8cj9-p42v-64gg <https://github.com/authlib/authlib/security/advisories/GHSA-8cj9-p42v-64gg>`_
+
 .. _changelog-1.9.6:
 
 Version 1.9.6 — 2026-11-14

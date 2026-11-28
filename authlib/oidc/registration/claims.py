@@ -1,8 +1,36 @@
+import math
+from urllib.parse import urlparse
+
 from joserfc.errors import InvalidClaimError
 
 from authlib.common.security import is_secure_transport
 from authlib.common.urls import is_valid_url
 from authlib.oauth2.claims import BaseClaims
+
+_SIGNING_ALG_CLAIMS = [
+    "id_token_signed_response_alg",
+    "userinfo_signed_response_alg",
+    "request_object_signing_alg",
+]
+
+_ENCRYPTION_ALG_CLAIMS = [
+    "id_token_encrypted_response_alg",
+    "userinfo_encrypted_response_alg",
+    "request_object_encryption_alg",
+]
+
+_SYMMETRIC_ENCRYPTION_ALGS = {
+    "dir",
+    "A128KW",
+    "A192KW",
+    "A256KW",
+    "A128GCMKW",
+    "A192GCMKW",
+    "A256GCMKW",
+    "PBES2-HS256+A128KW",
+    "PBES2-HS384+A192KW",
+    "PBES2-HS512+A256KW",
+}
 
 
 class ClientMetadataClaims(BaseClaims):
@@ -75,6 +103,30 @@ class ClientMetadataClaims(BaseClaims):
         for uri in uris:
             if uri and not is_valid_url(uri):
                 raise InvalidClaimError(key)
+
+    @classmethod
+    def needs_client_secret(cls, client_metadata):
+        """Return ``True`` when a client uses a symmetric algorithm, whose key
+        comes from its ``client_secret``. Otherwise, return ``None`` to leave
+        the decision to the other claims classes.
+        """
+        # Per OpenID Connect Core §10.1, HMAC signatures use the client_secret
+        # as the key.
+        if any(
+            str(client_metadata.get(claim, "")).startswith("HS")
+            for claim in _SIGNING_ALG_CLAIMS
+        ):
+            return True
+
+        # Per OpenID Connect Core §10.2, symmetric encryption keys are derived
+        # from the client_secret.
+        if any(
+            client_metadata.get(claim) in _SYMMETRIC_ENCRYPTION_ALGS
+            for claim in _ENCRYPTION_ALG_CLAIMS
+        ):
+            return True
+
+        return None
 
     @classmethod
     def get_claims_options(cls, metadata):
@@ -165,6 +217,15 @@ class ClientMetadataClaims(BaseClaims):
         The subject_types_supported discovery parameter contains a list of the supported
         subject_type values for the OP. Valid types include pairwise and public.
         """
+        if self.get("subject_type") != "pairwise" or self.get("sector_identifier_uri"):
+            return
+
+        # Per OpenID Connect Core §8.1, if there are multiple hostnames in the
+        # registered redirect_uris, the Client MUST register a
+        # sector_identifier_uri.
+        redirect_uris = self.get("redirect_uris") or []
+        if len({urlparse(uri).hostname for uri in redirect_uris}) > 1:
+            raise InvalidClaimError("sector_identifier_uri")
 
     def validate_id_token_signed_response_alg(self):
         """JWS alg algorithm [JWA] REQUIRED for signing the ID Token issued to this
@@ -252,6 +313,12 @@ class ClientMetadataClaims(BaseClaims):
         request parameter overrides this default value. If omitted, no default Maximum
         Authentication Age is specified.
         """
+        value = self.get("default_max_age")
+        if value is None:
+            return
+
+        if not math.isfinite(value) or value < 0:
+            raise InvalidClaimError("default_max_age")
 
     def validate_require_auth_time(self):
         """Boolean value specifying whether the auth_time Claim in the ID Token is

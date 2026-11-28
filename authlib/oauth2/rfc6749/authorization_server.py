@@ -9,6 +9,7 @@ from authlib.deprecate import deprecate_missing_arguments
 from .authenticate_client import ClientAuthentication
 from .endpoint import Endpoint
 from .endpoint import EndpointRequest
+from .errors import InvalidRequestError
 from .errors import InvalidScopeError
 from .errors import OAuth2Error
 from .errors import UnsupportedGrantTypeError
@@ -305,9 +306,15 @@ class AuthorizationServer(Hookable):
                 else:
                     redirect_uri = client.get_default_redirect_uri()
 
+        response_type = request.payload.response_type
+        if not response_type:
+            raise InvalidRequestError(
+                "Missing 'response_type' parameter.", redirect_uri=redirect_uri
+            )
+
         raise UnsupportedResponseTypeError(
-            f"The response type '{request.payload.response_type}' is not supported by the server.",
-            request.payload.response_type,
+            response_type,
+            description=f"The response type '{response_type}' is not supported by the server.",
             redirect_uri=redirect_uri,
         )
 
@@ -451,16 +458,17 @@ class AuthorizationServer(Hookable):
 
         # Otherwise, validate and respond (existing behavior)
         for endpoint in endpoints:
+            endpoint_request = request
             try:
-                request = endpoint.create_endpoint_request(request)
-                result = endpoint(request)
+                endpoint_request = endpoint.create_endpoint_request(request)
+                result = endpoint(endpoint_request)
                 if result is None:
                     return None
                 return self._send_response(result)
             except ContinueIteration:
                 continue
             except OAuth2Error as error:
-                return self.handle_error_response(request, error)
+                return self.handle_error_response(endpoint_request, error)
 
     def create_authorization_response(self, request=None, grant_user=None, grant=None):
         """Validate authorization request and create authorization response.

@@ -168,6 +168,32 @@ def test_request_parameter_get(test_client, server):
     assert rv.data == b"login"
 
 
+@ignore_alg_none_warning
+def test_client_without_keys(test_client, server):
+    """A client without keys can send unsigned request objects only."""
+    extension = register_request_object_extension(server)
+    extension.resolve_client_public_key = lambda client: None
+    payload = {"response_type": "code", "client_id": "client-id"}
+
+    request_obj = jwt.encode({"alg": "none"}, payload, None, algorithms=["none"])
+    rv = test_client.get(
+        add_params_to_uri(
+            authorize_url, {"client_id": "client-id", "request": request_obj}
+        )
+    )
+    assert rv.data == b"login"
+
+    request_obj = jwt.encode(
+        {"alg": "RS256"}, payload, jwk.import_key(read_file_path("jwk_private.json"))
+    )
+    rv = test_client.get(
+        add_params_to_uri(
+            authorize_url, {"client_id": "client-id", "request": request_obj}
+        )
+    )
+    assert rv.json["error"] == "invalid_request_object"
+
+
 def test_denied_state_in_request_object(test_client, server):
     """When the user denies the request, the state comes from the request
     object."""
@@ -275,10 +301,10 @@ def test_server_require_request_object_alg_none(test_client, server, metadata):
     )
     rv = test_client.get(url)
     params = json.loads(rv.data)
-    assert params["error"] == "invalid_request"
+    assert params["error"] == "invalid_request_object"
     assert (
         params["error_description"]
-        == "Authorization requests must be signed with supported algorithms."
+        == "The 'alg' of the request object is not accepted."
     )
 
 
@@ -340,10 +366,10 @@ def test_client_require_signed_request_object_alg_none(test_client, client, serv
     )
     rv = test_client.get(url)
     params = json.loads(rv.data)
-    assert params["error"] == "invalid_request"
+    assert params["error"] == "invalid_request_object"
     assert (
         params["error_description"]
-        == "Authorization requests must be signed with supported algorithms."
+        == "The 'alg' of the request object is not accepted."
     )
 
 
@@ -445,6 +471,7 @@ def test_missing_client_id(test_client, server):
     url = add_params_to_uri(authorize_url, {"request": request_obj})
 
     rv = test_client.get(url)
+    assert rv.status_code == 400
     params = json.loads(rv.data)
     assert params["error"] == "invalid_client"
     assert params["error_description"] == "Missing 'client_id' parameter."
@@ -463,6 +490,7 @@ def test_invalid_client_id(test_client, server):
     )
 
     rv = test_client.get(url)
+    assert rv.status_code == 400
     params = json.loads(rv.data)
     assert params["error"] == "invalid_client"
     assert params["error_description"] == "The client does not exist on this server."
@@ -597,9 +625,9 @@ def test_signature_requirement_with_explicit_algorithms(
         algorithm_source == "only_none" and algorithm == "RS256"
     ):
         assert response.status_code == 400
-        assert response.json["error"] == "invalid_request"
+        assert response.json["error"] == "invalid_request_object"
         assert response.json["error_description"] == (
-            "Authorization requests must be signed with supported algorithms."
+            "The 'alg' of the request object is not accepted."
         )
     else:
         assert response.data == b"login"
@@ -995,3 +1023,76 @@ def test_request_object_custom_audiences(test_client, server):
 
     rv = authorize_with_request_object(test_client, {"aud": "https://provider.test"})
     assert json.loads(rv.data)["error"] == "invalid_request_object"
+
+
+HMAC_SECRET = "a-client-secret-long-enough-for-hs512-" + "s" * 26
+
+
+class _SecretExtension(rfc9101.JWTAuthenticationRequest):
+    def resolve_client_secret(self, client):
+        return HMAC_SECRET
+
+
+class _OpenIDSecretExtension(OpenIDJWTAuthenticationRequest):
+    def resolve_client_secret(self, client):
+        return HMAC_SECRET
+
+
+def _hmac_request(test_client, alg="HS256", secret=HMAC_SECRET):
+    payload = {"response_type": "code", "client_id": "client-id"}
+    request_obj = jwt.encode(
+        {"alg": alg}, payload, jwk.import_key(secret, "oct"), algorithms=[alg]
+    )
+    url = add_params_to_uri(
+        authorize_url, {"client_id": "client-id", "request": request_obj}
+    )
+    return test_client.get(url)
+
+
+@pytest.mark.parametrize("extension_cls", [_SecretExtension, _OpenIDSecretExtension])
+@pytest.mark.parametrize("alg", ["HS256", "HS384", "HS512"])
+def test_hmac_request_object(test_client, server, extension_cls, alg):
+    """An HMAC Request Object is verified with the client secret."""
+    register_request_object_extension(
+        server,
+        metadata={"request_object_signing_alg_values_supported": [alg]},
+        extension_cls=extension_cls,
+    )
+    rv = _hmac_request(test_client, alg, HMAC_SECRET * 2)
+    assert json.loads(rv.data)["error"] == "invalid_request_object"
+
+    rv = _hmac_request(test_client, alg)
+    assert rv.data == b"login"
+
+
+def test_hmac_request_object_without_secret(test_client, server):
+    """Without resolve_client_secret, HS256 Request Objects are rejected."""
+    register_request_object_extension(server)
+    rv = _hmac_request(test_client)
+    assert json.loads(rv.data)["error"] == "invalid_request_object"
+
+
+def test_hmac_request_object_with_secret_in_public_keys(test_client, server):
+    """A symmetric key returned as a public key does not verify HS256."""
+    extension = register_request_object_extension(server)
+    extension.resolve_client_public_key = lambda client: jwk.KeySet(
+        [jwk.import_key(HMAC_SECRET, "oct")]
+    )
+    rv = _hmac_request(test_client)
+    assert json.loads(rv.data)["error"] == "invalid_request_object"
+
+
+def test_callable_public_key(test_client, server):
+    """resolve_client_public_key can return a key resolver."""
+    extension = register_request_object_extension(server)
+    public_key = jwk.import_key(read_file_path("jwk_public.json"))
+    extension.resolve_client_public_key = lambda client: lambda obj: public_key
+    payload = {"response_type": "code", "client_id": "client-id"}
+    request_obj = jwt.encode(
+        {"alg": "RS256"}, payload, jwk.import_key(read_file_path("jwk_private.json"))
+    )
+    url = add_params_to_uri(
+        authorize_url, {"client_id": "client-id", "request": request_obj}
+    )
+    rv = test_client.get(url)
+    assert rv.data == b"login"
