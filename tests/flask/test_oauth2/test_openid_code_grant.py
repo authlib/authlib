@@ -173,6 +173,11 @@ def exchange_code_for_id_token(test_client, extra=None):
 
 def issue_id_token(test_client, extra=None):
     """Authorize, exchange the code, and return the ID token."""
+    return exchange_code_for_token(test_client, extra)["id_token"]
+
+
+def exchange_code_for_token(test_client, extra=None):
+    """Authorize, exchange the code, and return the token response."""
     rv = test_client.post(
         "/oauth/authorize",
         data={
@@ -194,7 +199,7 @@ def issue_id_token(test_client, extra=None):
         },
         headers=create_basic_header("client-id", "client-secret"),
     )
-    return json.loads(rv.data)["id_token"]
+    return json.loads(rv.data)
 
 
 def test_client_sub(test_client, server, monkeypatch):
@@ -341,6 +346,70 @@ def test_pure_code_flow(test_client, server):
     assert "access_token" in resp
     assert "id_token" not in resp
     assert "openid" not in resp.get("scope", "").split()
+
+
+def enable_refresh_tokens(app, server, db, client, grant_types):
+    """Set a refresh token generator, and let the client ask for offline_access."""
+    app.config.update({"OAUTH2_REFRESH_TOKEN_GENERATOR": True})
+    server.load_config(app.config)
+    client.set_client_metadata(
+        {
+            **client.client_metadata,
+            "scope": "openid profile offline_access",
+            "grant_types": grant_types,
+        }
+    )
+    db.session.commit()
+
+
+@pytest.mark.parametrize(
+    ("offline_access_only", "scope", "issued"),
+    [
+        (True, "openid offline_access", True),
+        (True, "openid profile", False),
+        (True, "profile", True),
+        (False, "openid profile", True),
+    ],
+)
+def test_refresh_token_offline_access_only(
+    app, test_client, server, db, client, offline_access_only, scope, issued
+):
+    """With refresh_token_offline_access_only, an OpenID Connect request
+    gets a refresh token only when offline_access is granted."""
+    enable_refresh_tokens(
+        app, server, db, client, ["authorization_code", "refresh_token"]
+    )
+    extension = OpenIDCode(refresh_token_offline_access_only=offline_access_only)
+    server.register_grant(AuthorizationCodeGrant, [extension])
+    resp = exchange_code_for_token(test_client, {"scope": scope})
+    assert "access_token" in resp
+    assert ("refresh_token" in resp) is issued
+
+
+def test_refresh_token_offline_access_only_needs_refresh_token_grant(
+    app, test_client, server, db, client
+):
+    """offline_access gives no refresh token to a client without the
+    refresh_token grant type."""
+    enable_refresh_tokens(app, server, db, client, ["authorization_code"])
+    extension = OpenIDCode(refresh_token_offline_access_only=True)
+    server.register_grant(AuthorizationCodeGrant, [extension])
+    resp = exchange_code_for_token(test_client, {"scope": "openid offline_access"})
+    assert "access_token" in resp
+    assert "refresh_token" not in resp
+
+
+def test_openid_code_without_super_init(test_client, server):
+    """A subclass of OpenIDCode that does not call its __init__ still
+    works."""
+
+    class LegacyOpenIDCode(OpenIDCode):
+        def __init__(self):
+            self.require_nonce = False
+
+    server.register_grant(AuthorizationCodeGrant, [LegacyOpenIDCode()])
+    claims = exchange_code_for_id_token(test_client)
+    assert claims["sub"] == "1"
 
 
 @pytest.mark.parametrize(
