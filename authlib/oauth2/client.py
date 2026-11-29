@@ -320,6 +320,10 @@ class OAuth2Client:
 
         if url is None:
             url = self.metadata.get("token_endpoint")
+        elif grant_type == "client_credentials" and not self.metadata.get(
+            "token_endpoint"
+        ):
+            self.metadata["token_endpoint"] = to_unicode(url)
 
         return self._fetch_token(
             to_unicode(url),
