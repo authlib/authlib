@@ -8,6 +8,7 @@ from authlib.common.urls import urlparse
 from authlib.oauth2.rfc6749.grants import (
     AuthorizationCodeGrant as _AuthorizationCodeGrant,
 )
+from authlib.oauth2.rfc6749.util import scope_to_list
 from authlib.oauth2.rfc9470 import StepUpAuthentication
 
 from .models import AuthorizationCode
@@ -306,6 +307,42 @@ def test_authorize_token_has_refresh_token(app, test_client, client, db, server)
     resp = json.loads(rv.data)
     assert "access_token" in resp
     assert "refresh_token" in resp
+
+
+@pytest.mark.parametrize(
+    ("scope", "issued"), [("profile", False), ("profile address", True)]
+)
+def test_should_issue_refresh_token(
+    app, test_client, server, monkeypatch, scope, issued
+):
+    """should_issue_refresh_token decides whether the token response has a
+    refresh token, even for a client without the refresh_token grant type."""
+    app.config.update({"OAUTH2_REFRESH_TOKEN_GENERATOR": True})
+    server.load_config(app.config)
+    calls = []
+
+    def should_issue_refresh_token(self, client, authorization_code):
+        calls.append((client.client_id, authorization_code.get_scope()))
+        return "address" in scope_to_list(authorization_code.get_scope())
+
+    monkeypatch.setattr(
+        AuthorizationCodeGrant,
+        "should_issue_refresh_token",
+        should_issue_refresh_token,
+    )
+    url = authorize_url + "&scope=" + scope.replace(" ", "+")
+    rv = test_client.post(url, data={"user_id": "1"})
+    code = dict(url_decode(urlparse.urlparse(rv.location).query))["code"]
+    headers = create_basic_header("client-id", "client-secret")
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "authorization_code", "code": code},
+        headers=headers,
+    )
+    resp = json.loads(rv.data)
+    assert "access_token" in resp
+    assert ("refresh_token" in resp) is issued
+    assert calls == [("client-id", scope)]
 
 
 def test_invalid_multiple_request_parameters(test_client):

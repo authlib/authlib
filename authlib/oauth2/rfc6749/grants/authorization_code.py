@@ -272,7 +272,9 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         token = self.generate_token(
             user=user,
             scope=scope,
-            include_refresh_token=client.check_grant_type("refresh_token"),
+            include_refresh_token=self.should_issue_refresh_token(
+                client, authorization_code
+            ),
         )
         log.debug("Issue token %r to %r", token, client)
 
@@ -368,6 +370,25 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         :return: user
         """
         raise NotImplementedError()
+
+    def should_issue_refresh_token(self, client, authorization_code):
+        """Tell whether the token response includes a refresh token.
+
+        By default, a refresh token is issued when the client may use the
+        ``refresh_token`` grant type. The server also needs a refresh token
+        generator. Developers MAY re-implement it in subclass, for example to
+        issue a refresh token only for an ``offline`` scope::
+
+            def should_issue_refresh_token(self, client, authorization_code):
+                if not client.check_grant_type("refresh_token"):
+                    return False
+                return "offline" in scope_to_list(authorization_code.get_scope())
+
+        :param client: the authenticated client.
+        :param authorization_code: the authorization code being exchanged.
+        :return: bool
+        """
+        return client.check_grant_type("refresh_token")
 
 
 def validate_code_authorization_request(grant):
