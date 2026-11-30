@@ -92,6 +92,37 @@ def claims():
     }
 
 
+def test_authenticate_token_forwards_now_and_leeway(oct_key):
+    """authenticate_token must forward now/leeway to claims validation.
+
+    A token that is expired relative to the current clock is accepted when the
+    caller passes a ``now`` earlier than ``exp`` and rejected when ``now`` is
+    past ``exp`` (with no leeway). Previously ``authenticate_token`` ignored
+    both arguments, so the ``now`` override had no effect (issue #609).
+    """
+    issued_at = 1_000_000
+    claims = {
+        "iat": issued_at,
+        "exp": issued_at + 3600,
+        "client_id": "client-id",
+        "grant_type": "client_credentials",
+    }
+    token_string = jwt.encode({"alg": "HS256"}, claims, oct_key)
+
+    validator = JWTBearerTokenValidator(oct_key, leeway=0)
+    # "now" before exp -> accepted
+    token = validator.authenticate_token(token_string, now=issued_at + 10)
+    assert token is not None
+    # "now" after exp, no leeway -> rejected
+    token = validator.authenticate_token(token_string, now=issued_at + 7200)
+    assert token is None
+    # "now" after exp but within leeway -> accepted
+    token = validator.authenticate_token(
+        token_string, now=issued_at + 7200, leeway=7200
+    )
+    assert token is not None
+
+
 def test_audience(oct_key, claims):
     """A token is accepted when its aud contains the configured audience."""
     validator = JWTBearerTokenValidator(oct_key, audience="https://rs-a.example")
