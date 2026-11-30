@@ -79,15 +79,17 @@ class JWTBearerTokenValidator(BearerTokenValidator):
 
         self.claims_options = claims_options
 
-    def authenticate_token(self, token_string: str):
+    def authenticate_token(self, token_string: str, now=None, leeway=None):
         try:
             token = jwt.decode(token_string, self.public_key)
         except JoseError as error:
             logger.debug("Authenticate token failed. %r", error)
             return None
 
+        if leeway is None:
+            leeway = self.leeway
         claims_requests = jwt.JWTClaimsRegistry(
-            leeway=self.leeway, **self.claims_options
+            now=now, leeway=leeway, **self.claims_options
         )
         try:
             claims_requests.validate(token.claims)
