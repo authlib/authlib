@@ -1,0 +1,9 @@
+Added
+~~~~~
+
+- ``OpenIDCode``, ``OpenIDToken``, ``OpenIDImplicitGrant``,
+  ``OpenIDHybridGrant`` and ``UserInfoEndpoint`` have a ``get_client_sub``
+  method that gives the ``sub`` claim of a user for a client, for instance a
+  pairwise subject identifier, per OpenID Connect Core §8.1. The ID token, the
+  UserInfo response and the check of the requested ``sub`` use it.
+  :issue:`1073`

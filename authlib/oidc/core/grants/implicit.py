@@ -14,8 +14,8 @@ from authlib.oauth2.rfc6749.errors import InvalidRequestError
 
 from ._legacy import LegacyMixin
 from .util import OPENID_AUTHORIZATION_PARAMETERS
-from .util import call_generate_user_info
 from .util import create_half_hash
+from .util import generate_client_user_info
 from .util import get_requested_claims
 from .util import has_multiple_response_types
 from .util import is_openid_scope
@@ -90,6 +90,26 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         :return: ``authlib.oidc.core.UserInfo`` instance
         """
         raise NotImplementedError()
+
+    def get_client_sub(self, client, sub):
+        """Return the ``sub`` claim of the user for this client.
+
+        ``sub`` is the ``sub`` claim that :meth:`generate_user_info` returns.
+        Override this method when the ``sub`` claim depends on the client, for
+        instance with pairwise subject identifiers, per OpenID Connect Core
+        §8.1::
+
+            def get_client_sub(self, client, sub):
+                if client.client_metadata.get("subject_type") == "pairwise":
+                    return compute_pairwise_sub(client, sub)
+                return sub
+
+        The ID token and the check of the requested ``sub`` use it. Override it with the same result in
+        every class that implements :meth:`generate_user_info`, and in
+        :meth:`~authlib.oidc.backchannel.BackchannelLogoutSender.get_client_sub`.
+        Defaults to ``sub`` unchanged.
+        """
+        return sub
 
     def validate_authorization_request(self):
         redirect_uri = super().validate_authorization_request()
@@ -212,8 +232,9 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
             if at_hash is not None:
                 claims["at_hash"] = at_hash.decode("utf-8")
 
-        user_info = call_generate_user_info(
-            self.generate_user_info,
+        user_info = generate_client_user_info(
+            self,
+            self.request.client,
             self.request.user,
             token["scope"],
             get_requested_claims(

@@ -33,6 +33,7 @@ from authlib.oidc.core import get_requested_sub
 from authlib.oidc.core.errors import LoginRequiredError
 from authlib.oidc.core.grants._legacy import LegacyMixin
 from authlib.oidc.core.grants.util import call_generate_user_info
+from authlib.oidc.core.grants.util import is_requested_sub_unmet
 from authlib.oidc.core.grants.util import validate_request_prompt
 from authlib.oidc.core.util import create_half_hash
 from authlib.oidc.unmet_authentication_requirements import (
@@ -676,3 +677,26 @@ def test_compatible_claims_copy_client_claims():
     claims["sub"] = "alice"
 
     assert client_claims == {"iss": "https://provider.test"}
+
+
+def test_requested_sub_uses_client_sub():
+    """The requested sub is compared to the sub of the client."""
+
+    class Generator:
+        def generate_user_info(self, user, scope, claims):
+            return UserInfo(sub=user)
+
+        def get_client_sub(self, client, sub):
+            return f"{client}:{sub}"
+
+    request = types.SimpleNamespace(
+        client="client",
+        user="1",
+        scope="openid",
+        claims_request={"id_token": {"sub": {"value": "client:1"}}},
+        id_token_hint_sub=None,
+    )
+    assert not is_requested_sub_unmet(request, Generator())
+
+    request.claims_request = {"id_token": {"sub": {"value": "1"}}}
+    assert is_requested_sub_unmet(request, Generator())

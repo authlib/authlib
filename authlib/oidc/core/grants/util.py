@@ -20,6 +20,7 @@ from authlib.oauth2.rfc9470 import get_max_age
 from authlib.oauth2.rfc9470 import is_login_required
 from authlib.oauth2.rfc9470 import set_authentication_context
 
+from ..claims import UserInfo
 from ..errors import AccountSelectionRequiredError
 from ..errors import ConsentRequiredError
 from ..errors import InteractionRequiredError
@@ -561,8 +562,8 @@ def is_requested_sub_unmet(request, generator):
     if not requested or not request.user:
         return False
 
-    user_info = call_generate_user_info(
-        generator.generate_user_info, request.user, request.scope, None
+    user_info = generate_client_user_info(
+        generator, request.client, request.user, request.scope, None
     )
     sub = _normalize_sub(user_info.get("sub"))
     return any(value != sub for value in requested)
@@ -599,6 +600,19 @@ def get_requested_claims(claims_request, member):
         return None
 
     return claims_request.get(member)
+
+
+def generate_client_user_info(generator, client, user, scope, claims):
+    """Call ``generate_user_info``. Replace its ``sub`` claim with the value
+    of ``get_client_sub``, in a copy."""
+    user_info = call_generate_user_info(
+        generator.generate_user_info, user, scope, claims
+    )
+    if "sub" not in user_info:
+        return user_info
+
+    sub = generator.get_client_sub(client, user_info["sub"])
+    return UserInfo({**user_info, "sub": sub})
 
 
 def call_generate_user_info(generate_user_info, user, scope, claims):
