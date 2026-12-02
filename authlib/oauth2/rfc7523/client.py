@@ -179,14 +179,13 @@ class JWTBearerClientAssertion:
 
     def validate_jti(self, claims, jti):
         """Validate if the given ``jti`` value is used before. Developers
-        MUST implement this method::
+        MUST implement this method. Keep the ``jti`` until the assertion
+        expires, that is until ``exp`` plus ``leeway``::
 
             def validate_jti(self, claims, jti):
                 key = "jti:{}-{}".format(claims["sub"], jti)
-                if redis.get(key):
-                    return False
-                redis.set(key, 1, ex=3600)
-                return True
+                timeout = claims["exp"] - int(time.time()) + self.leeway
+                return bool(redis.set(key, 1, ex=max(timeout, 1), nx=True))
         """
         raise NotImplementedError()
 

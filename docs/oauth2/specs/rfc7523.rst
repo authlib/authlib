@@ -188,6 +188,8 @@ used. Change ``ALGORITHMS`` to restrict the accepted algorithms:
 
 .. code-block:: python
 
+    import time
+
     from joserfc.jwk import KeySet
 
     class ClientSecretJWTAuth(ClientSecretJWTAuthentication):
@@ -199,10 +201,8 @@ used. Change ``ALGORITHMS`` to restrict the accepted algorithms:
             # Per OpenID Connect Core 1.0 §9, jti is REQUIRED.
             # RFC 7523 §3 makes it optional.
             key = 'jti:{}-{}'.format(claims['sub'], jti)
-            if cache.get(key):
-                return False
-            cache.set(key, 1, timeout=3600)
-            return True
+            timeout = claims['exp'] - int(time.time()) + self.leeway
+            return cache.add(key, 1, timeout=max(timeout, 1))
 
         def resolve_client_secret(self, client):
             return client.client_secret
@@ -226,6 +226,10 @@ used. Change ``ALGORITHMS`` to restrict the accepted algorithms:
 
 ``client_secret_jwt`` needs the secret of the client in plain text, so the
 server cannot store it as a hash. ``resolve_client_secret`` returns it.
+
+``validate_jti`` keeps the ``jti`` until the assertion expires, that is until
+``exp`` plus ``leeway``. ``cache.add`` only sets the key when it is absent, so
+two requests with the same assertion cannot both pass.
 
 The ``get_audiences`` method returns the list of valid ``aud`` values
 accepted in client assertion JWTs. Per :rfc:`RFC 7523 §3 <7523#section-3>`,
