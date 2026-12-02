@@ -35,6 +35,7 @@ class FlaskAppMixin:
     def save_authorize_data(self, **kwargs):
         state = kwargs.pop("state", None)
         if state:
+            kwargs["flow"] = "authorize"
             self.framework.set_state_data(session, state, kwargs)
         else:
             raise RuntimeError("Missing state value")
@@ -99,6 +100,7 @@ class FlaskOAuth2App(FlaskAppMixin, OAuth2Mixin, OpenIDMixin, BaseApp):
                 session,
                 result["state"],
                 {
+                    "flow": "logout",
                     "post_logout_redirect_uri": post_logout_redirect_uri,
                 },
             )
@@ -115,10 +117,11 @@ class FlaskOAuth2App(FlaskAppMixin, OAuth2Mixin, OpenIDMixin, BaseApp):
             raise OAuthError(description='Missing "state" parameter')
 
         state_data = self.framework.get_state_data(session, state)
-        if not state_data:
+        if not state_data or state_data.get("flow") != "logout":
             raise OAuthError(description='Invalid "state" parameter')
 
         self.framework.clear_state_data(session, state)
+        state_data.pop("flow")
         return state_data
 
     def authorize_access_token(self, **kwargs):
@@ -136,8 +139,8 @@ class FlaskOAuth2App(FlaskAppMixin, OAuth2Mixin, OpenIDMixin, BaseApp):
         params = {"code": data.get("code"), "state": data.get("state")}
 
         state_data = self.framework.get_state_data(session, params.get("state"))
-        self.framework.clear_state_data(session, params.get("state"))
         params = self._format_state_params(state_data, params)
+        self.framework.clear_state_data(session, params.get("state"))
 
         claims_options = kwargs.pop("claims_options", None)
         claims_cls = kwargs.pop("claims_cls", None)

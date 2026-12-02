@@ -905,6 +905,64 @@ async def test_validate_logout_response_invalid_state():
 
 
 @pytest.mark.asyncio
+async def test_authorize_access_token_rejects_logout_state():
+    """The authorization callback refuses the state of a logout request."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    req = Request({"type": "http", "session": {}})
+    resp = await client.logout_redirect(
+        req, post_logout_redirect_uri="https://client.test/logged-out"
+    )
+    url = resp.headers.get("Location")
+    state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+
+    req2 = Request(
+        {
+            "type": "http",
+            "session": req.session,
+            "query_string": f"code=a&state={state}",
+        }
+    )
+    with pytest.raises(OAuthError, match="mismatching_state"):
+        await client.authorize_access_token(req2)
+    assert f"_state_dev_{state}" in req2.session
+
+
+@pytest.mark.asyncio
+async def test_validate_logout_response_rejects_authorization_state():
+    """The logout callback refuses the state of an authorization request."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    req = Request({"type": "http", "session": {}})
+    resp = await client.authorize_redirect(req, "https://client.test/callback")
+    url = resp.headers.get("Location")
+    state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+
+    req2 = Request(
+        {"type": "http", "session": req.session, "query_string": f"state={state}"}
+    )
+    with pytest.raises(OAuthError, match='Invalid "state" parameter'):
+        await client.validate_logout_response(req2)
+    assert f"_state_dev_{state}" in req2.session
+
+
+@pytest.mark.asyncio
 async def test_logout_redirect_with_cache():
     """Test logout_redirect stores state in cache instead of session."""
     cache = AsyncDummyCache()
