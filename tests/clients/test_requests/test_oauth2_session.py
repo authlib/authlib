@@ -13,6 +13,7 @@ from authlib.common.urls import url_encode
 from authlib.integrations.requests_client import OAuth2Session
 from authlib.integrations.requests_client import OAuthError
 from authlib.oauth2.rfc6749 import MismatchingStateException
+from authlib.oauth2.rfc6749 import MissingCodeException
 from authlib.oauth2.rfc7523 import ClientSecretJWT
 from authlib.oauth2.rfc7523 import PrivateKeyJWT
 
@@ -662,3 +663,25 @@ def test_override_default_request_timeout(token):
     client.request(
         "GET", "https://provider.test", withhold_token=False, timeout=expected_timeout
     )
+
+
+CALLBACKS_WITHOUT_CODE = [
+    "https://client.test/cb?x=1",
+    "https://client.test/cb?state=other",
+    "https://client.test/cb?error=access_denied&state=saved",
+]
+
+
+@pytest.mark.parametrize("authorization_response", CALLBACKS_WITHOUT_CODE)
+def test_fetch_token_authorization_response_without_code(authorization_response):
+    """A callback without code never falls back to another grant."""
+    sess = OAuth2Session("foo", "secret")
+    sess.send = mock.Mock()
+    with pytest.raises(MissingCodeException):
+        sess.fetch_token(
+            "https://provider.test/token",
+            authorization_response=authorization_response,
+            state="saved",
+        )
+
+    sess.send.assert_not_called()

@@ -11,6 +11,7 @@ from authlib.common.security import generate_token
 from authlib.common.urls import url_encode
 from authlib.integrations.httpx_client import AsyncOAuth2Client
 from authlib.integrations.httpx_client import OAuthError
+from authlib.oauth2.rfc6749 import MissingCodeException
 
 from ..asgi_helper import AsyncMockDispatch
 
@@ -445,3 +446,30 @@ async def test_request_without_token():
     async with AsyncOAuth2Client("a", transport=transport) as client:
         with pytest.raises(OAuthError):
             await client.get("https://provider.test/token")
+
+
+CALLBACKS_WITHOUT_CODE = [
+    "https://client.test/cb?x=1",
+    "https://client.test/cb?state=other",
+    "https://client.test/cb?error=access_denied&state=saved",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authorization_response", CALLBACKS_WITHOUT_CODE)
+async def test_fetch_token_authorization_response_without_code(
+    authorization_response,
+):
+    """A callback without code never falls back to another grant."""
+
+    async def assert_func(request):
+        raise AssertionError("The token endpoint must not be called.")
+
+    transport = ASGITransport(AsyncMockDispatch(default_token, assert_func=assert_func))
+    async with AsyncOAuth2Client("foo", "secret", transport=transport) as client:
+        with pytest.raises(MissingCodeException):
+            await client.fetch_token(
+                "https://provider.test/token",
+                authorization_response=authorization_response,
+                state="saved",
+            )
