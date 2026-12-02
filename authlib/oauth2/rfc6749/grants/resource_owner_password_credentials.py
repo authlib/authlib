@@ -138,7 +138,11 @@ class ResourceOwnerPasswordCredentialsGrant(BaseGrant, TokenEndpointMixin):
         """
         user = self.request.user
         scope = self.request.payload.scope
-        token = self.generate_token(user=user, scope=scope)
+        token = self.generate_token(
+            user=user,
+            scope=scope,
+            include_refresh_token=self.client.check_grant_type("refresh_token"),
+        )
         log.debug("Issue token %r to %r", token, self.client)
         self.save_token(token)
         return JsonResponse(token, headers=self.TOKEN_RESPONSE_HEADER)

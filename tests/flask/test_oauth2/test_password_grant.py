@@ -195,6 +195,30 @@ def test_authorize_token(test_client, server):
     assert "access_token" in resp
 
 
+@pytest.mark.parametrize(
+    ("grant_types", "has_refresh_token"),
+    [(["password"], False), (["password", "refresh_token"], True)],
+)
+def test_refresh_token_needs_refresh_token_grant(
+    app, test_client, server, db, client, grant_types, has_refresh_token
+):
+    """A refresh token is only issued to a client with the refresh_token grant."""
+    app.config.update({"OAUTH2_REFRESH_TOKEN_GENERATOR": True})
+    server.load_config(app.config)
+    client.set_client_metadata({**client.client_metadata, "grant_types": grant_types})
+    db.session.add(client)
+    db.session.commit()
+    register_password_grant(server)
+    headers = create_basic_header("client-id", "client-secret")
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "password", "username": "foo", "password": "ok"},
+        headers=headers,
+    )
+    resp = json.loads(rv.data)
+    assert ("refresh_token" in resp) is has_refresh_token
+
+
 def test_token_generator(test_client, server, app):
     m = "tests.flask.test_oauth2.oauth2_server:token_generator"
     app.config.update({"OAUTH2_ACCESS_TOKEN_GENERATOR": m})
