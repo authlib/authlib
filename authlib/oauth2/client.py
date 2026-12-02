@@ -293,7 +293,7 @@ class OAuth2Client:
 
         session_kwargs = self._extract_session_request_params(kwargs)
 
-        if authorization_response and "code=" in authorization_response:
+        if authorization_response:
             grant_type = "authorization_code"
             params = parse_authorization_code_response(
                 authorization_response,

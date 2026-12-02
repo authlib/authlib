@@ -12,6 +12,7 @@ from authlib.common.urls import url_encode
 from authlib.integrations.base_client import MissingTokenError
 from authlib.integrations.httpx_client import OAuth2Client
 from authlib.integrations.httpx_client import OAuthError
+from authlib.oauth2.rfc6749 import MissingCodeException
 
 from ..wsgi_helper import MockDispatch
 
@@ -669,3 +670,27 @@ def test_repeated_body_parameters():
         assert [value for key, value in params if key == "audience"] == ["c", "d"]
         keys = [key for key, _ in params]
         assert len(set(keys)) == len(keys) - 2
+
+
+CALLBACKS_WITHOUT_CODE = [
+    "https://client.test/cb?x=1",
+    "https://client.test/cb?state=other",
+    "https://client.test/cb?error=access_denied&state=saved",
+]
+
+
+@pytest.mark.parametrize("authorization_response", CALLBACKS_WITHOUT_CODE)
+def test_fetch_token_authorization_response_without_code(authorization_response):
+    """A callback without code never falls back to another grant."""
+
+    def assert_func(request):
+        raise AssertionError("The token endpoint must not be called.")
+
+    transport = WSGITransport(MockDispatch(default_token, assert_func=assert_func))
+    with OAuth2Client("foo", "secret", transport=transport) as client:
+        with pytest.raises(MissingCodeException):
+            client.fetch_token(
+                "https://provider.test/token",
+                authorization_response=authorization_response,
+                state="saved",
+            )

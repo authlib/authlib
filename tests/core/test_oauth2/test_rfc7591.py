@@ -51,3 +51,29 @@ def test_validate_jwks_uri():
     claims = ClientMetadataClaims({"jwks_uri": "foo"}, {})
     with pytest.raises(InvalidClaimError):
         claims.validate()
+
+
+WEB_URI_FIELDS = ["client_uri", "logo_uri", "tos_uri", "policy_uri"]
+
+
+@pytest.mark.parametrize("field", WEB_URI_FIELDS)
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "javascript://client.test/%0Aalert(1)",
+        "data://client.test/text/html,hello",
+        "ftp://client.test/policy",
+        "com.example.app://client.test/home",
+    ],
+)
+def test_validate_web_uri_scheme(field, uri):
+    claims = ClientMetadataClaims({field: uri}, {})
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
+@pytest.mark.parametrize("field", WEB_URI_FIELDS)
+@pytest.mark.parametrize("uri", ["https://client.test/page", "HTTP://client.test/page"])
+def test_validate_web_uri_http(field, uri):
+    claims = ClientMetadataClaims({field: uri}, {})
+    claims.validate()

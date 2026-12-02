@@ -2,6 +2,7 @@ import functools
 import hashlib
 import types
 import warnings
+from unittest import mock
 
 import pytest
 from joserfc.errors import InvalidClaimError
@@ -30,6 +31,7 @@ from authlib.oidc.core import get_claim_cls_by_response_type
 from authlib.oidc.core import get_requested_acr_values
 from authlib.oidc.core import get_requested_sub
 from authlib.oidc.core.errors import LoginRequiredError
+from authlib.oidc.core.grants._legacy import LegacyMixin
 from authlib.oidc.core.grants.util import call_generate_user_info
 from authlib.oidc.core.grants.util import validate_request_prompt
 from authlib.oidc.core.util import create_half_hash
@@ -643,3 +645,34 @@ def test_anonymous_interactions():
         "consent select_account", user=None, session=FailingSession()
     )
     assert interactions == ["login", "consent"]
+
+
+def test_validate_hook_kept_in_shared_options():
+    """The same options dict validates every claims object built from it."""
+    options = {
+        "hd": {"essential": True, "validate": lambda claims, value: value == "a"}
+    }
+    payload = {"iss": "1", "sub": "1", "aud": "1", "exp": 10000, "iat": 100}
+
+    for _ in range(2):
+        claims = CodeIDToken({**payload, "hd": "b"}, {}, options)
+        with pytest.raises(InvalidClaimError):
+            claims.validate(1000)
+
+    assert "validate" in options["hd"]
+
+
+def test_compatible_claims_copy_client_claims():
+    """The ID token claims do not modify the dict of get_client_claims."""
+    client_claims = {"iss": "https://provider.test"}
+
+    class Grant(LegacyMixin):
+        def get_client_claims(self, client):
+            return client_claims
+
+    request = mock.Mock()
+    request.client.get_client_id.return_value = "client"
+    claims = Grant().get_compatible_claims(request)
+    claims["sub"] = "alice"
+
+    assert client_claims == {"iss": "https://provider.test"}

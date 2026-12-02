@@ -525,6 +525,38 @@ Fixed
   not the ``sub`` of the ID token returned by ``authorize_access_token``, per
   OpenID Connect Core §5.3.2. :issue:`1043`
 
+.. _changelog-1.9.11:
+
+Version 1.9.11 — 2026-12-02
+---------------------------
+
+Security
+~~~~~~~~
+
+- ``JsonWebSignature.deserialize_json()`` rejects a JWS JSON Serialization
+  with more than 16 signatures. Set ``JsonWebSignature.MAX_SIGNATURES`` to
+  change the limit. Each signature used to hash the whole payload again, so
+  one message could cost seconds of CPU.
+  `GHSA-7j7q-pr24-2r3f <https://github.com/authlib/authlib/security/advisories/GHSA-7j7q-pr24-2r3f>`_
+- A ``validate`` hook in a shared ``claims_options`` dict, such as the one
+  given to ``authorize_access_token()``, runs for every token. It used to run
+  only for the first token, because the claims classes removed it from the
+  dict. In the OpenID Connect provider, a shared dict returned by
+  ``get_client_claims`` no longer carries claims from one ID token to the
+  next.
+  `GHSA-j9px-qhmf-w8c3 <https://github.com/authlib/authlib/security/advisories/GHSA-j9px-qhmf-w8c3>`_
+- ``fetch_token(authorization_response=...)`` raises ``MissingCodeException``
+  when the callback URL has no ``code``. It used to skip the ``state`` check
+  and fetch a token with the ``client_credentials`` grant.
+  `GHSA-2c3j-qwxw-7hg9 <https://github.com/authlib/authlib/security/advisories/GHSA-2c3j-qwxw-7hg9>`_
+- The client registration and configuration endpoints reject a
+  ``client_uri``, ``logo_uri``, ``tos_uri`` or ``policy_uri`` whose scheme is
+  not ``http`` or ``https``, per :rfc:`RFC 7591 §2 <7591#section-2>`. A
+  ``javascript:`` URL used to be accepted, and could run a script on a consent
+  page that shows these links. Clients registered before keep their values:
+  check them, as an update with the same value is now rejected.
+  `GHSA-vg67-6p2g-mfhc <https://github.com/authlib/authlib/security/advisories/GHSA-vg67-6p2g-mfhc>`_
+
 .. _changelog-1.9.10:
 
 Version 1.9.10 — 2026-11-19
