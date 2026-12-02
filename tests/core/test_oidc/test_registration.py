@@ -57,6 +57,26 @@ def test_initiate_login_uri():
         claims.validate()
 
 
+@pytest.mark.parametrize("field", ["initiate_login_uri", "sector_identifier_uri"])
+@pytest.mark.parametrize(
+    "uri",
+    ["http://client.test/path", "http://localhost/path", "javascript://client.test/"],
+)
+def test_https_uri_required(field, uri):
+    """Per OpenID Connect Registration §2, these URLs use the https scheme."""
+    claims = ClientMetadataClaims({field: uri}, {})
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
+@pytest.mark.parametrize("field", ["initiate_login_uri", "sector_identifier_uri"])
+def test_https_uri_insecure_transport(field, monkeypatch):
+    """AUTHLIB_INSECURE_TRANSPORT allows http for development."""
+    monkeypatch.setenv("AUTHLIB_INSECURE_TRANSPORT", "1")
+    claims = ClientMetadataClaims({field: "http://localhost/path"}, {})
+    claims.validate()
+
+
 def test_token_endpoint_auth_signing_alg():
     claims = ClientMetadataClaims({"token_endpoint_auth_signing_alg": "RSA256"}, {})
     claims.validate()

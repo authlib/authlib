@@ -104,6 +104,12 @@ class ClientMetadataClaims(BaseClaims):
             if uri and not is_valid_url(uri):
                 raise InvalidClaimError(key)
 
+    def _validate_https_uri(self, key):
+        self._validate_uri(key)
+        uri = self.get(key)
+        if uri and not is_secure_transport(uri, allow_loopback=False):
+            raise InvalidClaimError(key)
+
     @classmethod
     def needs_client_secret(cls, client_metadata):
         """Return ``True`` when a client uses a symmetric algorithm, whose key
@@ -209,7 +215,7 @@ class ClientMetadataClaims(BaseClaims):
         utilize the sector_identifier_uri value provided in the Subject Identifier
         calculation for pairwise identifiers.
         """
-        self._validate_uri("sector_identifier_uri")
+        self._validate_https_uri("sector_identifier_uri")
 
     def validate_subject_type(self):
         """subject_type requested for responses to this Client.
@@ -345,14 +351,14 @@ class ClientMetadataClaims(BaseClaims):
         """
 
     def validate_initiate_login_uri(self):
-        """RI using the https scheme that a third party can use to initiate a login by
+        """URI using the https scheme that a third party can use to initiate a login by
         the RP, as specified in Section 4 of OpenID Connect Core 1.0 [OpenID.Core].
 
         The URI MUST accept requests via both GET and POST. The Client MUST understand
         the login_hint and iss parameters and SHOULD support the target_link_uri
         parameter.
         """
-        self._validate_uri("initiate_login_uri")
+        self._validate_https_uri("initiate_login_uri")
 
     def validate_request_object_signing_alg(self):
         """JWS [JWS] alg algorithm [JWA] that MUST be used for signing Request Objects
