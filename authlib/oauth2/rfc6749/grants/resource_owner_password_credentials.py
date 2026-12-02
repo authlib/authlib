@@ -1,5 +1,6 @@
 import logging
 
+from ..errors import InvalidGrantError
 from ..errors import InvalidRequestError
 from ..errors import UnauthorizedClientError
 from ..responses import JsonResponse
@@ -102,9 +103,9 @@ class ResourceOwnerPasswordCredentialsGrant(BaseGrant, TokenEndpointMixin):
         log.debug("Authenticate user of %r", params["username"])
         user = self.authenticate_user(params["username"], params["password"])
         if not user:
-            raise InvalidRequestError(
-                "Invalid 'username' or 'password' in request.",
-            )
+            # Per RFC 6749 §5.2, invalid resource owner credentials are an
+            # invalid_grant error.
+            raise InvalidGrantError("Invalid 'username' or 'password' in request.")
         self.request.client = client
         self.request.user = user
         self.validate_requested_scope()

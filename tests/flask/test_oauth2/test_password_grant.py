@@ -148,7 +148,7 @@ def test_invalid_request(test_client, server):
         headers=headers,
     )
     resp = json.loads(rv.data)
-    assert resp["error"] == "invalid_request"
+    assert resp["error"] == "invalid_grant"
 
 
 def test_invalid_grant_type(test_client, server, db, client):
