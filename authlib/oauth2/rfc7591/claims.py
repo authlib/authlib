@@ -3,6 +3,7 @@ from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
 
 from authlib.common.urls import is_valid_url
+from authlib.common.urls import urlparse
 from authlib.oauth2.claims import BaseClaims
 
 from ..rfc6749 import scope_to_list
@@ -95,7 +96,7 @@ class ClientMetadataClaims(BaseClaims):
         page.  The value of this field MAY be internationalized, as
         described in Section 2.2.
         """
-        self._validate_uri("client_uri")
+        self._validate_web_uri("client_uri")
 
     def validate_logo_uri(self):
         """URL string that references a logo for the client.  If present, the
@@ -104,7 +105,7 @@ class ClientMetadataClaims(BaseClaims):
         value of this field MAY be internationalized, as described in
         Section 2.2.
         """
-        self._validate_uri("logo_uri")
+        self._validate_web_uri("logo_uri")
 
     def validate_scope(self):
         """String containing a space-separated list of scope values (as
@@ -133,7 +134,7 @@ class ClientMetadataClaims(BaseClaims):
         field MUST point to a valid web page.  The value of this field MAY
         be internationalized, as described in Section 2.2.
         """
-        self._validate_uri("tos_uri")
+        self._validate_web_uri("tos_uri")
 
     def validate_policy_uri(self):
         """URL string that points to a human-readable privacy policy document
@@ -143,7 +144,7 @@ class ClientMetadataClaims(BaseClaims):
         value of this field MUST point to a valid web page.  The value of
         this field MAY be internationalized, as described in Section 2.2.
         """
-        self._validate_uri("policy_uri")
+        self._validate_web_uri("policy_uri")
 
     def validate_jwks_uri(self):
         """URL string referencing the client's JSON Web Key (JWK) Set
@@ -221,6 +222,13 @@ class ClientMetadataClaims(BaseClaims):
         if uri is None:
             uri = self.get(key)
         if uri and not is_valid_url(uri, fragments_allowed=False):
+            raise InvalidClaimError(key)
+
+    def _validate_web_uri(self, key):
+        # Per RFC 7591 §2, the value MUST point to a valid web page or image file.
+        self._validate_uri(key)
+        uri = self.get(key)
+        if uri and urlparse.urlparse(uri).scheme not in ("http", "https"):
             raise InvalidClaimError(key)
 
     @classmethod
