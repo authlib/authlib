@@ -393,6 +393,29 @@ async def test_auto_refresh_token_after_explicit_client_credentials():
 
 
 @pytest.mark.asyncio
+async def test_auto_refresh_token_with_fetch_token_url():
+    """Without a token_endpoint, a new token is fetched from the fetch_token URL."""
+    urls = []
+
+    async def assert_func(request):
+        urls.append(str(request.url))
+
+    transport = ASGITransport(AsyncMockDispatch(default_token, assert_func=assert_func))
+
+    async with AsyncOAuth2Client("foo", transport=transport) as client:
+        await client.fetch_token("https://provider.test/token")
+
+        client.token = dict(access_token="a", token_type="bearer", expires_at=100)
+        await client.get("https://resource.test/user")
+
+    assert urls == [
+        "https://provider.test/token",
+        "https://provider.test/token",
+        "https://resource.test/user",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_auto_refresh_token_sends_access_token_params():
     """A new token fetched on expiry is requested with access_token_params."""
     bodies = []
