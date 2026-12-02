@@ -470,25 +470,46 @@ class AuthorizationServer(Hookable):
             except OAuth2Error as error:
                 return self.handle_error_response(endpoint_request, error)
 
-    def create_authorization_response(self, request=None, grant_user=None, grant=None):
+    def create_authorization_response(
+        self, request=None, grant_user=None, grant=None, error=None
+    ):
         """Validate authorization request and create authorization response.
 
         :param request: HTTP request instance.
         :param grant_user: if granted, it is resource owner. If denied,
             it is None.
         :param grant: the grant returned by :meth:`get_consent_grant`
+        :param error: an :class:`~authlib.oauth2.OAuth2Error` that ends the
+            request instead of the authorization response
         :returns: Response
-        :raises TypeError: without ``grant``
+        :raises TypeError: without ``grant``, or with both ``grant_user`` and
+            ``error``
         :raises ValueError: if ``grant_user`` is not the user of the
             authorization session
 
         When :meth:`get_consent_grant` deferred an error until the login of
         the user, the error is returned without redirection.
+
+        Pass ``error`` instead of ``grant_user`` to end the request with an
+        error of the application, for instance from the consent page. It is
+        sent like the errors of the grant, with the ``state`` of the request,
+        to the redirect URI of the grant, and with its response mode::
+
+            error = AccessDeniedError(description="The account is locked.")
+            return server.create_authorization_response(grant=grant, error=error)
+
+        An error that :meth:`get_consent_grant` deferred is returned instead.
         """
         if grant is None:
             raise TypeError(
                 "create_authorization_response() requires the 'grant' returned "
                 "by get_consent_grant()."
+            )
+
+        if error is not None and grant_user is not None:
+            raise TypeError(
+                "create_authorization_response() takes 'grant_user' or 'error', "
+                "not both."
             )
 
         session = grant.authorization_session
@@ -505,7 +526,9 @@ class AuthorizationServer(Hookable):
             except OAuth2Error as error:
                 response = self.handle_error_response(request, error)
             else:
-                response = self._create_grant_response(request, grant, grant_user)
+                response = self._create_grant_response(
+                    request, grant, grant_user, error
+                )
 
             grant.execute_hook("after_authorization_response", response)
         finally:
@@ -514,12 +537,15 @@ class AuthorizationServer(Hookable):
 
         return response
 
-    def _create_grant_response(self, request, grant, grant_user):
+    def _create_grant_response(self, request, grant, grant_user, error=None):
         """Return the authorization response of a grant, or its error."""
         if grant._deferred_error is not None:
             return self.handle_error_response(request, grant._deferred_error)
 
         try:
+            if error is not None:
+                raise _application_error(error, grant)
+
             redirect_uri = grant.validate_authorization_request()
             result = grant.create_authorization_response(redirect_uri, grant_user)
             return self._send_response(result)
@@ -596,6 +622,17 @@ def _set_error_response_mode(error, grant):
     """Send the error with the response mode chosen for the request."""
     if error.response_mode is None:
         error.response_mode = getattr(grant, "response_mode", None)
+
+
+def _application_error(error, grant):
+    """Return a copy of an application error, redirected like the errors of
+    the grant."""
+    copied = type(error).__new__(type(error))
+    copied.__dict__.update(error.__dict__)
+    copied.args = error.args
+    copied.redirect_uri = grant.redirect_uri or grant.validate_authorization_request()
+    copied.redirect_fragment = grant.ERROR_RESPONSE_FRAGMENT
+    return copied
 
 
 def _create_grant(grant_cls, extensions, request, server):
