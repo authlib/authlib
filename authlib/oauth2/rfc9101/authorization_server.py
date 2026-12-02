@@ -354,13 +354,19 @@ class JWTAuthenticationRequest:
             class JWTAuthenticationRequest(rfc9101.JWTAuthenticationRequest):
                 def resolve_client_public_key(self, client):
                     if client.jwks_uri:
-                        data = requests.get(client.jwks_uri).json()
-                        return KeySet.import_key_set(data)
+                        response = requests.get(
+                            client.jwks_uri, timeout=5, allow_redirects=False
+                        )
+                        return KeySet.import_key_set(response.json())
 
                     if client.jwks:
                         return KeySet.import_key_set(client.jwks)
 
                     return None
+
+        This method runs at the authorization endpoint, before the client and
+        the user are authenticated. Fetch ``jwks_uri`` with a timeout, without
+        following redirects, and preferably from a cache.
 
         These keys verify the Request Objects signed with an asymmetric
         algorithm. :meth:`resolve_client_secret` handles HMAC algorithms.
