@@ -72,7 +72,7 @@ class LegacyMixin:
     def get_compatible_claims(self, request: OAuth2Request):
         now = int(time.time())
 
-        claims = self.get_client_claims(request.client)
+        claims = dict(self.get_client_claims(request.client))
         claims.setdefault("iat", now)
         claims.setdefault("exp", now + self.DEFAULT_EXPIRES_IN)
         claims.setdefault("auth_time", now)
