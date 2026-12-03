@@ -165,6 +165,27 @@ Two requests that exchange the same code at the same time can both get a
 token. To prevent it, lock the code while it is exchanged, for instance with
 ``SELECT ... FOR UPDATE`` in ``query_authorization_code``.
 
+Refresh Tokens
+~~~~~~~~~~~~~~
+
+By default, the grant issues a refresh token to a client that may use the
+``refresh_token`` grant type. The server also needs a
+``refresh_token_generator`` in ``AUTHLIB_OAUTH2_PROVIDER``. To decide for each
+code, re-implement :meth:`~AuthorizationCodeGrant.should_issue_refresh_token`.
+For instance, to issue a refresh token only for an ``offline`` scope:
+
+.. code-block:: python
+
+    from authlib.oauth2.rfc6749.util import scope_to_list
+
+    class AuthorizationCodeGrant(grants.AuthorizationCodeGrant):
+        # ... the methods of the previous example
+
+        def should_issue_refresh_token(self, client, authorization_code):
+            if not client.check_grant_type("refresh_token"):
+                return False
+            return "offline" in scope_to_list(authorization_code.get_scope())
+
 Implicit Grant
 --------------
 
