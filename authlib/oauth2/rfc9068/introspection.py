@@ -8,6 +8,7 @@ from ..rfc6749 import JsonResponse
 from ..rfc7662 import IntrospectionEndpoint
 from .claims import JWTAccessTokenClaims
 from .claims import _is_access_token
+from .claims import _read_unverified_access_token
 from .token_validator import JWTBearerTokenValidator
 
 
@@ -50,6 +51,8 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
 
     def create_endpoint_response(self, request):
         """"""
+        self._skip_other_tokens(request)
+
         # The authorization server first validates the client credentials
         client = self.authenticate_endpoint_client(request)
 
@@ -60,6 +63,23 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
         # the authorization server invalidates the token
         body = self.create_introspection_payload(token)
         return JsonResponse(body)
+
+    def _skip_other_tokens(self, request):
+        """Pass the other tokens to the next endpoint before the client is
+        authenticated, so that the next endpoint authenticates it only once.
+        The signature is verified after the client authentication.
+        """
+        if "token" not in request.form:
+            return
+
+        token = _read_unverified_access_token(request.form["token"])
+        if token is None:
+            raise ContinueIteration()
+
+        # Per RFC 9068 §4, the issuer identifier MUST exactly match the
+        # value of the iss claim.
+        if token.claims.get("iss") != self.issuer:
+            raise ContinueIteration()
 
     def authenticate_token(self, request, client):
         """"""

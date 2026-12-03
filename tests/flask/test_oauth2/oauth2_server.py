@@ -3,6 +3,7 @@ import base64
 from flask import Flask
 from flask import current_app
 from flask import request
+from joserfc.jwk import OctKey
 
 from authlib.common.encoding import to_bytes
 from authlib.common.encoding import to_unicode
@@ -13,7 +14,10 @@ from authlib.integrations.sqla_oauth2 import create_save_token_func
 from authlib.oauth2 import OAuth2Error
 from authlib.oauth2.form_post import FormPost
 from authlib.oauth2.multiple_response_types import MultipleResponseTypes
+from authlib.oauth2.rfc7523 import ClientSecretJWTAuthentication
+from authlib.oauth2.rfc7523 import client_secret_jwt_sign
 from authlib.oidc.prompt_create import PromptValues
+from tests.util import HMAC_SECRET
 
 from .models import AuthorizationSession
 from .models import Client
@@ -121,3 +125,43 @@ class FormPostResponseModes(MultipleResponseTypes):
 
 def register_form_post(server):
     server.register_extension(FormPostResponseModes([FormPost()]))
+
+
+ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+
+
+def use_client_secret_jwt(server, client, audience):
+    """Authenticate the client with client_secret_jwt, and return the list
+    of the checked jti."""
+    jtis = []
+
+    class ClientSecretJWTAuth(ClientSecretJWTAuthentication):
+        def get_audiences(self):
+            return [audience]
+
+        def validate_jti(self, claims, jti):
+            if jti in jtis:
+                return False
+
+            jtis.append(jti)
+            return True
+
+        def resolve_client_secret(self, client):
+            return client.client_secret
+
+    server.register_client_auth_method("client_secret_jwt", ClientSecretJWTAuth())
+    client.client_secret = HMAC_SECRET
+    client.set_client_metadata(
+        {**client.client_metadata, "token_endpoint_auth_method": "client_secret_jwt"}
+    )
+    db.session.add(client)
+    db.session.commit()
+    assertion = client_secret_jwt_sign(
+        OctKey.import_key(HMAC_SECRET),
+        client_id=client.client_id,
+        token_endpoint=audience,
+    )
+    return jtis, {
+        "client_assertion_type": ASSERTION_TYPE,
+        "client_assertion": assertion,
+    }
