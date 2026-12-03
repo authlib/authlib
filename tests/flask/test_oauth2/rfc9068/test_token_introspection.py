@@ -250,6 +250,9 @@ def test_introspection_different_issuer(test_client, server, claims, client, jwk
         {"auth_time": "invalid"},
         {"client_id": None},
         {"nbf": 4102444800},
+        {"scope": ["profile"]},
+        {"scope": 42},
+        {"scope": ""},
     ],
 )
 def test_introspection_invalid_claim(test_client, claims, client, jwks, changes):

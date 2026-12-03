@@ -1,0 +1,11 @@
+Fixed
+~~~~~
+
+- ``JWTBearerTokenGenerator`` omits the ``scope`` claim when no scope is
+  granted. It used to write an empty ``scope``, so the resource server and the
+  introspection endpoint rejected the token.
+- ``JWTBearerTokenValidator`` and ``JWTIntrospectionEndpoint`` reject a token
+  whose ``scope`` is a list or a number (RFC 8693 §4.2). The resource server
+  returns ``invalid_token``, and the introspection returns
+  ``{"active": false}``. A list used to be accepted, and a number crashed the
+  resource server.

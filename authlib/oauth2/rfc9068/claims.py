@@ -55,6 +55,8 @@ class JWTAccessTokenClaimsValidator(JWTClaimsRegistry):
 
 class JWTAccessTokenClaims(JWTClaims):
     registry_cls = JWTAccessTokenClaimsValidator
+    # Per RFC 8693 §4.2, the value of the scope claim is a JSON string.
+    CLAIM_TYPES = {"scope": str}
     REGISTERED_CLAIMS = JWTClaims.REGISTERED_CLAIMS + [
         "client_id",
         "auth_time",
