@@ -211,6 +211,14 @@ def test_auth_time_claim(test_client, server):
     assert claims["auth_time"] == 1000000000
 
 
+def test_default_aud_claim(test_client, server):
+    """Without aud from get_client_claims, the ID token aud is the client ID
+    as a single string, per OpenID Connect Core §2."""
+    register_oidc_code_grant(server)
+    claims = exchange_code_for_id_token(test_client)
+    assert claims["aud"] == "client-id"
+
+
 def test_user_info_does_not_replace_protocol_claims(test_client, server, monkeypatch):
     """The claims of the user info do not replace the claims set by the
     server."""
@@ -225,7 +233,7 @@ def test_user_info_does_not_replace_protocol_claims(test_client, server, monkeyp
     register_oidc_code_grant(server)
     claims = exchange_code_for_id_token(test_client, {"nonce": "n"})
     assert claims["iss"] == "Authlib"
-    assert claims["aud"] == ["client-id"]
+    assert claims["aud"] == "client-id"
     assert claims["nonce"] == "n"
     assert claims["name"] == "foo"
 
