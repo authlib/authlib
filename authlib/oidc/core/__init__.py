@@ -16,6 +16,8 @@ from .claims import get_claim_cls_by_response_type
 from .claims_parameter import ClaimsParameter
 from .claims_parameter import get_requested_acr_values
 from .claims_parameter import get_requested_sub
+from .client_auth import ClientSecretJWTAuthentication
+from .client_auth import PrivateKeyJWTAuthentication
 from .grants import OpenIDCode
 from .grants import OpenIDHybridGrant
 from .grants import OpenIDImplicitGrant
@@ -29,6 +31,8 @@ __all__ = [
     "AuthorizationCodeMixin",
     "AuthorizationSessionMixin",
     "ClaimsParameter",
+    "ClientSecretJWTAuthentication",
+    "PrivateKeyJWTAuthentication",
     "IDToken",
     "CodeIDToken",
     "ImplicitIDToken",

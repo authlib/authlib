@@ -116,6 +116,90 @@ provider metadata.
     :show-inheritance:
     :members:
 
+.. _oidc_client_authentication:
+
+Client authentication with JWTs
+-------------------------------
+
+OpenID Connect Core 1.0 §9 defines two client authentication methods, based
+on the JWTs of :ref:`RFC 7523 <jwt_client_authentication>`. Authlib provides
+one class for each method:
+
+* :class:`ClientSecretJWTAuthentication` for ``client_secret_jwt``. The client
+  signs the JWT with its secret, using ``HS256``, ``HS384`` or ``HS512``.
+* :class:`PrivateKeyJWTAuthentication` for ``private_key_jwt``. The client
+  signs the JWT with its private key, using an asymmetric algorithm such as
+  ``RS256``, ``PS256``, ``ES256`` or ``Ed25519``.
+
+Each class only accepts the clients registered with its method, in their
+``token_endpoint_auth_method``. A client registered with ``private_key_jwt``
+cannot authenticate with its secret, and an HMAC key in its JWK set is never
+used. Change ``ALGORITHMS`` to restrict the accepted algorithms:
+
+.. code-block:: python
+
+    import time
+
+    from joserfc.jwk import KeySet
+
+    class ClientSecretJWTAuth(ClientSecretJWTAuthentication):
+        def get_audiences(self):
+            # Per RFC 7523 §3, aud identifies the authorization server.
+            return ['https://example.com/oauth/token', 'https://example.com']
+
+        def validate_jti(self, claims, jti):
+            # Per OpenID Connect Core 1.0 §9, jti is REQUIRED.
+            key = 'jti:{}-{}'.format(claims['sub'], jti)
+            timeout = claims['exp'] - int(time.time()) + self.leeway
+            return cache.add(key, 1, timeout=max(timeout, 1))
+
+        def resolve_client_secret(self, client):
+            return client.client_secret
+
+    class PrivateKeyJWTAuth(PrivateKeyJWTAuthentication):
+        def get_audiences(self):
+            return ['https://example.com/oauth/token', 'https://example.com']
+
+        def validate_jti(self, claims, jti):
+            ...
+
+        def resolve_client_public_key(self, client):
+            return KeySet.import_key_set(client.jwks)
+
+    authorization_server.register_client_auth_method(
+        ClientSecretJWTAuth.CLIENT_AUTH_METHOD, ClientSecretJWTAuth()
+    )
+    authorization_server.register_client_auth_method(
+        PrivateKeyJWTAuth.CLIENT_AUTH_METHOD, PrivateKeyJWTAuth()
+    )
+
+``client_secret_jwt`` needs the secret of the client in plain text, so the
+server cannot store it as a hash. ``resolve_client_secret`` returns it.
+
+``get_audiences`` and ``validate_jti`` work as in
+:ref:`RFC 7523 <jwt_client_authentication>`. Add the methods to the grants
+that accept them:
+
+.. code-block:: python
+
+    from authlib.oauth2.rfc6749 import grants
+
+    class AuthorizationCodeGrant(grants.AuthorizationCodeGrant):
+        TOKEN_ENDPOINT_AUTH_METHODS = [
+            'client_secret_basic',
+            'client_secret_jwt',
+            'private_key_jwt',
+        ]
+        # ...
+
+.. autoclass:: ClientSecretJWTAuthentication
+    :show-inheritance:
+    :members:
+
+.. autoclass:: PrivateKeyJWTAuthentication
+    :show-inheritance:
+    :members:
+
 OpenID Claims
 -------------
 

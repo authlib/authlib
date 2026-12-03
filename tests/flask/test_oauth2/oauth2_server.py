@@ -14,8 +14,8 @@ from authlib.integrations.sqla_oauth2 import create_save_token_func
 from authlib.oauth2 import OAuth2Error
 from authlib.oauth2.form_post import FormPost
 from authlib.oauth2.multiple_response_types import MultipleResponseTypes
-from authlib.oauth2.rfc7523 import ClientSecretJWTAuthentication
 from authlib.oauth2.rfc7523 import client_secret_jwt_sign
+from authlib.oidc.core import ClientSecretJWTAuthentication
 from authlib.oidc.prompt_create import PromptValues
 from tests.util import HMAC_SECRET
 

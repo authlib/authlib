@@ -119,10 +119,10 @@ Using JWTs for Client Authentication
 
 In :ref:`specs/rfc6749`, Authlib provided three built-in client authentication
 methods, which are ``none``, ``client_secret_post`` and ``client_secret_basic``.
-With the power of Assertion Framework, we can add more client authentication
-methods. In this section, Authlib provides two more options:
-``client_secret_jwt`` and ``private_key_jwt``. RFC 7523 itself doesn't define
-any names, these two names are defined by OpenID Connect in ClientAuthentication_.
+RFC 7523 adds client authentication with a JWT, but it does not define any
+method name. :class:`JWTBearerClientAssertion` uses the ``client_assertion_jwt``
+method. The ``client_secret_jwt`` and ``private_key_jwt`` methods are defined by
+OpenID Connect. See :ref:`oidc_client_authentication`.
 
 The JWT replaces the client credentials in a token request of any grant
 type. For instance, with the authorization code grant:
@@ -161,7 +161,7 @@ type. For instance, with the authorization code grant:
    ``client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer``
    and a JWT as ``client_assertion``. In the JWT, ``iss`` and ``sub`` are the
    ``client_id``. The authorization server checks the signature with the
-   client secret or public key, according to the method of the client.
+   key of the client.
 6. The authorization server returns the token response of the grant.
 7. The client calls the API of the Resource Server with the access token, in
    the ``Authorization: Bearer`` header.
@@ -173,18 +173,8 @@ The :class:`~authlib.oauth2.rfc6749.AuthorizationServer` has provided a method
 :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.register_client_auth_method`
 to add more client authentication methods.
 
-Authlib provides one class for each method:
-
-* :class:`ClientSecretJWTAuthentication` for ``client_secret_jwt``. The client
-  signs the JWT with its secret, using ``HS256``, ``HS384`` or ``HS512``.
-* :class:`PrivateKeyJWTAuthentication` for ``private_key_jwt``. The client
-  signs the JWT with its private key, using an asymmetric algorithm such as
-  ``RS256``, ``PS256``, ``ES256`` or ``Ed25519``.
-
-Each class only accepts the clients registered with its method, in their
-``token_endpoint_auth_method``. A client registered with ``private_key_jwt``
-cannot authenticate with its secret, and an HMAC key in its JWK set is never
-used. Change ``ALGORITHMS`` to restrict the accepted algorithms:
+Only the clients registered with ``client_assertion_jwt``, in their
+``token_endpoint_auth_method``, can use :class:`JWTBearerClientAssertion`:
 
 .. code-block:: python
 
@@ -192,40 +182,30 @@ used. Change ``ALGORITHMS`` to restrict the accepted algorithms:
 
     from joserfc.jwk import KeySet
 
-    class ClientSecretJWTAuth(ClientSecretJWTAuthentication):
+    class JWTClientAuth(JWTBearerClientAssertion):
         def get_audiences(self):
             # Per RFC 7523 §3, aud identifies the authorization server.
             return ['https://example.com/oauth/token', 'https://example.com']
 
         def validate_jti(self, claims, jti):
-            # Per OpenID Connect Core 1.0 §9, jti is REQUIRED.
-            # RFC 7523 §3 makes it optional.
             key = 'jti:{}-{}'.format(claims['sub'], jti)
             timeout = claims['exp'] - int(time.time()) + self.leeway
             return cache.add(key, 1, timeout=max(timeout, 1))
-
-        def resolve_client_secret(self, client):
-            return client.client_secret
-
-    class PrivateKeyJWTAuth(PrivateKeyJWTAuthentication):
-        def get_audiences(self):
-            return ['https://example.com/oauth/token', 'https://example.com']
-
-        def validate_jti(self, claims, jti):
-            ...
 
         def resolve_client_public_key(self, client):
             return KeySet.import_key_set(client.jwks)
 
     authorization_server.register_client_auth_method(
-        ClientSecretJWTAuth.CLIENT_AUTH_METHOD, ClientSecretJWTAuth()
-    )
-    authorization_server.register_client_auth_method(
-        PrivateKeyJWTAuth.CLIENT_AUTH_METHOD, PrivateKeyJWTAuth()
+        JWTClientAuth.CLIENT_AUTH_METHOD, JWTClientAuth()
     )
 
-``client_secret_jwt`` needs the secret of the client in plain text, so the
-server cannot store it as a hash. ``resolve_client_secret`` returns it.
+``resolve_client_public_key`` returns the key that verifies the signature of
+the client. Do not return the client secret and asymmetric keys in the same key
+set. Per :rfc:`RFC 8725 §3.1 <8725#section-3.1>`, each key MUST be used with
+exactly one algorithm. With both kinds of keys, the client could sign with its
+secret instead of its private key. Change ``ALGORITHMS`` to restrict the
+accepted algorithms. By default, they are the algorithms that joserfc
+recommends.
 
 ``validate_jti`` keeps the ``jti`` until the assertion expires, that is until
 ``exp`` plus ``leeway``. ``cache.add`` only sets the key when it is absent, so
@@ -238,9 +218,8 @@ URL MAY be used. The example also accepts the issuer identifier. The list
 must not be empty. Client
 assertions are rejected with ``invalid_client`` if it is empty.
 
-Now we have added these client auth methods to authorization server, but no
-grant types support them, you need to add them to the supported grant types
-too, e.g. we want to support them in authorization code grant:
+No grant accepts this method yet. Add it to the
+``TOKEN_ENDPOINT_AUTH_METHODS`` of the grants that accept it:
 
 .. code-block:: python
 
@@ -249,23 +228,18 @@ too, e.g. we want to support them in authorization code grant:
     class AuthorizationCodeGrant(grants.AuthorizationCodeGrant):
         TOKEN_ENDPOINT_AUTH_METHODS = [
             'client_secret_basic',
-            'client_secret_jwt',
-            'private_key_jwt',
+            'client_assertion_jwt',
         ]
         # ...
-
-Earlier versions used :class:`JWTBearerClientAssertion` directly, with the
-``client_assertion_jwt`` method for both cases. This is deprecated, because
-the client could choose the method through the ``alg`` of its JWT.
-
-.. _ClientAuthentication: http://openid.net/specs/openid-connect-core-1_0.html#ClientAuthentication
 
 .. _jwt_oauth2session:
 
 Using JWTs Client Assertion in OAuth2Session
 --------------------------------------------
 
-Authlib RFC 7523 provides two more client authentication methods for :ref:`OAuth 2 Session <oauth_2_session>`:
+Authlib provides two more client authentication methods for
+:ref:`OAuth 2 Session <oauth_2_session>`. They are defined by OpenID Connect
+Core 1.0 §9, with the JWTs of RFC 7523:
 
 1. ``client_secret_jwt``
 2. ``private_key_jwt``
@@ -308,14 +282,6 @@ API Reference
 -------------
 
 .. autoclass:: JWTBearerGrant
-    :member-order: bysource
-    :members:
-
-.. autoclass:: ClientSecretJWTAuthentication
-    :member-order: bysource
-    :members:
-
-.. autoclass:: PrivateKeyJWTAuthentication
     :member-order: bysource
     :members:
 

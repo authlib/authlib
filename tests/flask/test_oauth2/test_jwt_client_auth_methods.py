@@ -7,13 +7,12 @@ from joserfc.jwk import OctKey
 from joserfc.jwk import OKPKey
 from joserfc.jwk import RSAKey
 
-from authlib.deprecate import AuthlibDeprecationWarning
 from authlib.oauth2.rfc6749.grants import ClientCredentialsGrant
-from authlib.oauth2.rfc7523 import ClientSecretJWTAuthentication
 from authlib.oauth2.rfc7523 import JWTBearerClientAssertion
-from authlib.oauth2.rfc7523 import PrivateKeyJWTAuthentication
 from authlib.oauth2.rfc7523 import client_secret_jwt_sign
 from authlib.oauth2.rfc7523 import private_key_jwt_sign
+from authlib.oidc.core import ClientSecretJWTAuthentication
+from authlib.oidc.core import PrivateKeyJWTAuthentication
 from tests.util import HMAC_SECRET
 
 TOKEN_ENDPOINT = "https://provider.test/oauth/token"
@@ -156,18 +155,6 @@ def test_other_auth_method(test_client, client, db):
     assert resp["error"] == "invalid_client"
 
 
-def test_client_assertion_jwt_is_deprecated():
-    """Using or subclassing JWTBearerClientAssertion is deprecated."""
-    with pytest.warns(AuthlibDeprecationWarning, match="JWTBearerClientAssertion"):
-        JWTBearerClientAssertion()
-
-    class OldAuth(JWTBearerClientAssertion):
-        CLIENT_AUTH_METHOD = "private_key_jwt"
-
-    with pytest.warns(AuthlibDeprecationWarning, match="JWTBearerClientAssertion"):
-        OldAuth()
-
-
 @pytest.mark.parametrize("secret", [None, ""])
 def test_client_secret_jwt_without_secret(test_client, client, db, secret):
     """A client_secret_jwt client without a secret gets invalid_client."""
@@ -177,10 +164,3 @@ def test_client_secret_jwt_without_secret(test_client, client, db, secret):
     db.session.commit()
     resp = request_token(test_client, sign_with_secret())
     assert resp["error"] == "invalid_client"
-
-
-def test_new_methods_are_not_deprecated(recwarn):
-    """The client_secret_jwt and private_key_jwt classes do not warn."""
-    SecretAuth()
-    KeyAuth()
-    assert not [w for w in recwarn if w.category is AuthlibDeprecationWarning]
