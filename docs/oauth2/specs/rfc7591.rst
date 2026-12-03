@@ -66,6 +66,17 @@ Before registering the endpoint, implement the missing methods:
                 'token_endpoint_auth_methods_supported': ['client_secret_basic'],
             }
 
+The client metadata is checked against this server metadata. Per
+:rfc:`RFC 7591 §2 <7591#section-2>`, omitted metadata have default values:
+``client_secret_basic`` for ``token_endpoint_auth_method``,
+``authorization_code`` for ``grant_types`` and ``code`` for
+``response_types``. A default value that the server does not support gets an
+``invalid_client_metadata`` error. Per :rfc:`RFC 7591 §2.1 <7591#section-2.1>`,
+``code`` goes with ``authorization_code``. So the default ``code`` is only
+checked for clients with the ``authorization_code`` grant type, and the
+default ``authorization_code`` only for clients with the ``code`` response
+type. An empty list is handled like an omitted one.
+
 If developers want to support ``software_statement``, additional methods
 should be implemented:
 

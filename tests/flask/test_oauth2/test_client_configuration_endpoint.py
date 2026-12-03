@@ -344,6 +344,22 @@ def test_update_invalid_metadata(test_client, metadata, client, token):
     assert resp["error"] == "invalid_client_metadata"
 
 
+def test_update_unsupported_default_value(test_client, metadata, client, token):
+    """Per RFC 7591 §2, an omitted metadata has a default value, which the
+    server must support."""
+    metadata["grant_types_supported"] = ["client_credentials"]
+    headers = {"Authorization": f"bearer {token.access_token}"}
+    body = {"client_id": client.client_id, "client_name": "NewAuthlib"}
+    rv = test_client.put("/configure_client/client-id", json=body, headers=headers)
+    resp = json.loads(rv.data)
+    assert rv.status_code == 400
+    assert resp["error"] == "invalid_client_metadata"
+    assert resp["error_description"] == (
+        "The server does not support 'authorization_code', the default value of "
+        "the omitted 'grant_types'."
+    )
+
+
 def test_update_scopes_supported(test_client, metadata, token):
     metadata["scopes_supported"] = ["profile", "email"]
 

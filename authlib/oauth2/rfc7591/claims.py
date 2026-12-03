@@ -1,3 +1,5 @@
+import copy
+
 from joserfc.errors import InvalidClaimError
 from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
@@ -7,6 +9,17 @@ from authlib.common.urls import urlparse
 from authlib.oauth2.claims import BaseClaims
 
 from ..rfc6749 import scope_to_list
+
+_DEFAULT_VALUE_ERROR = (
+    "The server does not support '{}', the default value of the omitted '{}'."
+)
+
+# Per RFC 7591 §2, the default values of omitted metadata.
+_DEFAULT_VALUES = {
+    "token_endpoint_auth_method": "client_secret_basic",
+    "grant_types": ["authorization_code"],
+    "response_types": ["code"],
+}
 
 _AUTH_METHODS_WITHOUT_SECRET = {
     "none",
@@ -55,6 +68,7 @@ class ClientMetadataClaims(BaseClaims):
 
     def validate(self, now=None, leeway=0):
         super().validate(now, leeway)
+        omitted = {key for key in _DEFAULT_VALUES if key not in self}
         self.validate_redirect_uris()
         self.validate_token_endpoint_auth_method()
         self.validate_grant_types()
@@ -70,6 +84,7 @@ class ClientMetadataClaims(BaseClaims):
         self.validate_jwks()
         self.validate_software_id()
         self.validate_software_version()
+        self._validate_default_values(omitted)
 
     def validate_redirect_uris(self):
         """Array of redirection URI strings for use in redirect-based flows
@@ -256,6 +271,40 @@ class ClientMetadataClaims(BaseClaims):
         of this specification.
         """
 
+    def _validate_default_values(self, omitted):
+        """Check the default values of the omitted metadata against the
+        metadata of the server. A value that a validate method set in place of
+        the default is not checked."""
+        for key, default in _DEFAULT_VALUES.items():
+            if key not in omitted or self.get(key, default) != default:
+                continue
+
+            # Per RFC 7591 §2.1, "code" goes with the "authorization_code"
+            # grant type.
+            if key == "grant_types" and not _uses_code(self):
+                continue
+
+            if key == "response_types" and not _uses_authorization_code(self):
+                continue
+
+            self._validate_default_value(key, default)
+
+    def _validate_default_value(self, key, value):
+        """Check the default value of the key with its claims options."""
+        value = copy.copy(value)
+        text = " ".join(value) if isinstance(value, list) else value
+        error = InvalidClaimError(key, _DEFAULT_VALUE_ERROR.format(text, key))
+        option = self.options.get(key)
+        if option:
+            try:
+                self.registry_cls(**{key: option}).check_value(key, value)
+            except InvalidClaimError:
+                raise error from None
+
+        validate = self._validate_hooks.get(key)
+        if validate and not validate(self, copy.copy(value)):
+            raise error
+
     def _validate_uri(self, key, uri=None):
         if uri is None:
             uri = self.get(key)
@@ -308,9 +357,15 @@ class ClientMetadataClaims(BaseClaims):
             def _validate_response_types(claims, value):
                 # If omitted, the default is that the client will use only the "code"
                 # response type.
-                response_types = (
-                    [set(items.split()) for items in value] if value else [{"code"}]
-                )
+                # Per RFC 7591 §2.1, "code" goes with the "authorization_code"
+                # grant type.
+                if value:
+                    response_types = [set(items.split()) for items in value]
+                elif _uses_authorization_code(claims):
+                    response_types = [{"code"}]
+                else:
+                    response_types = []
+
                 return all(
                     response_type in response_types_supported
                     for response_type in response_types
@@ -324,7 +379,15 @@ class ClientMetadataClaims(BaseClaims):
             def _validate_grant_types(claims, value):
                 # If omitted, the default behavior is that the client will use only
                 # the "authorization_code" Grant Type.
-                grant_types = set(value) if value else {"authorization_code"}
+                # Per RFC 7591 §2.1, "code" goes with the "authorization_code"
+                # grant type.
+                if value:
+                    grant_types = set(value)
+                elif _uses_code(claims):
+                    grant_types = {"authorization_code"}
+                else:
+                    grant_types = set()
+
                 return grant_types_supported.issuperset(grant_types)
 
             options["grant_types"] = {"validate": _validate_grant_types}
@@ -333,6 +396,23 @@ class ClientMetadataClaims(BaseClaims):
             options["token_endpoint_auth_method"] = {"values": auth_methods_supported}
 
         return options
+
+
+def _uses_code(claims):
+    """Tell whether the response types of the client, or their default value,
+    have the code response type."""
+    response_types = claims.get("response_types")
+    if not response_types:
+        return _uses_authorization_code(claims)
+
+    return any("code" in response_type.split() for response_type in response_types)
+
+
+def _uses_authorization_code(claims):
+    """Tell whether the grant types of the client, or their default value,
+    have the authorization_code grant type."""
+    grant_types = claims.get("grant_types") or ["authorization_code"]
+    return "authorization_code" in grant_types
 
 
 def _validate_response_type_grants(claims, grant_types_by_word):
