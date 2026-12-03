@@ -77,3 +77,37 @@ def test_validate_web_uri_scheme(field, uri):
 def test_validate_web_uri_http(field, uri):
     claims = ClientMetadataClaims({field: uri}, {})
     claims.validate()
+
+
+@pytest.mark.parametrize(
+    "metadata,valid",
+    [
+        ({"grant_types": ["authorization_code"], "response_types": ["code"]}, True),
+        ({"grant_types": ["implicit"], "response_types": ["token"]}, True),
+        (
+            {
+                "grant_types": ["authorization_code", "implicit"],
+                "response_types": ["code token"],
+            },
+            True,
+        ),
+        ({"grant_types": ["client_credentials"], "response_types": []}, True),
+        ({"grant_types": ["client_credentials"]}, True),
+        ({"response_types": ["token"]}, True),
+        ({"grant_types": ["implicit"], "response_types": ["code"]}, False),
+        ({"grant_types": ["authorization_code"], "response_types": ["token"]}, False),
+        (
+            {"grant_types": ["authorization_code"], "response_types": ["code token"]},
+            False,
+        ),
+        ({"grant_types": [], "response_types": ["code"]}, False),
+    ],
+)
+def test_validate_response_types_grant_types(metadata, valid):
+    """Per RFC 7591 §2.1, a response type needs its grant type."""
+    claims = ClientMetadataClaims(metadata, {})
+    if valid:
+        claims.validate()
+    else:
+        with pytest.raises(InvalidClaimError, match="response type needs"):
+            claims.validate()

@@ -114,3 +114,41 @@ def test_default_max_age_invalid_number(value):
     claims = ClientMetadataClaims({"default_max_age": value}, {})
     with pytest.raises(InvalidClaimError):
         claims.validate()
+
+
+@pytest.mark.parametrize(
+    "metadata,valid",
+    [
+        ({"grant_types": ["implicit"], "response_types": ["id_token"]}, True),
+        ({"grant_types": ["implicit"], "response_types": ["id_token token"]}, True),
+        (
+            {
+                "grant_types": ["authorization_code", "implicit"],
+                "response_types": ["code id_token"],
+            },
+            True,
+        ),
+        ({"response_types": ["id_token"]}, True),
+        ({"grant_types": ["authorization_code"], "response_types": ["code"]}, True),
+        (
+            {"grant_types": ["authorization_code"], "response_types": ["id_token"]},
+            False,
+        ),
+        (
+            {
+                "grant_types": ["authorization_code"],
+                "response_types": ["code id_token"],
+            },
+            False,
+        ),
+    ],
+)
+def test_response_types_grant_types(metadata, valid):
+    """Per OpenID Connect Registration §2, a response type needs the grant
+    types of its words."""
+    claims = ClientMetadataClaims(metadata, {})
+    if valid:
+        claims.validate()
+    else:
+        with pytest.raises(InvalidClaimError, match="response type needs"):
+            claims.validate()

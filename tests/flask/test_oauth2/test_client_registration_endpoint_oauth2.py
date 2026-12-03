@@ -424,6 +424,19 @@ def test_grant_types_supported(test_client, metadata):
     assert resp["error"] in "invalid_client_metadata"
 
 
+def test_response_types_need_grant_types(test_client):
+    """Per RFC 7591 §2.1, a response type needs its grant type."""
+    headers = {"Authorization": "bearer abc"}
+    body = {"grant_types": ["implicit"], "response_types": ["code"]}
+    rv = test_client.post("/create_client", json=body, headers=headers)
+    assert rv.status_code == 400
+    resp = json.loads(rv.data)
+    assert resp["error"] == "invalid_client_metadata"
+    assert resp["error_description"] == (
+        "The 'code' response type needs the 'authorization_code' grant type."
+    )
+
+
 def test_token_endpoint_auth_methods_supported(test_client, metadata):
     metadata["token_endpoint_auth_methods_supported"] = ["client_secret_basic"]
 

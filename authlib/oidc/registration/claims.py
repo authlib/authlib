@@ -6,6 +6,7 @@ from joserfc.errors import InvalidClaimError
 from authlib.common.security import is_secure_transport
 from authlib.common.urls import is_valid_url
 from authlib.oauth2.claims import BaseClaims
+from authlib.oauth2.rfc7591.claims import _validate_response_type_grants
 
 _SIGNING_ALG_CLAIMS = [
     "id_token_signed_response_alg",
@@ -74,6 +75,7 @@ class ClientMetadataClaims(BaseClaims):
         "request_object_encryption_enc": str,
         "request_uris": [str],
         "response_types": [str],
+        "grant_types": [str],
     }
 
     def validate(self, now=None, leeway=0):
@@ -96,6 +98,7 @@ class ClientMetadataClaims(BaseClaims):
         self.validate_request_object_encryption_alg()
         self.validate_request_object_encryption_enc()
         self.validate_request_uris()
+        self.validate_response_types()
 
     def _validate_uri(self, key):
         uri = self.get(key)
@@ -427,3 +430,15 @@ class ClientMetadataClaims(BaseClaims):
         uris = self.get("request_uris") or []
         if not all(is_secure_transport(uri, allow_loopback=False) for uri in uris):
             raise InvalidClaimError("request_uris")
+
+    def validate_response_types(self):
+        """Per OpenID Connect Registration §2, the grant types that a response
+        type needs MUST be in ``grant_types``. ``code`` needs the
+        ``authorization_code`` grant type, ``token`` and ``id_token`` need the
+        ``implicit`` grant type. The check only runs when the client sends both
+        ``grant_types`` and ``response_types``.
+        """
+        _validate_response_type_grants(
+            self,
+            {"code": "authorization_code", "token": "implicit", "id_token": "implicit"},
+        )

@@ -101,7 +101,15 @@ class ClientMetadataClaims(BaseClaims):
     def validate_response_types(self):
         """Array of the OAuth 2.0 response type strings that the client can
         use at the authorization endpoint.
+
+        Per RFC 7591 §2.1, a ``code`` response type needs the
+        ``authorization_code`` grant type, and a ``token`` response type needs
+        the ``implicit`` grant type. The check only runs when the client sends
+        both ``grant_types`` and ``response_types``.
         """
+        _validate_response_type_grants(
+            self, {"code": "authorization_code", "token": "implicit"}
+        )
 
     def validate_client_name(self):
         """Human-readable string name of the client to be presented to the
@@ -325,3 +333,22 @@ class ClientMetadataClaims(BaseClaims):
             options["token_endpoint_auth_method"] = {"values": auth_methods_supported}
 
         return options
+
+
+def _validate_response_type_grants(claims, grant_types_by_word):
+    """Refuse a response type when grant_types lacks the grant type of one of
+    its words, as given by grant_types_by_word."""
+    grant_types = claims.get("grant_types")
+    response_types = claims.get("response_types")
+    if grant_types is None or response_types is None:
+        return
+
+    for response_type in response_types:
+        for word in response_type.split():
+            required = grant_types_by_word.get(word)
+            if required and required not in grant_types:
+                raise InvalidClaimError(
+                    "response_types",
+                    f"The '{response_type}' response type needs the "
+                    f"'{required}' grant type.",
+                )
