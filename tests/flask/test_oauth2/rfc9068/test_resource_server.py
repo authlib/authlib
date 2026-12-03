@@ -342,8 +342,9 @@ def test_entitlements_restriction(test_client, client, user, jwks):
         assert resp["username"] == "foo"
 
         rv = test_client.get(f"/protected-by-{claim}", headers=headers)
+        assert rv.status_code == 403
         resp = json.loads(rv.data)
-        assert resp["error"] == "invalid_token"
+        assert resp["error"] == "insufficient_scope"
 
 
 def test_extra_attributes(test_client, claims, jwks):

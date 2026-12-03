@@ -156,10 +156,10 @@ class JWTBearerTokenValidator(BearerTokenValidator):
         # [RFC7643]) as claim types.
 
         if self.scope_insufficient(token.get("groups"), groups):
-            raise InvalidTokenError()
+            raise InsufficientScopeError()
 
         if self.scope_insufficient(token.get("roles"), roles):
-            raise InvalidTokenError()
+            raise InsufficientScopeError()
 
         if self.scope_insufficient(token.get("entitlements"), entitlements):
-            raise InvalidTokenError()
+            raise InsufficientScopeError()
