@@ -305,7 +305,30 @@ def test_invalid_client_id(test_client):
     assert resp["error"] == "invalid_client"
 
 
-def test_require_nonce(test_client):
+@pytest.mark.parametrize("response_type", ["code id_token", "code id_token token"])
+def test_require_nonce(test_client, response_type):
+    """Per OpenID Connect Core §3.3.2.1, nonce is required when an ID token
+    comes from the authorization endpoint."""
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "client_id": "client-id",
+            "response_type": response_type,
+            "scope": "openid profile",
+            "state": "bar",
+            "redirect_uri": "https://client.test",
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "invalid_request"
+    assert "nonce" in params["error_description"]
+    assert params["state"] == "bar"
+
+
+def test_code_token_without_nonce(test_client):
+    """Per OpenID Connect Core §3.3.2.1, nonce is optional with the code token
+    response type."""
     rv = test_client.post(
         "/oauth/authorize",
         data={
@@ -318,9 +341,8 @@ def test_require_nonce(test_client):
         },
     )
     params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
-    assert params["error"] == "invalid_request"
-    assert "nonce" in params["error_description"]
-    assert params["state"] == "bar"
+    assert "code" in params
+    assert "access_token" in params
 
 
 @pytest.mark.parametrize(
