@@ -33,6 +33,7 @@ client.
 
 from authlib.common.security import is_secure_transport
 from authlib.oauth2.base import OAuth2Error
+from authlib.oauth2.base import quoted_string
 
 __all__ = [
     "OAuth2Error",
@@ -99,12 +100,10 @@ class InvalidClientError(OAuth2Error):
     def get_headers(self):
         headers = super().get_headers()
         if self.status_code == 401:
-            error_description = self.get_error_description()
-            # safe escape
-            error_description = error_description.replace('"', "|")
+            error_description = quoted_string(self.get_error_description())
             extras = [
                 f'error="{self.error}"',
-                f'error_description="{error_description}"',
+                f"error_description={error_description}",
             ]
             headers.append(("WWW-Authenticate", "Basic " + ", ".join(extras)))
         return headers
@@ -205,10 +204,11 @@ class ForbiddenError(OAuth2Error):
 
         extras = []
         if self.realm:
-            extras.append(f'realm="{self.realm}"')
+            extras.append(f"realm={quoted_string(self.realm)}")
+
         extras.append(f'error="{self.error}"')
-        error_description = self.description
-        extras.append(f'error_description="{error_description}"')
+        error_description = quoted_string(self.description)
+        extras.append(f"error_description={error_description}")
         headers.append(("WWW-Authenticate", f"{self.auth_type} " + ", ".join(extras)))
         return headers
 
@@ -235,7 +235,7 @@ class MissingAuthorizationError(ForbiddenError):
         if challenge.lower() == "bearer":
             challenge = "Bearer"
         if self.realm:
-            challenge += f' realm="{self.realm}"'
+            challenge += f" realm={quoted_string(self.realm)}"
         headers.append(("WWW-Authenticate", challenge))
         return headers
 

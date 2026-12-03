@@ -45,6 +45,43 @@ def test_invalid_token_error_extra_attributes_in_www_authenticate():
     assert 'foo="bar"' in www_authenticate
 
 
+def test_bearer_challenge_quoted_strings():
+    """Per RFC 9110 §5.6.4, the realm and the extra attributes are escaped in
+    their quoted-string."""
+    error = InvalidTokenError(realm='my "api"', extra_attributes={"path": "a\\b"})
+    headers = dict(error.get_headers())
+    assert headers["WWW-Authenticate"].startswith(
+        'Bearer realm="my \\"api\\"", path="a\\\\b", error="invalid_token"'
+    )
+
+
+def test_missing_authorization_error_quoted_realm():
+    """Per RFC 9110 §5.6.4, the realm is escaped in its quoted-string."""
+    error = MissingAuthorizationError("bearer", 'my "api"')
+    _, _, headers = error()
+    assert ("WWW-Authenticate", 'Bearer realm="my \\"api\\""') in headers
+
+
+def test_bearer_challenge_error_uri():
+    """Per RFC 6750 §3, the challenge has the error_uri attribute."""
+    error = InsufficientScopeError(uri="https://resource.test/errors")
+    headers = dict(error.get_headers())
+    assert headers["WWW-Authenticate"].endswith(
+        'error_uri="https://resource.test/errors"'
+    )
+
+
+@pytest.mark.parametrize(
+    "uri", ['https://resource.test/"errors"', "https://resource.test/a b"]
+)
+def test_bearer_challenge_invalid_error_uri(uri):
+    """Per RFC 6750 §3, an error_uri with a forbidden character is left out of
+    the challenge."""
+    error = InsufficientScopeError(uri=uri)
+    headers = dict(error.get_headers())
+    assert "error_uri" not in headers["WWW-Authenticate"]
+
+
 class ProfileToken:
     """An active token with the profile scope."""
 
