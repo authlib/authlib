@@ -16,6 +16,8 @@ from authlib.oauth2.rfc6749.grants import (
 )
 from authlib.oauth2.rfc6749.requests import BasicOAuth2Payload
 from authlib.oauth2.rfc6749.requests import OAuth2Request
+from authlib.oauth2.rfc7636 import CodeChallenge
+from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from authlib.oidc.core import HybridIDToken
 from authlib.oidc.core.grants import OpenIDCode as _OpenIDCode
 from authlib.oidc.core.grants import OpenIDHybridGrant as _OpenIDHybridGrant
@@ -24,6 +26,7 @@ from tests.util import parse_form
 
 from .models import AuthorizationCode
 from .models import AuthorizationSession
+from .models import Client
 from .models import CodeGrantMixin
 from .models import exists_nonce
 from .models import save_authorization_code
@@ -68,8 +71,8 @@ def server(server):
         def generate_user_info(self, user, scopes, claims):
             return user.generate_user_info(scopes)
 
-    server.register_grant(OpenIDHybridGrant)
-    server.register_grant(AuthorizationCodeGrant, [OpenIDCode()])
+    server.register_grant(OpenIDHybridGrant, [CodeChallenge()])
+    server.register_grant(AuthorizationCodeGrant, [OpenIDCode(), CodeChallenge()])
     return server
 
 
@@ -184,6 +187,91 @@ def test_auth_time_claim_after_code_exchange(test_client):
     id_token = json.loads(rv.data)["id_token"]
     token = jwt.decode(id_token, OctKey.import_key(HMAC_SECRET), algorithms=["HS256"])
     assert token.claims["auth_time"] == 1000000000
+
+
+def exchange_code(test_client, code, code_verifier=None):
+    data = {
+        "grant_type": "authorization_code",
+        "redirect_uri": "https://client.test",
+        "code": code,
+    }
+    if code_verifier:
+        data["code_verifier"] = code_verifier
+
+    return test_client.post(
+        "/oauth/token",
+        data=data,
+        headers=create_basic_header("client-id", "client-secret"),
+    )
+
+
+def authorize_with_code_challenge(test_client, nonce, code_challenge):
+    params = dict(HYBRID_PARAMS)
+    params.update(
+        nonce=nonce, code_challenge=code_challenge, code_challenge_method="S256"
+    )
+    rv = test_client.post("/oauth/authorize", data=params)
+    return dict(url_decode(urlparse.urlparse(rv.location).fragment))["code"]
+
+
+def test_code_challenge(test_client):
+    """Per RFC 9700 §2.1.1, PKCE applies to the code of the hybrid flow. The
+    code_verifier is checked when the code is exchanged."""
+    code_verifier = "a" * 48
+    code_challenge = create_s256_code_challenge(code_verifier)
+
+    code = authorize_with_code_challenge(test_client, "n1", code_challenge)
+    rv = exchange_code(test_client, code)
+    assert json.loads(rv.data)["error"] == "invalid_request"
+
+    code = authorize_with_code_challenge(test_client, "n2", code_challenge)
+    rv = exchange_code(test_client, code, "b" * 48)
+    assert json.loads(rv.data)["error"] == "invalid_grant"
+
+    code = authorize_with_code_challenge(test_client, "n3", code_challenge)
+    rv = exchange_code(test_client, code, code_verifier)
+    assert "access_token" in json.loads(rv.data)
+
+
+def test_code_verifier_without_code_challenge(test_client):
+    """Per RFC 9700 §4.8, a code issued without code_challenge cannot be
+    exchanged with a code_verifier."""
+    rv = test_client.post("/oauth/authorize", data=dict(HYBRID_PARAMS))
+    code = dict(url_decode(urlparse.urlparse(rv.location).fragment))["code"]
+    rv = exchange_code(test_client, code, "a" * 48)
+    assert json.loads(rv.data)["error"] == "invalid_request"
+
+
+def test_public_client_without_code_challenge(test_client, user, db):
+    """Per RFC 7636 §4.4.1, the hybrid grant rejects a public client that sends
+    no code_challenge."""
+    public_client = Client(user_id=user.id, client_id="public-client")
+    public_client.set_client_metadata(
+        {
+            "redirect_uris": ["https://client.test"],
+            "scope": "openid profile",
+            "response_types": ["code id_token"],
+            "grant_types": ["authorization_code"],
+            "token_endpoint_auth_method": "none",
+        }
+    )
+    db.session.add(public_client)
+    db.session.commit()
+
+    params = dict(HYBRID_PARAMS)
+    params["client_id"] = "public-client"
+    rv = test_client.post("/oauth/authorize", data=params)
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "invalid_request"
+
+
+def test_invalid_code_challenge(test_client):
+    """The hybrid grant checks the code_challenge of the authorization
+    request."""
+    params = HYBRID_PARAMS + [("code_challenge", "short")]
+    rv = test_client.post("/oauth/authorize", data=dict(params))
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "invalid_request"
 
 
 def test_invalid_client_id(test_client):
