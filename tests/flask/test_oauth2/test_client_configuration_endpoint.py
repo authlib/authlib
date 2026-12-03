@@ -543,6 +543,7 @@ def test_delete_client(test_client, client, token):
     rv = test_client.delete("/configure_client/client-id", headers=headers)
     assert rv.status_code == 204
     assert not rv.data
+    assert "Content-Type" not in rv.headers
 
 
 def test_delete_without_valid_token(test_client):

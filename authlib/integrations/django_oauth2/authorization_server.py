@@ -68,8 +68,13 @@ class AuthorizationServer(_AuthorizationServer):
         if isinstance(payload, dict):
             payload = json_dumps(payload)
         resp = HttpResponse(payload, status=status_code)
+        # Per RFC 9110 §15.3.5, a 204 response has no content.
+        if status_code == 204:
+            del resp["Content-Type"]
+
         for k, v in headers:
             resp[k] = v
+
         return resp
 
     def send_signal(self, name, *args, **kwargs):
