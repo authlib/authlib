@@ -72,12 +72,14 @@ class TokenValidator:
         e.g, check if token is expired, revoked::
 
             def validate_token(self, token, scopes, request):
-                if not token:
-                    raise InvalidTokenError()
-                if token.is_expired() or token.is_revoked():
-                    raise InvalidTokenError()
-                if not match_token_scopes(token, scopes):
-                    raise InsufficientScopeError()
+                if not token or token.is_expired() or token.is_revoked():
+                    raise InvalidTokenError(
+                        realm=self.realm, extra_attributes=self.extra_attributes
+                    )
+                if self.scope_insufficient(token.get_scope(), scopes):
+                    raise InsufficientScopeError(
+                        realm=self.realm, extra_attributes=self.extra_attributes
+                    )
         """
         raise NotImplementedError()
 

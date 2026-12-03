@@ -16,22 +16,9 @@ from ..base import OAuth2Error
 __all__ = ["InvalidTokenError", "InsufficientScopeError"]
 
 
-class InvalidTokenError(OAuth2Error):
-    """The access token provided is expired, revoked, malformed, or
-    invalid for other reasons. The resource SHOULD respond with
-    the HTTP 401 (Unauthorized) status code.  The client MAY
-    request a new access token and retry the protected resource
-    request.
-
-    :rfc:`6750#section-3.1`
-    """
-
-    error = "invalid_token"
-    description = (
-        "The access token provided is expired, revoked, malformed, "
-        "or invalid for other reasons."
-    )
-    status_code = 401
+class _BearerError(OAuth2Error):
+    """An error of a protected resource request. The response has a Bearer
+    challenge in its WWW-Authenticate header."""
 
     def __init__(
         self,
@@ -71,7 +58,25 @@ class InvalidTokenError(OAuth2Error):
         return headers
 
 
-class InsufficientScopeError(OAuth2Error):
+class InvalidTokenError(_BearerError):
+    """The access token provided is expired, revoked, malformed, or
+    invalid for other reasons. The resource SHOULD respond with
+    the HTTP 401 (Unauthorized) status code.  The client MAY
+    request a new access token and retry the protected resource
+    request.
+
+    :rfc:`6750#section-3.1`
+    """
+
+    error = "invalid_token"
+    description = (
+        "The access token provided is expired, revoked, malformed, "
+        "or invalid for other reasons."
+    )
+    status_code = 401
+
+
+class InsufficientScopeError(_BearerError):
     """The request requires higher privileges than provided by the
     access token. The resource server SHOULD respond with the HTTP
     403 (Forbidden) status code and MAY include the "scope"
@@ -86,19 +91,3 @@ class InsufficientScopeError(OAuth2Error):
         "The request requires higher privileges than provided by the access token."
     )
     status_code = 403
-
-    def get_headers(self):
-        """The resource server MUST include the "WWW-Authenticate" header
-        when the access token does not enable access to the resource.
-
-        :rfc:`6750#section-3`
-        """
-        headers = super().get_headers()
-        error_description = self.get_error_description()
-        headers.append(
-            (
-                "WWW-Authenticate",
-                f'Bearer error="{self.error}", error_description="{error_description}"',
-            )
-        )
-        return headers

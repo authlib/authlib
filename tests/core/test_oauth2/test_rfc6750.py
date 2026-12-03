@@ -9,6 +9,7 @@ from authlib.oauth2.rfc6749 import ResourceProtector
 from authlib.oauth2.rfc6750 import BearerTokenGenerator
 from authlib.oauth2.rfc6750 import BearerTokenValidator
 from authlib.oauth2.rfc6750 import FormEncodedBodyToken
+from authlib.oauth2.rfc6750.errors import InsufficientScopeError
 from authlib.oauth2.rfc6750.errors import InvalidTokenError
 
 URLENCODED = "application/x-www-form-urlencoded"
@@ -42,6 +43,32 @@ def test_invalid_token_error_extra_attributes_in_www_authenticate():
     headers = dict(error.get_headers())
     www_authenticate = headers["WWW-Authenticate"]
     assert 'foo="bar"' in www_authenticate
+
+
+class ProfileToken:
+    """An active token with the profile scope."""
+
+    def is_expired(self):
+        return False
+
+    def is_revoked(self):
+        return False
+
+    def get_scope(self):
+        return "profile"
+
+
+def test_insufficient_scope_error_realm():
+    """The insufficient_scope challenge has the realm and the extra attributes
+    of the validator, like the invalid_token challenge."""
+    validator = BearerTokenValidator(realm="example", foo="bar")
+    with pytest.raises(InsufficientScopeError) as exc_info:
+        validator.validate_token(ProfileToken(), ["admin"], None)
+
+    headers = dict(exc_info.value.get_headers())
+    assert headers["WWW-Authenticate"].startswith(
+        'Bearer realm="example", foo="bar", error="insufficient_scope"'
+    )
 
 
 @pytest.mark.parametrize(

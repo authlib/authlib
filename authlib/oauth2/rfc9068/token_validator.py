@@ -143,7 +143,9 @@ class JWTBearerTokenValidator(BearerTokenValidator):
         # indicated by the 'aud' claim.
 
         if self.scope_insufficient(token.get("scope", []), scopes):
-            raise InsufficientScopeError()
+            raise InsufficientScopeError(
+                realm=self.realm, extra_attributes=self.extra_attributes
+            )
 
         # Many authorization servers embed authorization attributes that go beyond the
         # delegated scenarios described by [RFC7519] in the access tokens they issue.
@@ -156,10 +158,16 @@ class JWTBearerTokenValidator(BearerTokenValidator):
         # [RFC7643]) as claim types.
 
         if self.scope_insufficient(token.get("groups"), groups):
-            raise InsufficientScopeError()
+            raise InsufficientScopeError(
+                realm=self.realm, extra_attributes=self.extra_attributes
+            )
 
         if self.scope_insufficient(token.get("roles"), roles):
-            raise InsufficientScopeError()
+            raise InsufficientScopeError(
+                realm=self.realm, extra_attributes=self.extra_attributes
+            )
 
         if self.scope_insufficient(token.get("entitlements"), entitlements):
-            raise InsufficientScopeError()
+            raise InsufficientScopeError(
+                realm=self.realm, extra_attributes=self.extra_attributes
+            )

@@ -31,4 +31,6 @@ class IntrospectTokenValidator(TokenValidator):
                 realm=self.realm, extra_attributes=self.extra_attributes
             )
         if self.scope_insufficient(token.get("scope"), scopes):
-            raise InsufficientScopeError()
+            raise InsufficientScopeError(
+                realm=self.realm, extra_attributes=self.extra_attributes
+            )

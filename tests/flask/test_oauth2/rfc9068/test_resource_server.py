@@ -29,7 +29,7 @@ def token_validator(jwks):
             return jwks
 
     validator = MyJWTBearerTokenValidator(
-        issuer=issuer, resource_server=resource_server
+        issuer=issuer, resource_server=resource_server, realm="example"
     )
     return validator
 
@@ -318,6 +318,7 @@ def test_scope_restriction(test_client, claims, jwks):
     rv = test_client.get("/protected-by-scope", headers=headers)
     resp = json.loads(rv.data)
     assert resp["error"] == "insufficient_scope"
+    assert rv.headers["WWW-Authenticate"].startswith('Bearer realm="example"')
 
 
 def test_entitlements_restriction(test_client, client, user, jwks):
@@ -345,6 +346,7 @@ def test_entitlements_restriction(test_client, client, user, jwks):
         assert rv.status_code == 403
         resp = json.loads(rv.data)
         assert resp["error"] == "insufficient_scope"
+        assert rv.headers["WWW-Authenticate"].startswith('Bearer realm="example"')
 
 
 def test_extra_attributes(test_client, claims, jwks):
