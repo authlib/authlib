@@ -512,6 +512,30 @@ def test_response_mode_form_post(test_client, server, registered):
     validate_claims(form.values["id_token"], form.values)
 
 
+def test_response_mode_form_post_missing_nonce(test_client, server):
+    """Per OAuth 2.0 Multiple Response Type Encoding Practices §5, the missing
+    nonce error uses the requested response mode."""
+    register_form_post(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token",
+            "response_mode": "form_post",
+            "client_id": "client-id",
+            "scope": "openid profile",
+            "state": "bar",
+            "redirect_uri": "https://client.test/callback",
+            "user_id": "1",
+        },
+    )
+
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.action == "https://client.test/callback"
+    assert form.values["error"] == "invalid_request"
+    assert form.values["state"] == "bar"
+
+
 @pytest.mark.parametrize("user_id", ["1", None])
 @pytest.mark.parametrize("registered", [True, False])
 def test_response_mode_form_post_values(test_client, server, user_id, registered):
