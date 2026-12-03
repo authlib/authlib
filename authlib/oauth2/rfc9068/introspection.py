@@ -1,5 +1,4 @@
-from joserfc.errors import ExpiredTokenError
-from joserfc.errors import InvalidClaimError
+from joserfc.errors import ClaimError
 
 from authlib.common.errors import ContinueIteration
 from authlib.oauth2.rfc6750.errors import InvalidTokenError
@@ -53,14 +52,8 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
         """"""
         self._skip_other_tokens(request)
 
-        # The authorization server first validates the client credentials
         client = self.authenticate_endpoint_client(request)
-
-        # then verifies whether the token was issued to the client making
-        # the revocation request
         token = self.authenticate_token(request, client)
-
-        # the authorization server invalidates the token
         body = self.create_introspection_payload(token)
         return JsonResponse(body)
 
@@ -105,26 +98,26 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
         if not token:
             return {"active": False}
 
+        # Per RFC 7662 §2.3, an invalid token is not an error response. The
+        # authorization server MUST respond with the active field set to false.
         try:
             token.validate()
-        except ExpiredTokenError:
+        except ClaimError:
             return {"active": False}
-        except InvalidClaimError as exc:
-            if exc.claim == "iss":
-                raise ContinueIteration() from exc
-            raise InvalidTokenError() from exc
 
         payload = {
             "active": True,
             "token_type": "Bearer",
             "client_id": token["client_id"],
-            "scope": token["scope"],
             "sub": token["sub"],
             "aud": token["aud"],
             "iss": token["iss"],
             "exp": token["exp"],
             "iat": token["iat"],
         }
+
+        if "scope" in token:
+            payload["scope"] = token["scope"]
 
         if username := self.get_username(token["sub"]):
             payload["username"] = username
