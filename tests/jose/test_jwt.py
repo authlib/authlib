@@ -341,6 +341,35 @@ def test_validate_numeric_date_rejects_bool():
                 claims.validate()
 
 
+@pytest.mark.parametrize("name", ["exp", "nbf", "iat"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_validate_numeric_date_rejects_non_finite(name, value):
+    id_token = jwt.encode({"alg": "HS256"}, {name: value}, "k")
+    claims = jwt.decode(id_token, "k")
+    with pytest.raises(errors.InvalidClaimError):
+        claims.validate(now=1000)
+
+
+def test_validate_numeric_date_accepts_large_int():
+    claims = JWTClaims({"exp": 10**400}, {"alg": "HS256"})
+    claims.validate(now=1000)
+
+    claims = JWTClaims({"exp": -(10**400)}, {"alg": "HS256"})
+    with pytest.raises(errors.ExpiredTokenError):
+        claims.validate(now=1000)
+
+
+def test_validate_exp_boundary():
+    claims = JWTClaims({"exp": 1000}, {"alg": "HS256"})
+    claims.validate(now=999)
+    with pytest.raises(errors.ExpiredTokenError):
+        claims.validate(now=1000)
+
+    claims.validate(now=1050, leeway=51)
+    with pytest.raises(errors.ExpiredTokenError):
+        claims.validate(now=1050, leeway=50)
+
+
 def test_validate_jti():
     id_token = jwt.encode({"alg": "HS256"}, {"jti": "bar"}, "k")
     claims_options = {"jti": {"validate": lambda c, o: o == "foo"}}
