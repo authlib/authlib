@@ -2,6 +2,7 @@ import math
 from urllib.parse import urlparse
 
 from joserfc.errors import InvalidClaimError
+from joserfc.jws import JWSRegistry
 
 from authlib.common.security import is_secure_transport
 from authlib.common.urls import is_valid_url
@@ -155,7 +156,6 @@ class ClientMetadataClaims(BaseClaims):
             "id_token_signing_alg_values_supported": "id_token_signed_response_alg",
             "id_token_encryption_alg_values_supported": "id_token_encrypted_response_alg",
             "id_token_encryption_enc_values_supported": "id_token_encrypted_response_enc",
-            "userinfo_signing_alg_values_supported": "userinfo_signed_response_alg",
             "userinfo_encryption_alg_values_supported": "userinfo_encrypted_response_alg",
             "userinfo_encryption_enc_values_supported": "userinfo_encrypted_response_enc",
             "request_object_signing_alg_values_supported": "request_object_signing_alg",
@@ -174,6 +174,13 @@ class ClientMetadataClaims(BaseClaims):
                 options[request_claim_name] = {
                     "validate": make_validator(metadata_claim_values)
                 }
+
+        userinfo_signing_algs = metadata.get("userinfo_signing_alg_values_supported")
+        if userinfo_signing_algs is None:
+            userinfo_signing_algs = JWSRegistry.recommended
+        options["userinfo_signed_response_alg"] = {
+            "validate": make_validator(userinfo_signing_algs)
+        }
 
         return options
 

@@ -1,6 +1,7 @@
 import pytest
 from flask import json
 from joserfc import jwt
+from joserfc.errors import UnsupportedAlgorithmError
 from joserfc.jwk import KeySet
 
 import authlib.oidc.core as oidc_core
@@ -494,3 +495,88 @@ def test_claims_parameter(test_client, db, token, monkeypatch):
     headers = {"Authorization": "Bearer access-token"}
     rv = test_client.get("/oauth/userinfo", headers=headers)
     assert json.loads(rv.data) == {"sub": "1", "email": "janedoe@example.com"}
+
+
+def test_signed_alg_from_server_metadata(
+    test_client, client, token, db, server, monkeypatch
+):
+    """UserInfoEndpoint reads userinfo_signing_alg_values_supported from
+    get_server_metadata."""
+    endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
+    monkeypatch.setattr(
+        endpoint,
+        "get_server_metadata",
+        lambda: {"userinfo_signing_alg_values_supported": ["PS256"]},
+    )
+    client.set_client_metadata(
+        {
+            "scope": "profile",
+            "redirect_uris": ["https://client.test/authorized"],
+            "userinfo_signed_response_alg": "PS256",
+        }
+    )
+    db.session.add(client)
+    db.session.commit()
+
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert rv.status_code == 200
+    assert rv.headers["Content-Type"] == "application/jwt"
+
+    pub_key = KeySet.import_key_set(read_file_path("jwks_public.json"))
+    decoded = jwt.decode(rv.data, pub_key, algorithms=["PS256"])
+    assert decoded.header["alg"] == "PS256"
+    assert decoded.claims["sub"] == "1"
+
+
+def test_signed_alg_empty_server_metadata(
+    test_client, client, token, db, server, monkeypatch
+):
+    """An empty userinfo_signing_alg_values_supported disables signing
+    algorithms instead of falling back to the recommended ones."""
+    endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
+    monkeypatch.setattr(
+        endpoint,
+        "get_server_metadata",
+        lambda: {"userinfo_signing_alg_values_supported": []},
+    )
+    assert endpoint.get_supported_algorithms() == []
+
+    client.set_client_metadata(
+        {
+            "scope": "profile",
+            "redirect_uris": ["https://client.test/authorized"],
+            "userinfo_signed_response_alg": "RS256",
+        }
+    )
+    db.session.add(client)
+    db.session.commit()
+
+    headers = {"Authorization": "Bearer access-token"}
+    with pytest.raises(UnsupportedAlgorithmError):
+        test_client.get("/oauth/userinfo", headers=headers)
+
+
+def test_signed_alg_override_takes_precedence(
+    test_client, client, token, db, server, monkeypatch
+):
+    """Overriding get_supported_algorithms still takes precedence over
+    get_server_metadata."""
+    endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
+    monkeypatch.setattr(endpoint, "get_supported_algorithms", lambda: ["PS256"])
+    client.set_client_metadata(
+        {
+            "scope": "profile",
+            "redirect_uris": ["https://client.test/authorized"],
+            "userinfo_signed_response_alg": "PS256",
+        }
+    )
+    db.session.add(client)
+    db.session.commit()
+
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert rv.status_code == 200
+    pub_key = KeySet.import_key_set(read_file_path("jwks_public.json"))
+    decoded = jwt.decode(rv.data, pub_key, algorithms=["PS256"])
+    assert decoded.header["alg"] == "PS256"
