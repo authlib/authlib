@@ -234,3 +234,31 @@ def test_response_types_grant_types(metadata, valid):
     else:
         with pytest.raises(InvalidClaimError, match="response type needs"):
             claims.validate()
+
+
+@pytest.mark.parametrize(
+    "server_metadata,alg,valid",
+    [
+        ({}, "RS256", True),
+        ({}, "ES256", True),
+        ({}, "HS256", True),
+        ({}, "PS256", False),
+        ({}, "none", False),
+        ({"issuer": "https://provider.test"}, "PS256", False),
+        ({"userinfo_signing_alg_values_supported": ["PS256"]}, "PS256", True),
+        ({"userinfo_signing_alg_values_supported": ["PS256"]}, "RS256", False),
+        ({"userinfo_signing_alg_values_supported": []}, "RS256", False),
+        ({"userinfo_signing_alg_values_supported": []}, None, True),
+    ],
+)
+def test_userinfo_signed_response_alg_options(server_metadata, alg, valid):
+    """Without userinfo_signing_alg_values_supported, registration accepts the
+    joserfc recommended signing algorithms that UserInfoEndpoint supports."""
+    options = ClientMetadataClaims.get_claims_options(server_metadata)
+    data = {} if alg is None else {"userinfo_signed_response_alg": alg}
+    claims = ClientMetadataClaims(data, {}, options)
+    if valid:
+        claims.validate()
+    else:
+        with pytest.raises(InvalidClaimError):
+            claims.validate()

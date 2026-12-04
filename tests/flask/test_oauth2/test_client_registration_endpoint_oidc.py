@@ -338,6 +338,52 @@ def test_userinfo_signing_alg_values_supported(test_client, metadata):
     assert resp["error"] in "invalid_client_metadata"
 
 
+@pytest.mark.parametrize("server_meta", [{}, {"issuer": "https://provider.test"}])
+def test_userinfo_signing_alg_values_supported_omitted(
+    test_client, metadata, server_meta
+):
+    """When userinfo_signing_alg_values_supported is omitted, registration
+    defaults to the recommended algorithms that UserInfoEndpoint supports."""
+    metadata.update(server_meta)
+    headers = {"Authorization": "bearer abc"}
+
+    rv = test_client.post(
+        "/create_client",
+        json={"userinfo_signed_response_alg": "RS256", "client_name": "Authlib"},
+        headers=headers,
+    )
+    assert rv.status_code == 201
+    assert json.loads(rv.data)["userinfo_signed_response_alg"] == "RS256"
+
+    rv = test_client.post(
+        "/create_client",
+        json={"userinfo_signed_response_alg": "PS256", "client_name": "Authlib"},
+        headers=headers,
+    )
+    assert rv.status_code == 400
+    assert json.loads(rv.data)["error"] == "invalid_client_metadata"
+
+
+def test_userinfo_signing_alg_values_supported_empty(test_client, metadata):
+    """An empty userinfo_signing_alg_values_supported rejects signed UserInfo
+    responses while allowing unsigned JSON responses."""
+    metadata["userinfo_signing_alg_values_supported"] = []
+    headers = {"Authorization": "bearer abc"}
+
+    rv = test_client.post(
+        "/create_client", json={"client_name": "Authlib"}, headers=headers
+    )
+    assert rv.status_code == 201
+
+    rv = test_client.post(
+        "/create_client",
+        json={"userinfo_signed_response_alg": "RS256", "client_name": "Authlib"},
+        headers=headers,
+    )
+    assert rv.status_code == 400
+    assert json.loads(rv.data)["error"] == "invalid_client_metadata"
+
+
 def test_userinfo_encryption_alg_values_supported(test_client, metadata):
     metadata["userinfo_encryption_alg_values_supported"] = ["RS256", "ES256"]
 
