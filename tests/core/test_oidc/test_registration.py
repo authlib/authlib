@@ -77,6 +77,88 @@ def test_https_uri_insecure_transport(field, monkeypatch):
     claims.validate()
 
 
+def test_sector_identifier_uri_without_fetcher():
+    """Without a fetcher, only the form of the URI is checked."""
+    claims = ClientMetadataClaims(
+        {
+            "sector_identifier_uri": "https://client.test/sector.json",
+            "redirect_uris": ["https://client.test/cb"],
+        },
+        {},
+    )
+    claims.validate()
+
+
+def test_sector_identifier_uri_document(monkeypatch):
+    """Per OpenID Connect Registration §5, every redirect_uri must be listed
+    in the sector identifier document."""
+    document = ["https://client.test/cb", "https://other.test/cb"]
+    monkeypatch.setattr(
+        ClientMetadataClaims,
+        "fetch_sector_identifier_document",
+        lambda self, uri: document,
+    )
+    metadata = {
+        "sector_identifier_uri": "https://client.test/sector.json",
+        "redirect_uris": ["https://client.test/cb"],
+    }
+    ClientMetadataClaims(metadata, {}).validate()
+
+    # A redirect_uri missing from the document rejects the registration.
+    document.remove("https://client.test/cb")
+    with pytest.raises(InvalidClaimError):
+        ClientMetadataClaims(metadata, {}).validate()
+
+    # With no redirect_uris to check, an empty document is fine.
+    ClientMetadataClaims(
+        {"sector_identifier_uri": "https://client.test/sector.json"}, {}
+    ).validate()
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"redirect_uris": ["https://client.test/cb"]},
+        ["https://client.test/cb", 123],
+        "https://client.test/cb",
+    ],
+)
+def test_sector_identifier_uri_bad_document(monkeypatch, document):
+    """A document that is not a list of URIs rejects the registration."""
+    monkeypatch.setattr(
+        ClientMetadataClaims,
+        "fetch_sector_identifier_document",
+        lambda self, uri: document,
+    )
+    claims = ClientMetadataClaims(
+        {
+            "sector_identifier_uri": "https://client.test/sector.json",
+            "redirect_uris": ["https://client.test/cb"],
+        },
+        {},
+    )
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
+def test_sector_identifier_uri_fetch_error(monkeypatch):
+    """A document that cannot be fetched rejects the registration."""
+
+    def fetch(self, uri):
+        raise ValueError("network error")
+
+    monkeypatch.setattr(ClientMetadataClaims, "fetch_sector_identifier_document", fetch)
+    claims = ClientMetadataClaims(
+        {
+            "sector_identifier_uri": "https://client.test/sector.json",
+            "redirect_uris": ["https://client.test/cb"],
+        },
+        {},
+    )
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
 def test_token_endpoint_auth_signing_alg():
     claims = ClientMetadataClaims({"token_endpoint_auth_signing_alg": "RSA256"}, {})
     claims.validate()

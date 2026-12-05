@@ -166,6 +166,37 @@ The `OpenID Connect Dynamic Client Registration <https://openid.net/specs/openid
         )
     )
 
+When a client registers a ``sector_identifier_uri``, the server must check
+that the document it points at lists every ``redirect_uri`` of the client,
+per `OpenID Connect Registration Section 5
+<https://openid.net/specs/openid-connect-registration-1_0.html#SectorIdentifierValidation>`__.
+Authlib never makes network calls itself, so provide a fetcher on your
+claims class that returns the parsed JSON document:
+
+.. code-block:: python
+
+    class MyOIDCClientMetadataClaims(OIDCClientMetadataClaims):
+        def fetch_sector_identifier_document(self, uri):
+            import json
+            import urllib.request
+
+            with urllib.request.urlopen(uri) as response:
+                return json.load(response)
+
+    authorization_server.register_endpoint(
+        MyClientRegistrationEndpoint(
+            claims_classes=[
+                OAuth2ClientMetadataClaims,
+                MyOIDCClientMetadataClaims,
+            ]
+        )
+    )
+
+A document that cannot be fetched, is not a list of URIs, or misses a
+registered ``redirect_uri`` rejects the registration with
+``invalid_client_metadata``. When the method is not overridden, only the
+form of the URI is checked.
+
 
 
 .. automodule:: authlib.oidc.registration
