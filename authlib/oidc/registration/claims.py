@@ -78,6 +78,17 @@ class ClientMetadataClaims(BaseClaims):
         "grant_types": [str],
     }
 
+    def fetch_sector_identifier_document(self, uri):
+        """Fetch the sector identifier document for the given
+        ``sector_identifier_uri`` and return the parsed JSON document, a list
+        of ``redirect_uri`` values. Authlib never makes network calls itself,
+        so applications that accept a ``sector_identifier_uri`` should
+        override this method in a ``ClientMetadataClaims`` subclass. The
+        default returns ``None``, which skips the document check and only
+        the form of the URI is checked.
+        """
+        return None
+
     def validate(self, now=None, leeway=0):
         super().validate(now, leeway)
         self.validate_token_endpoint_auth_signing_alg()
@@ -217,8 +228,30 @@ class ClientMetadataClaims(BaseClaims):
         Please see Section 5. Providers that use pairwise sub (subject) values SHOULD
         utilize the sector_identifier_uri value provided in the Subject Identifier
         calculation for pairwise identifiers.
+
+        When :meth:`fetch_sector_identifier_document` returns a document,
+        every registered ``redirect_uri`` must be listed in it, per OpenID
+        Connect Registration Section 5. A document that cannot be fetched,
+        is not a list of URIs, or misses a registered ``redirect_uri``
+        rejects the registration with ``invalid_client_metadata``.
         """
         self._validate_https_uri("sector_identifier_uri")
+        uri = self.get("sector_identifier_uri")
+        if not uri:
+            return
+        try:
+            document = self.fetch_sector_identifier_document(uri)
+        except Exception as exc:
+            raise InvalidClaimError("sector_identifier_uri") from exc
+        if document is None:
+            return
+        if not isinstance(document, list) or not all(
+            isinstance(item, str) for item in document
+        ):
+            raise InvalidClaimError("sector_identifier_uri")
+        redirect_uris = self.get("redirect_uris") or []
+        if any(redirect_uri not in document for redirect_uri in redirect_uris):
+            raise InvalidClaimError("sector_identifier_uri")
 
     def validate_subject_type(self):
         """subject_type requested for responses to this Client.
