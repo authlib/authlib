@@ -1,18 +1,13 @@
 Added
 ~~~~~
 
-- ``ClientSecretJWTAuthentication`` and ``PrivateKeyJWTAuthentication`` implement
-  the ``client_secret_jwt`` and ``private_key_jwt`` client authentication
-  methods. Each one only accepts the clients registered with its method, and
-  only its own algorithms: HMAC for ``client_secret_jwt``, asymmetric
-  algorithms such as ``PS256`` and ``Ed25519`` for ``private_key_jwt``.
-
-Deprecated
-~~~~~~~~~~
-
-- Using or subclassing ``JWTBearerClientAssertion`` is deprecated. It accepts
-  both kinds of assertions, so the client chooses the method through the
-  ``alg`` of its JWT.
+- ``authlib.oidc.core`` provides ``ClientSecretJWTAuthentication`` and
+  ``PrivateKeyJWTAuthentication`` for the ``client_secret_jwt`` and
+  ``private_key_jwt`` client authentication methods (OpenID Connect Core 1.0
+  §9). Each one only accepts the clients registered with its method, and only
+  its own algorithms: HMAC for ``client_secret_jwt``, asymmetric algorithms
+  such as ``PS256`` and ``Ed25519`` for ``private_key_jwt``. Servers that
+  subclass ``JWTBearerClientAssertion`` for these methods should use them.
 
 Changed
 ~~~~~~~

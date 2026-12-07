@@ -202,21 +202,53 @@ with this session share the same ``sid``. The RP learns it from the ``sid``
 claim of the ID token, and uses it to find its local session when it receives
 a logout token.
 
-Authlib does not add the ``sid`` claim to ID tokens. If you advertise
-``backchannel_logout_session_supported``, the spec requires the ``sid`` claim
-in the ID tokens. With the authorization code flow, you can add it with
-:class:`~authlib.oidc.core.grants.OpenIDCode`:
+If you advertise ``backchannel_logout_session_supported``, the spec requires
+the ``sid`` claim in the ID tokens. Its value must be the ``sid`` of the logout
+tokens. Add :class:`SessionIDClaimMixin` to your OpenID grants:
 
 .. code-block:: python
 
-    class MyOpenIDCode(OpenIDCode):
-        def get_authorization_code_claims(self, authorization_code):
-            claims = super().get_authorization_code_claims(authorization_code)
-            claims["sid"] = authorization_code.sid
-            return claims
+    from authlib.oidc.backchannel import SessionIDClaimMixin
+    from authlib.oidc.core.grants import OpenIDCode
+    from authlib.oidc.core.grants import OpenIDHybridGrant
+    from authlib.oidc.core.grants import OpenIDImplicitGrant
 
-Here, ``authorization_code.sid`` is a column of your authorization code model.
-Fill it with the session ID of the user when you create the code.
+    class MyOpenIDCode(SessionIDClaimMixin, OpenIDCode):
+        ...
+
+    class MyOpenIDImplicitGrant(SessionIDClaimMixin, OpenIDImplicitGrant):
+        ...
+
+    class MyOpenIDHybridGrant(SessionIDClaimMixin, OpenIDHybridGrant):
+        ...
+
+Implement ``get_sid()`` on your authorization session and on your
+authorization code model. Your models do not have it by default. At the
+authorization endpoint, with the implicit and hybrid flows, the ``sid`` comes
+from the session. At the token endpoint, it comes from the code. Store the
+``sid`` of the session when you create the code, so that both ID tokens of the
+hybrid flow have the same ``sid``:
+
+.. code-block:: python
+
+    from authlib.oauth2 import AuthorizationSession
+    from authlib.oauth2.rfc6749.grants import AuthorizationCodeGrant
+    from authlib.oidc.core import AuthorizationCodeMixin
+
+    class MyAuthorizationSession(AuthorizationSession):
+        def get_sid(self):
+            return self.session.get("sid")
+
+    class MyAuthorizationCode(AuthorizationCodeMixin):
+        def get_sid(self):
+            return self.sid
+
+    class MyAuthorizationCodeGrant(AuthorizationCodeGrant):
+        def save_authorization_code(self, code, request):
+            sid = self.authorization_session.get_sid()
+            save_code(code, request, sid=sid)
+
+When ``get_sid()`` returns ``None``, the ID token has no ``sid``.
 
 Call ``send_logout`` with the identifiers that you have.
 At least one of ``sub`` and ``sid`` is required.
@@ -391,6 +423,10 @@ API Reference
     :members:
 
 .. autofunction:: create_logout_token
+
+.. autoclass:: SessionIDClaimMixin
+    :member-order: bysource
+    :members:
 
 .. autoclass:: ClientMetadataClaims
     :member-order: bysource

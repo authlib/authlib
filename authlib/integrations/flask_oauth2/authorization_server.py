@@ -90,7 +90,7 @@ class AuthorizationServer(_AuthorizationServer):
         response = Response(payload, status=status_code, headers=headers)
         # Per RFC 9110 §15.3.5, a 204 response has no content.
         if status_code == 204:
-            del response.headers["Content-Type"]
+            response.headers.pop("Content-Type", None)
 
         return response
 
