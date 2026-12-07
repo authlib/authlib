@@ -268,6 +268,50 @@ The `OpenID Connect Dynamic Client Registration <https://openid.net/specs/openid
         )
     )
 
+Per `OpenID Connect Registration §5
+<https://openid.net/specs/openid-connect-registration-1_0.html#SectorIdentifierValidation>`__,
+the server checks the document of a ``sector_identifier_uri`` at
+registration. Each ``redirect_uri`` of the client must be in it. Authlib does
+not fetch the document. Override
+:meth:`~authlib.oidc.registration.ClientMetadataClaims.fetch_sector_identifier_document`
+to return it:
+
+.. code-block:: python
+
+    import requests
+
+    class MyOIDCClientMetadataClaims(OIDCClientMetadataClaims):
+        def fetch_sector_identifier_document(self, uri):
+            response = requests.get(uri, timeout=5, allow_redirects=False)
+            response.raise_for_status()
+            return response.json()
+
+    authorization_server.register_endpoint(
+        MyClientRegistrationEndpoint(
+            claims_classes=[
+                OAuth2ClientMetadataClaims,
+                MyOIDCClientMetadataClaims,
+            ]
+        )
+    )
+
+The client chooses this URL, and the server fetches it. A client can then make
+the server send requests to the hosts of your internal network (SSRF). The
+example only sets a timeout and does not follow redirects. Also limit the size
+of the response, and refuse the internal hosts, for instance with an outgoing
+proxy.
+
+The registration fails with ``invalid_client_metadata`` in these cases:
+
+- the method raises an exception;
+- the document is not a list of strings;
+- a ``redirect_uri`` of the client is missing from the document.
+
+Without an override, Authlib only checks the URI, not the document. Per OpenID
+Connect Core §8.1, the pairwise ``sub`` values depend on the host of this URI.
+A client can then claim the ``sector_identifier_uri`` of another client, and
+get the same pairwise ``sub`` values.
+
 A client can register a ``token_endpoint_auth_signing_alg``. Then, at the
 token endpoint, it must sign its ``client_secret_jwt`` or ``private_key_jwt``
 assertions with this algorithm. To reject the other algorithms with

@@ -78,11 +78,25 @@ class ClientMetadataClaims(BaseClaims):
         "grant_types": [str],
     }
 
+    def fetch_sector_identifier_document(self, uri):
+        """Return the document of the ``sector_identifier_uri``. Authlib does
+        not fetch it. Override this method to check the document at
+        registration, per OpenID Connect Registration §5. Raise an exception
+        when the document cannot be fetched: the registration then fails.
+
+        By default, it returns ``None``, and Authlib only checks the URI, not
+        the document.
+
+        :param uri: The ``sector_identifier_uri`` of the client.
+        :return: The parsed JSON document, a list of ``redirect_uri`` values,
+            or ``None`` to skip the check.
+        """
+        return None
+
     def validate(self, now=None, leeway=0):
         super().validate(now, leeway)
         self.validate_token_endpoint_auth_signing_alg()
         self.validate_application_type()
-        self.validate_sector_identifier_uri()
         self.validate_subject_type()
         self.validate_id_token_signed_response_alg()
         self.validate_id_token_encrypted_response_alg()
@@ -99,6 +113,7 @@ class ClientMetadataClaims(BaseClaims):
         self.validate_request_object_encryption_enc()
         self.validate_request_uris()
         self.validate_response_types()
+        self.validate_sector_identifier_uri()
 
     def _validate_uri(self, key):
         uri = self.get(key)
@@ -217,8 +232,32 @@ class ClientMetadataClaims(BaseClaims):
         Please see Section 5. Providers that use pairwise sub (subject) values SHOULD
         utilize the sector_identifier_uri value provided in the Subject Identifier
         calculation for pairwise identifiers.
+
+        When :meth:`fetch_sector_identifier_document` returns a document, the
+        registration fails if a ``redirect_uri`` of the client is missing from
+        it.
         """
         self._validate_https_uri("sector_identifier_uri")
+        uri = self.get("sector_identifier_uri")
+        if not uri:
+            return
+
+        try:
+            document = self.fetch_sector_identifier_document(uri)
+        except Exception as exc:
+            raise InvalidClaimError("sector_identifier_uri") from exc
+
+        if document is None:
+            return
+
+        if not isinstance(document, list) or not all(
+            isinstance(item, str) for item in document
+        ):
+            raise InvalidClaimError("sector_identifier_uri")
+
+        redirect_uris = self.get("redirect_uris") or []
+        if any(redirect_uri not in document for redirect_uri in redirect_uris):
+            raise InvalidClaimError("sector_identifier_uri")
 
     def validate_subject_type(self):
         """subject_type requested for responses to this Client.
