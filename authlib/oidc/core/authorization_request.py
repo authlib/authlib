@@ -12,9 +12,9 @@ class OpenIDJWTAuthenticationRequest(JWTAuthenticationRequest):
     :meth:`validate_request_uri` policy is called. Registration alone does not
     permit retrieval; a secure validation policy must also accept the URI.
 
-    When :meth:`get_client_request_object_signing_alg` returns the algorithm
-    registered by the client, request objects signed with another algorithm are
-    rejected, as required by OpenID Connect Core §6.3.2.
+    When the client registered a ``request_object_signing_alg``, request
+    objects signed with another algorithm are rejected, as required by OpenID
+    Connect Core §6.3.2.
     """
 
     def _get_raw_request_object(
@@ -48,15 +48,19 @@ class OpenIDJWTAuthenticationRequest(JWTAuthenticationRequest):
         Per OpenID Connect Registration §2, request objects from the client
         MUST be rejected if they are not signed with this algorithm, including
         unsigned request objects when it is not ``none``. The algorithm must
-        also be accepted by :meth:`get_request_object_signing_algorithms`::
+        also be accepted by :meth:`get_request_object_signing_algorithms`.
+
+        By default, it reads ``client.client_metadata``. Override it when the
+        client stores this value elsewhere::
 
             def get_client_request_object_signing_alg(self, client):
                 return client.request_object_signing_alg
 
-        If it returns :data:`None`, as by default, any algorithm accepted by
-        the server is accepted for this client.
+        If it returns :data:`None` or an empty string, any algorithm accepted
+        by the server is accepted for this client.
         """
-        return None
+        metadata = getattr(client, "client_metadata", None) or {}
+        return metadata.get("request_object_signing_alg")
 
     def _restrict_signing_algorithms(
         self, client: ClientMixin, algorithms: list[str]

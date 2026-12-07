@@ -107,13 +107,16 @@ provider's registration requirement. Inline ``request`` objects do not require
 URI registration.
 
 Per OpenID Connect Core §6.3.2, a request object must be signed with the
-``request_object_signing_alg`` that the client registered. Implement
-``get_client_request_object_signing_alg(client)`` to enforce it. Other
-algorithms, including ``none``, are then rejected with ``invalid_request_object``.
-The registered algorithm must still be accepted by
+``request_object_signing_alg`` that the client registered. Other algorithms,
+including ``none``, are rejected with ``invalid_request_object``. The
+registered algorithm must still be accepted by
 ``get_request_object_signing_algorithms()``, and ``none`` is still rejected when
-a signature is required. Clients that did not register an algorithm, for which
-the method returns ``None``, can use any algorithm the server accepts:
+a signature is required. Clients that did not register an algorithm can use any
+algorithm the server accepts.
+
+By default, the algorithm is read from ``client.client_metadata``. Override
+``get_client_request_object_signing_alg(client)`` when the client stores it
+elsewhere:
 
 .. code-block:: python
 

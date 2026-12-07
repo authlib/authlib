@@ -1144,7 +1144,7 @@ def test_oidc_request_object_without_registered_alg(test_client, server, alg):
 
 @ignore_alg_none_warning
 def test_oidc_request_object_default_hook(test_client, server):
-    """The default hook does not restrict the algorithms."""
+    """A client without a registered alg is not restricted by default."""
     register_request_object_extension(server, extension_cls=_OpenIDSecretExtension)
     assert _signed_or_unsigned_request(test_client, "none").data == b"login"
     assert _signed_or_unsigned_request(test_client, "RS256").data == b"login"
@@ -1203,7 +1203,33 @@ def test_oidc_request_object_registered_alg_not_supported_by_server(
     assert rv.json["error"] == "invalid_request_object"
 
 
-def test_jar_ignores_registered_alg(test_client, server):
+def test_jar_ignores_registered_alg(test_client, server, client, db):
     """The generic JAR extension has no OpenID registered alg."""
+    client.set_client_metadata(
+        {**client.client_metadata, "request_object_signing_alg": "HS256"}
+    )
+    db.session.add(client)
+    db.session.commit()
     register_request_object_extension(server)
     assert _signed_or_unsigned_request(test_client, "RS256").data == b"login"
+
+
+def test_oidc_request_object_registered_alg_from_metadata(
+    test_client, server, client, db
+):
+    """By default, the registered alg is read from the client metadata."""
+    client.set_client_metadata(
+        {**client.client_metadata, "request_object_signing_alg": "RS256"}
+    )
+    db.session.add(client)
+    db.session.commit()
+    register_request_object_extension(server, extension_cls=_OpenIDSecretExtension)
+    assert _signed_or_unsigned_request(test_client, "RS256").data == b"login"
+    rv = _signed_or_unsigned_request(test_client, "HS256")
+    assert rv.json["error"] == "invalid_request_object"
+
+
+def test_oidc_request_object_client_without_metadata():
+    """A client without client_metadata has no registered alg."""
+    extension = OpenIDJWTAuthenticationRequest()
+    assert extension.get_client_request_object_signing_alg(object()) is None
