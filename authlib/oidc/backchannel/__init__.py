@@ -11,11 +11,13 @@ from .logout_token import BACKCHANNEL_LOGOUT_EVENT
 from .logout_token import create_logout_token
 from .registration import ClientMetadataClaims
 from .sender import BackchannelLogoutSender
+from .session_id import SessionIDClaimMixin
 
 __all__ = [
     "BACKCHANNEL_LOGOUT_EVENT",
     "BackchannelLogoutSender",
     "ClientMetadataClaims",
     "OpenIDProviderMetadata",
+    "SessionIDClaimMixin",
     "create_logout_token",
 ]

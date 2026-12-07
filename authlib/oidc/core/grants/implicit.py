@@ -191,6 +191,37 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         params = [(k, token[k]) for k in token]
         return params
 
+    def get_authorization_request_claims(self, request):
+        """Return the claims of the ID token that come from the authorization
+        request: ``nonce``, ``auth_time``, ``acr`` and ``amr``. It is the
+        counterpart of ``get_authorization_code_claims`` in
+        :class:`~authlib.oidc.core.grants.OpenIDCode`. Override it to add
+        claims to the ID tokens of the authorization endpoint::
+
+            class MyOpenIDImplicitGrant(OpenIDImplicitGrant):
+                def get_authorization_request_claims(self, request):
+                    claims = super().get_authorization_request_claims(request)
+                    claims["tenant"] = get_tenant(request.user)
+                    return claims
+
+        :param request: The authorization request, the same object as
+            ``self.request``.
+        """
+        claims = {}
+        if nonce := request.payload.data.get("nonce"):
+            claims["nonce"] = nonce
+
+        if request.auth_time is not None:
+            claims["auth_time"] = request.auth_time
+
+        if request.acr:
+            claims["acr"] = request.acr
+
+        if request.amr:
+            claims["amr"] = request.amr
+
+        return claims
+
     def process_implicit_token(self, token, code=None):
         alg = self.get_client_algorithm(self.request.client)
         if alg == "none":
@@ -208,19 +239,7 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
 
         claims = self.get_compatible_claims(self.request)
         claims.pop("auth_time", None)
-        if self.request.auth_time is not None:
-            claims["auth_time"] = self.request.auth_time
-
-        if self.request.acr:
-            claims["acr"] = self.request.acr
-
-        if self.request.amr:
-            claims["amr"] = self.request.amr
-
-        nonce = self.request.payload.data.get("nonce")
-        if nonce:
-            claims["nonce"] = nonce
-
+        claims.update(self.get_authorization_request_claims(self.request))
         if code is not None:
             c_hash = create_half_hash(code, alg)
             if c_hash is not None:
