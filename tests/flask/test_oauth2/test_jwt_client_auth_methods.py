@@ -7,12 +7,14 @@ from joserfc.jwk import OctKey
 from joserfc.jwk import OKPKey
 from joserfc.jwk import RSAKey
 
+from authlib.oauth2.rfc6749 import InvalidClientError
 from authlib.oauth2.rfc6749.grants import ClientCredentialsGrant
 from authlib.oauth2.rfc7523 import JWTBearerClientAssertion
 from authlib.oauth2.rfc7523 import client_secret_jwt_sign
 from authlib.oauth2.rfc7523 import private_key_jwt_sign
 from authlib.oidc.core import ClientSecretJWTAuthentication
 from authlib.oidc.core import PrivateKeyJWTAuthentication
+from authlib.oidc.registration import TokenEndpointAuthSigningAlg
 from tests.util import HMAC_SECRET
 
 TOKEN_ENDPOINT = "https://provider.test/oauth/token"
@@ -51,7 +53,7 @@ def server(server):
     return server
 
 
-def set_auth_method(client, db, method):
+def set_auth_method(client, db, method, **metadata):
     client.client_secret = HMAC_SECRET
     client.set_client_metadata(
         {
@@ -59,6 +61,7 @@ def set_auth_method(client, db, method):
             "redirect_uris": ["https://client.test/authorized"],
             "grant_types": ["client_credentials"],
             "token_endpoint_auth_method": method,
+            **metadata,
         }
     )
     db.session.add(client)
@@ -164,3 +167,132 @@ def test_client_secret_jwt_without_secret(test_client, client, db, secret):
     db.session.commit()
     resp = request_token(test_client, sign_with_secret())
     assert resp["error"] == "invalid_client"
+
+
+@pytest.fixture
+def signing_alg(server):
+    server.register_extension(TokenEndpointAuthSigningAlg())
+    return server
+
+
+def test_registered_alg_without_extension(test_client, client, db):
+    """Without the extension, the registered algorithm is not checked."""
+    set_auth_method(
+        client, db, "client_secret_jwt", token_endpoint_auth_signing_alg="HS512"
+    )
+    assert "access_token" in request_token(test_client, sign_with_secret("HS256"))
+
+
+def test_client_secret_jwt_registered_alg(test_client, client, db, signing_alg):
+    """A client_secret_jwt client signs with its registered algorithm."""
+    set_auth_method(
+        client, db, "client_secret_jwt", token_endpoint_auth_signing_alg="HS512"
+    )
+    assert "access_token" in request_token(test_client, sign_with_secret("HS512"))
+    resp = request_token(test_client, sign_with_secret("HS256"))
+    assert resp["error"] == "invalid_client"
+    assert "registered algorithm" in resp["error_description"]
+
+
+def test_private_key_jwt_registered_alg(test_client, client, db, signing_alg):
+    """A private_key_jwt client signs with its registered algorithm."""
+    set_auth_method(
+        client, db, "private_key_jwt", token_endpoint_auth_signing_alg="PS256"
+    )
+    assert "access_token" in request_token(test_client, sign_with_key(alg="PS256"))
+    resp = request_token(test_client, sign_with_key(alg="RS256"))
+    assert resp["error"] == "invalid_client"
+
+
+def test_registered_alg_outside_algorithms(
+    test_client, client, db, signing_alg, monkeypatch
+):
+    """A registered algorithm outside ALGORITHMS is rejected."""
+    monkeypatch.setattr(SecretAuth, "ALGORITHMS", ["HS256"])
+    set_auth_method(
+        client, db, "client_secret_jwt", token_endpoint_auth_signing_alg="HS512"
+    )
+    resp = request_token(test_client, sign_with_secret("HS512"))
+    assert resp["error"] == "invalid_client"
+
+
+@pytest.mark.parametrize("alg", [None, ""])
+def test_no_registered_alg(test_client, client, db, signing_alg, alg):
+    """Without a registered algorithm, all the algorithms are accepted."""
+    set_auth_method(
+        client, db, "client_secret_jwt", token_endpoint_auth_signing_alg=alg
+    )
+    assert "access_token" in request_token(test_client, sign_with_secret("HS512"))
+
+
+def test_registered_alg_checked_after_signature(test_client, client, db, signing_alg):
+    """An assertion with a bad signature does not reveal the registered algorithm."""
+    set_auth_method(
+        client, db, "client_secret_jwt", token_endpoint_auth_signing_alg="HS512"
+    )
+    other_key = OctKey.import_key("another-secret-of-thirty-two-bytes!!")
+    assertion = client_secret_jwt_sign(
+        other_key, client_id="client-id", token_endpoint=TOKEN_ENDPOINT, alg="HS256"
+    )
+    resp = request_token(test_client, assertion)
+    assert resp["error"] == "invalid_client"
+    assert "registered algorithm" not in resp.get("error_description", "")
+
+
+def test_registered_alg_override(test_client, client, db, server):
+    """The registered algorithm can come from elsewhere than the metadata."""
+
+    class SigningAlg(TokenEndpointAuthSigningAlg):
+        def get_client_token_endpoint_auth_signing_alg(self, client):
+            return "PS256"
+
+    server.register_extension(SigningAlg())
+    set_auth_method(client, db, "private_key_jwt")
+    resp = request_token(test_client, sign_with_key(alg="RS256"))
+    assert resp["error"] == "invalid_client"
+    assert "access_token" in request_token(test_client, sign_with_key(alg="PS256"))
+
+
+def test_client_without_metadata():
+    """A client without client_metadata has no registered algorithm."""
+    extension = TokenEndpointAuthSigningAlg()
+    assert extension.get_client_token_endpoint_auth_signing_alg(object()) is None
+
+
+class _Request:
+    def __init__(self, auth_method, assertion):
+        self.auth_method = auth_method
+        self.form = {"client_assertion": assertion}
+
+
+class _Client:
+    client_metadata = {"token_endpoint_auth_signing_alg": "PS256"}
+
+
+@pytest.mark.parametrize(
+    "auth_method,endpoint",
+    [
+        ("private_key_jwt", "introspection"),
+        ("private_key_jwt", "revocation"),
+        ("client_assertion_jwt", "token"),
+    ],
+)
+def test_registered_alg_not_checked(auth_method, endpoint):
+    """The registered algorithm only applies to the OpenID Connect methods
+    at the token endpoint."""
+    client = _Client()
+    request = _Request(auth_method, sign_with_key(alg="RS256"))
+    result = TokenEndpointAuthSigningAlg().check_signing_alg(
+        None, lambda *args: client, request, [auth_method], endpoint
+    )
+    assert result is client
+
+
+@pytest.mark.parametrize("assertion", [None, "not-a-jwt"])
+def test_registered_alg_without_valid_assertion(assertion):
+    """A JWT method without a readable assertion gets invalid_client."""
+    request = _Request("private_key_jwt", assertion)
+    with pytest.raises(InvalidClientError):
+        TokenEndpointAuthSigningAlg().check_signing_alg(
+            None, lambda *args: _Client(), request, ["private_key_jwt"]
+        )

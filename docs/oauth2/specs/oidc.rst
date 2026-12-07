@@ -250,6 +250,25 @@ The `OpenID Connect Dynamic Client Registration <https://openid.net/specs/openid
         )
     )
 
+A client can register a ``token_endpoint_auth_signing_alg``. Then, at the
+token endpoint, it must sign its ``client_secret_jwt`` or ``private_key_jwt``
+assertions with this algorithm. To reject the other algorithms with
+``invalid_client``, register the
+:class:`~authlib.oidc.registration.TokenEndpointAuthSigningAlg` extension:
+
+.. code-block:: python
+
+    from authlib.oidc.registration import TokenEndpointAuthSigningAlg
+
+    authorization_server.register_extension(TokenEndpointAuthSigningAlg())
+
+The algorithm must also be in the ``ALGORITHMS`` of the
+:ref:`client authentication method <oidc_client_authentication>`. By default,
+it is read from ``client.client_metadata``. Override
+``get_client_token_endpoint_auth_signing_alg`` when the client stores it
+elsewhere. Per OpenID Connect Dynamic Client Registration 1.0 §2, the
+algorithm only applies at the token endpoint. It is not checked at the
+introspection and revocation endpoints.
 
 
 .. automodule:: authlib.oidc.registration
