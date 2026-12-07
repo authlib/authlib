@@ -166,22 +166,23 @@ The `OpenID Connect Dynamic Client Registration <https://openid.net/specs/openid
         )
     )
 
-When a client registers a ``sector_identifier_uri``, the server must check
-that the document it points at lists every ``redirect_uri`` of the client,
-per `OpenID Connect Registration Section 5
-<https://openid.net/specs/openid-connect-registration-1_0.html#SectorIdentifierValidation>`__.
-Authlib never makes network calls itself, so provide a fetcher on your
-claims class that returns the parsed JSON document:
+Per `OpenID Connect Registration §5
+<https://openid.net/specs/openid-connect-registration-1_0.html#SectorIdentifierValidation>`__,
+the server checks the document of a ``sector_identifier_uri`` at
+registration. Each ``redirect_uri`` of the client must be in it. Authlib does
+not fetch the document. Override
+:meth:`~authlib.oidc.registration.ClientMetadataClaims.fetch_sector_identifier_document`
+to return it:
 
 .. code-block:: python
 
+    import requests
+
     class MyOIDCClientMetadataClaims(OIDCClientMetadataClaims):
         def fetch_sector_identifier_document(self, uri):
-            import json
-            import urllib.request
-
-            with urllib.request.urlopen(uri) as response:
-                return json.load(response)
+            response = requests.get(uri, timeout=5, allow_redirects=False)
+            response.raise_for_status()
+            return response.json()
 
     authorization_server.register_endpoint(
         MyClientRegistrationEndpoint(
@@ -192,10 +193,22 @@ claims class that returns the parsed JSON document:
         )
     )
 
-A document that cannot be fetched, is not a list of URIs, or misses a
-registered ``redirect_uri`` rejects the registration with
-``invalid_client_metadata``. When the method is not overridden, only the
-form of the URI is checked.
+The client chooses this URL, and the server fetches it. A client can then make
+the server send requests to the hosts of your internal network (SSRF). The
+example only sets a timeout and does not follow redirects. Also limit the size
+of the response, and refuse the internal hosts, for instance with an outgoing
+proxy.
+
+The registration fails with ``invalid_client_metadata`` in these cases:
+
+- the method raises an exception;
+- the document is not a list of strings;
+- a ``redirect_uri`` of the client is missing from the document.
+
+Without an override, Authlib only checks the URI, not the document. Per OpenID
+Connect Core §8.1, the pairwise ``sub`` values depend on the host of this URI.
+A client can then claim the ``sector_identifier_uri`` of another client, and
+get the same pairwise ``sub`` values.
 
 
 
