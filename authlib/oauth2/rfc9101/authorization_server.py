@@ -9,12 +9,13 @@ from joserfc.jws import JWSRegistry
 from authlib._joserfc_helpers import audience_matches
 from authlib._joserfc_helpers import import_any_key
 
-from ..rfc6749 import AuthorizationEndpointMixin
 from ..rfc6749 import AuthorizationServer
 from ..rfc6749 import ClientMixin
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import OAuth2Error
 from ..rfc6749.authenticate_client import _validate_client
+from ..rfc6749.authorization_server import _get_error_redirect_uri
+from ..rfc6749.authorization_server import _get_error_response_fragment
 from ..rfc6749.requests import BasicOAuth2Payload
 from ..rfc6749.requests import OAuth2Request
 from .errors import InvalidRequestObjectError
@@ -110,7 +111,7 @@ class JWTAuthenticationRequest:
         client = _validate_client(
             authorization_server.query_client, request.payload.client_id
         )
-
+        request.client = client
         try:
             if not self._shoud_proceed_with_request_object(request, client):
                 return
@@ -125,9 +126,10 @@ class JWTAuthenticationRequest:
                 request.payload.state,
             )
         except OAuth2Error as error:
-            # The request object is not trusted yet, so the redirect URI comes
-            # from the query parameters, and it is validated against the client.
             error.redirect_uri = _get_error_redirect_uri(request, client)
+            error.redirect_fragment = _get_error_response_fragment(
+                authorization_server, request
+            )
             raise
 
         request.payload = _RequestObjectPayload(request_object.claims)
@@ -141,10 +143,19 @@ class JWTAuthenticationRequest:
         :raises InvalidRequestObjectError: if a parameter has an invalid type
         """
         payload = grant.request.payload
-        if isinstance(payload, _RequestObjectPayload):
+        if not isinstance(payload, _RequestObjectPayload):
+            return
+
+        try:
             _validate_parameter_types(
                 payload.data, grant.authorization_parameters, payload.state
             )
+        except OAuth2Error as error:
+            error.redirect_uri = _get_error_redirect_uri(
+                grant.request, grant.request.client
+            )
+            error.redirect_fragment = grant.ERROR_RESPONSE_FRAGMENT
+            raise
 
     def _shoud_proceed_with_request_object(
         self,
@@ -461,18 +472,6 @@ class JWTAuthenticationRequest:
         If not implemented, the value is considered as :data:`False`.
         """
         return False  # pragma: no cover
-
-
-def _get_error_redirect_uri(request: OAuth2Request, client: ClientMixin):
-    """Return the redirect URI of the client for the errors, or ``None`` when
-    the redirect URI is invalid. Per RFC 6749 §4.1.2.1, the error is then not
-    redirected."""
-    try:
-        return AuthorizationEndpointMixin.validate_authorization_redirect_uri(
-            request, client
-        )
-    except InvalidRequestError:
-        return None
 
 
 def _validate_parameter_types(claims, parameters, state):

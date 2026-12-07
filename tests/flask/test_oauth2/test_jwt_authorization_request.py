@@ -15,6 +15,7 @@ from authlib.oauth2.multiple_response_types import MultipleResponseTypes
 from authlib.oauth2.rfc6749.grants import (
     AuthorizationCodeGrant as _AuthorizationCodeGrant,
 )
+from authlib.oauth2.rfc6749.grants import ImplicitGrant as _ImplicitGrant
 from authlib.oauth2.rfc7636 import CodeChallenge as _CodeChallenge
 from authlib.oidc.core import OpenIDCode as _OpenIDCode
 from authlib.oidc.core import OpenIDJWTAuthenticationRequest
@@ -640,6 +641,63 @@ def test_error_after_request_object_decoding_redirected(test_client, server):
     assert query["state"] == "foo"
 
 
+def test_parameter_type_error_redirected(test_client, server):
+    """The type errors of the parameters that the grant declares are redirected
+    too."""
+    register_request_object_extension(server)
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "request": _signed_request_object(code_challenge=123, state="foo"),
+            "user_id": "1",
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 303
+    query = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert query["error"] == "invalid_request_object"
+    assert query["state"] == "foo"
+
+
+def test_implicit_error_redirected_in_fragment(test_client, server, client, db):
+    """Per RFC 6749 §4.2.2.1, the errors of the implicit grant are added to the
+    fragment."""
+
+    class ImplicitGrant(_ImplicitGrant):
+        pass
+
+    server.register_grant(ImplicitGrant)
+    client.set_client_metadata(
+        {
+            **client.client_metadata,
+            "response_types": ["code", "token"],
+            "grant_types": ["authorization_code", "implicit"],
+            "token_endpoint_auth_method": "none",
+        }
+    )
+    db.session.add(client)
+    db.session.commit()
+    register_request_object_extension(server, support_request=False)
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "response_type": "token",
+            "request": "x",
+            "state": "foo",
+            "user_id": "1",
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 303
+    location = urlparse.urlparse(rv.location)
+    assert location.query == ""
+    fragment = dict(url_decode(location.fragment))
+    assert fragment["error"] == "request_not_supported"
+    assert fragment["state"] == "foo"
+
+
 def test_error_redirected_for_anonymous_user_without_deferral(test_client, server):
     """Without deferral of the errors of anonymous users, they are redirected."""
     server.defer_anonymous_errors = False
@@ -653,6 +711,21 @@ def test_error_redirected_for_anonymous_user_without_deferral(test_client, serve
     query = dict(url_decode(urlparse.urlparse(rv.location).query))
     assert query["error"] == "request_not_supported"
     assert query["state"] == "foo"
+
+
+def test_error_not_redirected_for_anonymous_user(test_client, server):
+    """With the default defer_anonymous_errors, the errors of anonymous users
+    are not redirected."""
+    register_request_object_extension(server, support_request=False)
+    url = add_params_to_uri(
+        authorize_url,
+        {"client_id": "client-id", "request": "x", "state": "foo"},
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == "request_not_supported"
+    assert rv.json["state"] == "foo"
 
 
 @pytest.mark.parametrize("error", ERROR_NAMES)

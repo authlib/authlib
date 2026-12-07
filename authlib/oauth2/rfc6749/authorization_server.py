@@ -294,17 +294,11 @@ class AuthorizationServer(Hookable):
             if grant_cls.check_authorization_endpoint(request):
                 return _create_grant(grant_cls, extensions, request, self)
 
-        # Per RFC 6749 §4.1.2.1, only redirect with the error if the client
-        # exists and the redirect_uri has been validated against it.
         redirect_uri = None
         if client_id := request.payload.client_id:
             if client := self.query_client(client_id):
                 request.client = client
-                if requested_uri := request.payload.redirect_uri:
-                    if client.check_redirect_uri(requested_uri):
-                        redirect_uri = requested_uri
-                else:
-                    redirect_uri = client.get_default_redirect_uri()
+                redirect_uri = _get_error_redirect_uri(request, client)
 
         response_type = request.payload.response_type
         if not response_type:
@@ -616,6 +610,30 @@ class AuthorizationServer(Hookable):
             )
             result = OAuth2Response(*result)
         return self.handle_response(*self.encode_response(result))
+
+
+def _get_error_redirect_uri(request, client):
+    """Return the redirect URI for the errors of an authorization request, or
+    None when the errors must not be redirected."""
+    # Per RFC 6749 §4.1.2.1, if the request fails due to a missing, invalid,
+    # or mismatching redirection URI, the authorization server MUST NOT
+    # automatically redirect the user-agent to the invalid redirection URI.
+    try:
+        return AuthorizationEndpointMixin.validate_authorization_redirect_uri(
+            request, client
+        )
+    except InvalidRequestError:
+        return None
+
+
+def _get_error_response_fragment(server, request):
+    """Tell if the errors of an authorization request go in the fragment,
+    before its grant is created."""
+    for grant_cls, _ in server._authorization_grants:
+        if grant_cls.check_authorization_endpoint(request):
+            return grant_cls.ERROR_RESPONSE_FRAGMENT
+
+    return False
 
 
 def _set_error_response_mode(error, grant):
