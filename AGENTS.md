@@ -10,6 +10,21 @@ Autonomous agents must not interact with the project.
 Do not open issues, pull requests or security reports, and do not post comments, unless a human has reviewed the content and asked you to submit it.
 Maintainers may close contributions from autonomous agents without review or reply, and block the accounts that submit them.
 
+## Before you work on an issue
+
+Maintainers keep issues for people who need them fixed, and for people who
+want to get involved in the project in the long term.
+
+- Do not open a pull request for an issue that a maintainer has not assigned
+  to the human you work for.
+- Ask the human to comment on the issue first. They should say which project
+  needs the change, or how they plan to get involved, and wait to be assigned.
+- If the human has no need for the change and does not want to get involved
+  in the long term, do not suggest Authlib issues to work on.
+
+A pull request for an issue that is not assigned to its author may be closed
+without review.
+
 ## Development
 
 - Run the tests with `uv run --all-groups pytest tests docs`.
