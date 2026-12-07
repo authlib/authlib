@@ -12,26 +12,15 @@ in the response.
 """
 
 from ..base import OAuth2Error
+from ..base import invalid_error_characters
+from ..base import quoted_string
 
 __all__ = ["InvalidTokenError", "InsufficientScopeError"]
 
 
-class InvalidTokenError(OAuth2Error):
-    """The access token provided is expired, revoked, malformed, or
-    invalid for other reasons. The resource SHOULD respond with
-    the HTTP 401 (Unauthorized) status code.  The client MAY
-    request a new access token and retry the protected resource
-    request.
-
-    :rfc:`6750#section-3.1`
-    """
-
-    error = "invalid_token"
-    description = (
-        "The access token provided is expired, revoked, malformed, "
-        "or invalid for other reasons."
-    )
-    status_code = 401
+class _BearerError(OAuth2Error):
+    """An error of a protected resource request. The response has a Bearer
+    challenge in its WWW-Authenticate header."""
 
     def __init__(
         self,
@@ -59,19 +48,42 @@ class InvalidTokenError(OAuth2Error):
 
         extras = []
         if self.realm:
-            extras.append(f'realm="{self.realm}"')
-        if self.extra_attributes:
-            extras.extend(
-                [f'{k}="{self.extra_attributes[k]}"' for k in self.extra_attributes]
-            )
+            extras.append(f"realm={quoted_string(self.realm)}")
+
+        for key, value in self.extra_attributes.items():
+            extras.append(f"{key}={quoted_string(value)}")
+
         extras.append(f'error="{self.error}"')
-        error_description = self.get_error_description()
-        extras.append(f'error_description="{error_description}"')
+        error_description = quoted_string(self.get_error_description())
+        extras.append(f"error_description={error_description}")
+        # Per RFC 6750 §3, the "error_uri" attribute MUST NOT include characters
+        # outside the set %x21 / %x23-5B / %x5D-7E.
+        if self.uri and " " not in self.uri and not invalid_error_characters(self.uri):
+            extras.append(f'error_uri="{self.uri}"')
+
         headers.append(("WWW-Authenticate", "Bearer " + ", ".join(extras)))
         return headers
 
 
-class InsufficientScopeError(OAuth2Error):
+class InvalidTokenError(_BearerError):
+    """The access token provided is expired, revoked, malformed, or
+    invalid for other reasons. The resource SHOULD respond with
+    the HTTP 401 (Unauthorized) status code.  The client MAY
+    request a new access token and retry the protected resource
+    request.
+
+    :rfc:`6750#section-3.1`
+    """
+
+    error = "invalid_token"
+    description = (
+        "The access token provided is expired, revoked, malformed, "
+        "or invalid for other reasons."
+    )
+    status_code = 401
+
+
+class InsufficientScopeError(_BearerError):
     """The request requires higher privileges than provided by the
     access token. The resource server SHOULD respond with the HTTP
     403 (Forbidden) status code and MAY include the "scope"

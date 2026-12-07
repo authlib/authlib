@@ -140,9 +140,7 @@ class EndSessionEndpoint(Endpoint):
         # MUST verify that the Client Identifier matches the one used as the
         # audience of the ID Token."
         if client_id and id_token_claims:
-            aud = id_token_claims.get("aud")
-            aud_list = [aud] if isinstance(aud, str) else (aud or [])
-            if client_id not in aud_list:
+            if client_id not in _audiences(id_token_claims):
                 raise InvalidRequestError("'client_id' does not match 'aud' claim")
 
         # rpinitiated §3: "The OP MUST NOT perform post-logout redirection if
@@ -232,15 +230,26 @@ class EndSessionEndpoint(Endpoint):
         return dict(token.claims)
 
     def resolve_client_from_id_token_claims(self, id_token_claims: dict) -> Any | None:
-        """Resolve client from id_token aud claim.
+        """Resolve the client from the ID token claims.
 
-        When aud is a single string, resolves the client directly.
-        When aud is a list, returns None (ambiguous case).
+        The client is one of the audiences of the ``aud`` claim. When ``aud``
+        has several audiences, the ``azp`` claim tells which one. Without
+        ``azp``, the client is ambiguous, and this method returns None.
         Override for custom resolution logic.
         """
-        aud = id_token_claims.get("aud")
-        if isinstance(aud, str):
-            return self.server.query_client(aud)
+        audiences = _audiences(id_token_claims)
+
+        # Per OIDC Core §2, azp is the party to which the ID Token was issued.
+        azp = id_token_claims.get("azp")
+        if azp is not None:
+            if azp not in audiences:
+                return None
+
+            return self.server.query_client(azp)
+
+        if len(audiences) == 1:
+            return self.server.query_client(audiences[0])
+
         return None
 
     def _is_valid_post_logout_redirect_uri(
@@ -299,3 +308,15 @@ class EndSessionEndpoint(Endpoint):
         :param end_session_request: The validated EndSessionRequest
         """
         raise NotImplementedError()
+
+
+def _audiences(id_token_claims):
+    """Return the audiences of the aud claim as a list."""
+    aud = id_token_claims.get("aud")
+    if isinstance(aud, str):
+        return [aud]
+
+    if isinstance(aud, list):
+        return [value for value in aud if isinstance(value, str)]
+
+    return []

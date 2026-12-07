@@ -1,6 +1,8 @@
 import pytest
 
+from authlib.oauth2.rfc6750 import InsufficientScopeError
 from authlib.oauth2.rfc7662 import IntrospectionToken
+from authlib.oauth2.rfc7662 import IntrospectTokenValidator
 
 
 def test_client_id():
@@ -59,3 +61,17 @@ def test_invalid_attr():
     token = IntrospectionToken()
     with pytest.raises(AttributeError):
         token.invalid  # noqa:B018
+
+
+def test_insufficient_scope_error_realm():
+    """The insufficient_scope challenge has the realm and the extra attributes
+    of the validator."""
+    validator = IntrospectTokenValidator(realm="example", foo="bar")
+    token = {"active": True, "scope": "profile"}
+    with pytest.raises(InsufficientScopeError) as exc_info:
+        validator.validate_token(token, ["admin"], None)
+
+    headers = dict(exc_info.value.get_headers())
+    assert headers["WWW-Authenticate"].startswith(
+        'Bearer realm="example", foo="bar", error="insufficient_scope"'
+    )

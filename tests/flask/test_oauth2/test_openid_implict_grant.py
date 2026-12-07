@@ -376,6 +376,29 @@ def test_authorize_id_token(test_client):
     validate_claims(params["id_token"], params)
 
 
+def test_client_sub(test_client, monkeypatch):
+    """The sub claim of the ID token comes from get_client_sub."""
+    monkeypatch.setattr(
+        _OpenIDImplicitGrant,
+        "get_client_sub",
+        lambda self, client, sub: f"{client.client_id}:{sub}",
+    )
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token",
+            "client_id": "client-id",
+            "scope": "openid profile",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test/callback",
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    claims = validate_claims(params["id_token"], params)
+    assert claims["sub"] == "client-id:1"
+
+
 @pytest.mark.parametrize("registered", [True, False])
 @pytest.mark.parametrize("response_mode", ["query", "unknown"])
 @pytest.mark.parametrize("user_id", ["1", None])
@@ -487,6 +510,30 @@ def test_response_mode_form_post(test_client, server, registered):
     assert form.values["state"] == "bar"
     assert "access_token" in form.values
     validate_claims(form.values["id_token"], form.values)
+
+
+def test_response_mode_form_post_missing_nonce(test_client, server):
+    """Per OAuth 2.0 Multiple Response Type Encoding Practices §5, the missing
+    nonce error uses the requested response mode."""
+    register_form_post(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token",
+            "response_mode": "form_post",
+            "client_id": "client-id",
+            "scope": "openid profile",
+            "state": "bar",
+            "redirect_uri": "https://client.test/callback",
+            "user_id": "1",
+        },
+    )
+
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.action == "https://client.test/callback"
+    assert form.values["error"] == "invalid_request"
+    assert form.values["state"] == "bar"
 
 
 @pytest.mark.parametrize("user_id", ["1", None])

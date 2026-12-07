@@ -114,8 +114,34 @@ class MultipleResponseTypes:
     def resolve_response_mode(self, authorization_server, grant):
         """Validate the requested response mode with the authorization request."""
         grant.register_hook(
-            self.validate_response_mode, after=grant.validate_authorization_request
+            self._validate_authorization_request,
+            replace=grant.validate_authorization_request,
         )
+
+    def _validate_authorization_request(self, grant, original):
+        """Validate the authorization request, then its response mode.
+
+        Per OpenID Connect Core §3.1.2.6, the error response parameters are
+        added to the query component of the Redirection URI, unless a
+        different Response Mode was specified. Per OAuth 2.0 Multiple Response
+        Type Encoding Practices §4 and §5, both successful and error responses
+        SHOULD be returned using the supplied Response Mode. An error with a
+        redirect URI uses the response mode that the request can use.
+        """
+        try:
+            redirect_uri = original()
+        except OAuth2Error as error:
+            if error.redirect_uri and error.response_mode is None:
+                try:
+                    self.validate_response_mode(grant, error.redirect_uri)
+                    error.response_mode = grant.response_mode
+                except OAuth2Error as response_mode_error:
+                    error.response_mode = response_mode_error.response_mode
+
+            raise
+
+        self.validate_response_mode(grant, redirect_uri)
+        return redirect_uri
 
     def validate_response_mode(self, grant, redirect_uri):
         """Use the requested response mode for the responses and the errors,

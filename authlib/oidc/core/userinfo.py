@@ -10,7 +10,7 @@ from authlib.oauth2.rfc6749.responses import OAuth2Response
 from authlib.oauth2.rfc6750.errors import InvalidTokenError
 
 from .claims import UserInfo
-from .grants.util import call_generate_user_info
+from .grants.util import generate_client_user_info
 from .grants.util import get_requested_claims
 
 
@@ -83,8 +83,9 @@ class UserInfoEndpoint:
             raise InvalidTokenError()
 
         claims_request = self.get_token_claims_request(token)
-        user_info = call_generate_user_info(
-            self.generate_user_info,
+        user_info = generate_client_user_info(
+            self,
+            client,
             user,
             token.get_scope(),
             get_requested_claims(claims_request, "userinfo"),
@@ -180,6 +181,26 @@ class UserInfoEndpoint:
         This method must be implemented by developers.
         """
         raise NotImplementedError()
+
+    def get_client_sub(self, client, sub):
+        """Return the ``sub`` claim of the user for this client.
+
+        ``sub`` is the ``sub`` claim that :meth:`generate_user_info` returns.
+        Override this method when the ``sub`` claim depends on the client, for
+        instance with pairwise subject identifiers, per OpenID Connect Core
+        §8.1::
+
+            def get_client_sub(self, client, sub):
+                if client.client_metadata.get("subject_type") == "pairwise":
+                    return compute_pairwise_sub(client, sub)
+                return sub
+
+        The UserInfo response uses it. Override it with the same result in
+        every class that implements :meth:`generate_user_info`, and in
+        :meth:`~authlib.oidc.backchannel.BackchannelLogoutSender.get_client_sub`.
+        Defaults to ``sub`` unchanged.
+        """
+        return sub
 
     def get_issuer(self) -> str:
         """The OP's Issuer Identifier URL.

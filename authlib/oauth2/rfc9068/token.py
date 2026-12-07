@@ -7,6 +7,7 @@ from authlib._joserfc_helpers import import_any_key
 from authlib.common.security import generate_token
 from authlib.deprecate import accepts_argument
 from authlib.deprecate import deprecate
+from authlib.oauth2.rfc6749.util import list_to_scope
 from authlib.oauth2.rfc6750.token import BearerTokenGenerator
 
 
@@ -215,8 +216,14 @@ class JWTBearerTokenGenerator(BearerTokenGenerator):
             "jti": self._call_hook(
                 "get_jti", client, grant_type, user, scope, request=request
             ),
-            "scope": scope,
         }
+
+        # If an authorization request includes a scope parameter, the corresponding
+        # issued JWT access token SHOULD include a 'scope' claim as defined in Section
+        # 4.2 of [RFC8693].
+
+        if scope:
+            token_data["scope"] = list_to_scope(scope)
 
         # In cases of access tokens obtained through grants where a resource owner is
         # involved, such as the authorization code grant, the value of 'sub' SHOULD

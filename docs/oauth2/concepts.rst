@@ -140,9 +140,10 @@ an access token. There are several ways to provide this data, for instance:
 
     grant_type=authorization_code&code=SplxlOBeZQQYbYS6WxSbIA
 
-There are more client authentication methods defined by OAuth 2.0 extensions,
-including ``client_secret_jwt``, ``private_key_jwt``. They can be found in
-section :ref:`jwt_client_authentication`.
+There are more client authentication methods defined by OAuth 2.0 extensions
+and OpenID Connect, including ``client_secret_jwt`` and ``private_key_jwt``.
+They can be found in sections :ref:`jwt_client_authentication` and
+:ref:`oidc_client_authentication`.
 
 Token Scopes
 ------------

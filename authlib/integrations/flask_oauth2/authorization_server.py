@@ -86,7 +86,13 @@ class AuthorizationServer(_AuthorizationServer):
     def handle_response(self, status_code, payload, headers):
         if isinstance(payload, dict):
             payload = json.dumps(payload)
-        return Response(payload, status=status_code, headers=headers)
+
+        response = Response(payload, status=status_code, headers=headers)
+        # Per RFC 9110 §15.3.5, a 204 response has no content.
+        if status_code == 204:
+            response.headers.pop("Content-Type", None)
+
+        return response
 
     def send_signal(self, name, *args, **kwargs):
         if name == "after_authenticate_client":

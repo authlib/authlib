@@ -45,9 +45,9 @@ from authlib.oauth1 import TokenCredentialMixin
 from authlib.oauth1.rfc5849.models import TemporaryCredential
 from authlib.oauth2 import AuthorizationSession
 from authlib.oauth2.rfc6749 import grants
-from authlib.oauth2.rfc7523 import ClientSecretJWTAuthentication
 from authlib.oauth2.rfc7636 import CodeChallenge
 from authlib.oauth2.rfc7662 import IntrospectionEndpoint
+from authlib.oidc.core import ClientSecretJWTAuthentication
 from authlib.oidc.core import UserInfo
 from authlib.oidc.core import grants as oidc_grants
 

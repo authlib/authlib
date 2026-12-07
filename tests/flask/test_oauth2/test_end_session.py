@@ -372,8 +372,92 @@ def test_client_resolved_from_single_aud(
     assert rv.headers["Location"] == "https://client.test/logout"
 
 
+def test_client_resolved_from_aud_list_of_one(
+    test_client, endpoint_server, client_model
+):
+    """Per RFC 7519 §4.1.3, an aud list of one audience is the same as a
+    string."""
+    id_token = create_id_token(
+        {
+            "iss": "https://provider.test",
+            "sub": "user-1",
+            "aud": ["client-id"],
+            "exp": 9999999999,
+            "iat": 1000000000,
+        }
+    )
+    rv = test_client.get(
+        f"/logout?id_token_hint={id_token}"
+        "&post_logout_redirect_uri=https://client.test/logout"
+    )
+
+    assert rv.status_code == 303
+    assert rv.headers["Location"] == "https://client.test/logout"
+
+
+def test_client_resolved_from_azp(test_client, endpoint_server, client_model):
+    """Per OIDC Core §2, azp is the client the ID token was issued to."""
+    id_token = create_id_token(
+        {
+            "iss": "https://provider.test",
+            "sub": "user-1",
+            "aud": ["other-client", "client-id"],
+            "azp": "client-id",
+            "exp": 9999999999,
+            "iat": 1000000000,
+        }
+    )
+    rv = test_client.get(
+        f"/logout?id_token_hint={id_token}"
+        "&post_logout_redirect_uri=https://client.test/logout"
+    )
+
+    assert rv.status_code == 303
+    assert rv.headers["Location"] == "https://client.test/logout"
+
+
+def test_client_not_resolved_from_azp_outside_aud(
+    test_client, endpoint_server, client_model
+):
+    """The client named by azp must be one of the audiences."""
+    id_token = create_id_token(
+        {
+            "iss": "https://provider.test",
+            "sub": "user-1",
+            "aud": "other-client",
+            "azp": "client-id",
+            "exp": 9999999999,
+            "iat": 1000000000,
+        }
+    )
+    rv = test_client.get(
+        f"/logout?id_token_hint={id_token}"
+        "&post_logout_redirect_uri=https://client.test/logout"
+    )
+
+    assert rv.status_code == 200
+    assert rv.data == b"Logged out"  # No redirect
+
+
+def test_client_id_with_invalid_aud_error(test_client, endpoint_server, client_model):
+    """An aud that is neither a string nor a list does not match client_id."""
+    id_token = create_id_token(
+        {
+            "iss": "https://provider.test",
+            "sub": "user-1",
+            "aud": 123,
+            "exp": 9999999999,
+            "iat": 1000000000,
+        }
+    )
+    rv = test_client.get(f"/logout?id_token_hint={id_token}&client_id=client-id")
+
+    assert rv.status_code == 400
+    assert rv.json["error"] == "invalid_request"
+
+
 def test_client_not_resolved_from_aud_list(test_client, endpoint_server, client_model):
-    """Client is not resolved from aud list (ambiguous)."""
+    """Client is not resolved from aud list without azp (ambiguous)."""
     id_token = create_id_token(
         {
             "iss": "https://provider.test",

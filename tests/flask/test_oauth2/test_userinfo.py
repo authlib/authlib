@@ -112,6 +112,18 @@ def test_get(test_client, db, token):
     }
 
 
+def test_client_sub(test_client, monkeypatch):
+    """The sub claim of the UserInfo response comes from get_client_sub."""
+    monkeypatch.setattr(
+        oidc_core.UserInfoEndpoint,
+        "get_client_sub",
+        lambda self, client, sub: f"{client.client_id}:{sub}",
+    )
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert json.loads(rv.data)["sub"] == "client-id:1"
+
+
 def test_post(test_client, db, token):
     """The UserInfo Endpoint MUST support the use of the HTTP GET and HTTP POST methods defined in RFC 7231 [RFC7231].
     The UserInfo Endpoint MUST accept Access Tokens as OAuth 2.0 Bearer Token Usage [RFC6750]."""

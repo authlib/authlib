@@ -236,6 +236,7 @@ class JWTAuthenticationRequest:
         ):
             # Algorithm customization must not weaken the signature requirement.
             algorithms = [algorithm for algorithm in algorithms if algorithm != "none"]
+        algorithms = self._restrict_signing_algorithms(client, algorithms)
 
         try:
             if not algorithms:
@@ -287,6 +288,13 @@ class JWTAuthenticationRequest:
             )
 
         return request_object
+
+    def _restrict_signing_algorithms(
+        self, client: ClientMixin, algorithms: list[str]
+    ) -> list[str]:
+        """Narrow the accepted signing algorithms for this client. Extensions
+        for other specifications can override it to add their own rules."""
+        return algorithms
 
     def validate_request_uri(self, request_uri: str, client: ClientMixin) -> bool:
         """Return whether ``request_uri`` may be retrieved for this client.
@@ -363,13 +371,19 @@ class JWTAuthenticationRequest:
             class JWTAuthenticationRequest(rfc9101.JWTAuthenticationRequest):
                 def resolve_client_public_key(self, client):
                     if client.jwks_uri:
-                        data = requests.get(client.jwks_uri).json()
-                        return KeySet.import_key_set(data)
+                        response = requests.get(
+                            client.jwks_uri, timeout=5, allow_redirects=False
+                        )
+                        return KeySet.import_key_set(response.json())
 
                     if client.jwks:
                         return KeySet.import_key_set(client.jwks)
 
                     return None
+
+        This method runs at the authorization endpoint, before the client and
+        the user are authenticated. Fetch ``jwks_uri`` with a timeout, without
+        following redirects, and preferably from a cache.
 
         These keys verify the Request Objects signed with an asymmetric
         algorithm. :meth:`resolve_client_secret` handles HMAC algorithms.

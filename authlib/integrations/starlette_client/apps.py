@@ -14,6 +14,7 @@ class StarletteAppMixin:
     async def save_authorize_data(self, request, **kwargs):
         state = kwargs.pop("state", None)
         if state:
+            kwargs["flow"] = "authorize"
             await self.framework.set_state_data(request.session, state, kwargs)
         else:
             raise RuntimeError("Missing state value")
@@ -81,6 +82,7 @@ class StarletteOAuth2App(
                 request.session,
                 result["state"],
                 {
+                    "flow": "logout",
                     "post_logout_redirect_uri": post_logout_redirect_uri,
                 },
             )
@@ -98,10 +100,11 @@ class StarletteOAuth2App(
             raise OAuthError(description='Missing "state" parameter')
 
         state_data = await self.framework.get_state_data(request.session, state)
-        if not state_data:
+        if not state_data or state_data.get("flow") != "logout":
             raise OAuthError(description='Invalid "state" parameter')
 
         await self.framework.clear_state_data(request.session, state)
+        state_data.pop("flow")
         return state_data
 
     async def authorize_access_token(self, request, **kwargs):
@@ -122,8 +125,8 @@ class StarletteOAuth2App(
         state_data = await self.framework.get_state_data(
             request.session, params.get("state")
         )
-        await self.framework.clear_state_data(request.session, params.get("state"))
         params = self._format_state_params(state_data, params)
+        await self.framework.clear_state_data(request.session, params.get("state"))
 
         claims_options = kwargs.pop("claims_options", None)
         claims_cls = kwargs.pop("claims_cls", None)

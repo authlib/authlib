@@ -12,6 +12,7 @@ from authlib.oauth2.rfc6749.grants import (
     AuthorizationCodeGrant as _AuthorizationCodeGrant,
 )
 from authlib.oauth2.rfc9068 import JWTBearerTokenGenerator
+from authlib.oauth2.rfc9068 import JWTBearerTokenValidator
 from tests.util import read_file_path
 
 from ..models import CodeGrantMixin
@@ -494,3 +495,27 @@ def test_override_without_expires_in(client, user, jwks):
 
     token = token_generator.generate("authorization_code", client, user, "profile")
     assert jwt.decode(token["access_token"], jwks).claims["sub"] == str(user.id)
+
+
+@pytest.mark.parametrize("scope", ["", None])
+def test_no_scope(client, token_generator, jwks, scope):
+    """A token without scope has no scope claim, and the resource server
+    accepts it."""
+    access_token = token_generator.access_token_generator(
+        client, "client_credentials", None, scope
+    )
+    claims = jwt.decode(access_token, jwks).claims
+    assert "scope" not in claims
+
+    validator = JWTBearerTokenValidator(issuer=issuer, resource_server=resource)
+    validator.get_jwks = lambda: jwks
+    token = validator.authenticate_token(access_token)
+    validator.validate_token(token, None, None)
+
+
+def test_scope_list(client, token_generator, jwks):
+    access_token = token_generator.access_token_generator(
+        client, "client_credentials", None, ["profile", "email"]
+    )
+    claims = jwt.decode(access_token, jwks).claims
+    assert claims["scope"] == "profile email"

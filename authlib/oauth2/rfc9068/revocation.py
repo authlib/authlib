@@ -1,6 +1,7 @@
 from authlib.common.errors import ContinueIteration
 from authlib.oauth2.rfc6750.errors import InvalidTokenError
 from authlib.oauth2.rfc9068.claims import _is_access_token
+from authlib.oauth2.rfc9068.claims import _read_unverified_access_token
 from authlib.oauth2.rfc9068.token_validator import JWTBearerTokenValidator
 
 from ..rfc6749 import UnsupportedTokenTypeError
@@ -41,6 +42,23 @@ class JWTRevocationEndpoint(RevocationEndpoint):
     def __init__(self, issuer, server=None, *args, **kwargs):
         super().__init__(*args, server=server, **kwargs)
         self.issuer = issuer
+
+    def create_endpoint_response(self, request):
+        """"""
+        self._skip_other_tokens(request)
+        return super().create_endpoint_response(request)
+
+    def _skip_other_tokens(self, request):
+        """Pass the other tokens to the next endpoint before the client is
+        authenticated, so that the next endpoint authenticates it only once.
+        The signature is verified after the client authentication.
+        """
+        if "token" not in request.form:
+            return
+
+        token = _read_unverified_access_token(request.form["token"])
+        if token is None:
+            raise ContinueIteration()
 
     def authenticate_token(self, request, client):
         """"""

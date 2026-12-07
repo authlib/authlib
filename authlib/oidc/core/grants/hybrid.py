@@ -64,9 +64,15 @@ class OpenIDHybridGrant(OpenIDImplicitGrant):
                 redirect_fragment=True,
             )
 
+        # Per OpenID Connect Core §3.3.2.1, nonce is REQUIRED if the Response
+        # Type of the request is code id_token or code id_token token and
+        # OPTIONAL when the Response Type of the request is code token.
+        response_types = self.request.payload.response_type.split()
         try:
             validate_request_object_support(self.request)
-            validate_nonce(self.request, self.exists_nonce, required=True)
+            validate_nonce(
+                self.request, self.exists_nonce, required="id_token" in response_types
+            )
         except OAuth2Error as error:
             error.redirect_uri = redirect_uri
             error.redirect_fragment = True

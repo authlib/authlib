@@ -36,7 +36,8 @@ Using ``client_secret_jwt`` in Requests
 
 There are **three default client authentication methods** defined for
 ``OAuth2Session``. But what if you want to use ``client_secret_jwt`` instead?
-``client_secret_jwt`` is defined in RFC 7523, use it for Requests:
+``client_secret_jwt`` is defined by OpenID Connect Core 1.0 §9, with the JWTs
+of RFC 7523. Use it for Requests:
 
 .. code-block:: python
 

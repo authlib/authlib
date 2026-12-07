@@ -129,7 +129,7 @@ def test_invalid_request(factory, server):
     resp = server.create_token_response(request)
     assert resp.status_code == 400
     data = json.loads(resp.content)
-    assert data["error"] == "invalid_request"
+    assert data["error"] == "invalid_grant"
 
 
 def test_unauthorized_client(factory, server, client):

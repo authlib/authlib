@@ -139,13 +139,27 @@ def test_multiple_response_mode(test_client, server):
     assert rv.json["error_description"] == "Multiple 'response_mode' in request."
 
 
-def test_validation_errors_use_the_default_response_mode(test_client, server):
-    """The requested response mode is not used before the request is
-    validated."""
+def test_validation_errors_use_the_requested_response_mode(test_client, server):
+    """Per OpenID Connect Core §3.1.2.6, an error of the authorization request
+    uses the requested response mode."""
     server.register_extension(MultipleResponseTypes())
     server.scopes_supported = ["profile"]
 
     rv = authorize(test_client, "code", "fragment", scope="unknown")
+
+    params = get_params(rv.location)
+    assert params["fragment"]["error"] == "invalid_scope"
+    assert params["fragment"]["state"] == "bar"
+    assert "error" not in params["query"]
+
+
+def test_validation_errors_with_unsupported_response_mode(test_client, server):
+    """An error of the authorization request with an unsupported response
+    mode uses the default response mode of the response type."""
+    server.register_extension(MultipleResponseTypes())
+    server.scopes_supported = ["profile"]
+
+    rv = authorize(test_client, "code", "unknown", scope="unknown")
 
     params = get_params(rv.location)
     assert params["query"]["error"] == "invalid_scope"

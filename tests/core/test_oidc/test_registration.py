@@ -57,6 +57,108 @@ def test_initiate_login_uri():
         claims.validate()
 
 
+@pytest.mark.parametrize("field", ["initiate_login_uri", "sector_identifier_uri"])
+@pytest.mark.parametrize(
+    "uri",
+    ["http://client.test/path", "http://localhost/path", "javascript://client.test/"],
+)
+def test_https_uri_required(field, uri):
+    """Per OpenID Connect Registration §2, these URLs use the https scheme."""
+    claims = ClientMetadataClaims({field: uri}, {})
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
+@pytest.mark.parametrize("field", ["initiate_login_uri", "sector_identifier_uri"])
+def test_https_uri_insecure_transport(field, monkeypatch):
+    """AUTHLIB_INSECURE_TRANSPORT allows http for development."""
+    monkeypatch.setenv("AUTHLIB_INSECURE_TRANSPORT", "1")
+    claims = ClientMetadataClaims({field: "http://localhost/path"}, {})
+    claims.validate()
+
+
+def test_sector_identifier_uri_without_fetcher():
+    """Without a fetcher, only the form of the URI is checked."""
+    claims = ClientMetadataClaims(
+        {
+            "sector_identifier_uri": "https://client.test/sector.json",
+            "redirect_uris": ["https://client.test/cb"],
+        },
+        {},
+    )
+    claims.validate()
+
+
+def test_sector_identifier_uri_document(monkeypatch):
+    """Per OpenID Connect Registration §5, every redirect_uri must be listed
+    in the sector identifier document."""
+    document = ["https://client.test/cb", "https://other.test/cb"]
+    monkeypatch.setattr(
+        ClientMetadataClaims,
+        "fetch_sector_identifier_document",
+        lambda self, uri: document,
+    )
+    metadata = {
+        "sector_identifier_uri": "https://client.test/sector.json",
+        "redirect_uris": ["https://client.test/cb"],
+    }
+    ClientMetadataClaims(metadata, {}).validate()
+
+    # A redirect_uri missing from the document rejects the registration.
+    document.remove("https://client.test/cb")
+    with pytest.raises(InvalidClaimError):
+        ClientMetadataClaims(metadata, {}).validate()
+
+    # With no redirect_uris to check, an empty document is fine.
+    ClientMetadataClaims(
+        {"sector_identifier_uri": "https://client.test/sector.json"}, {}
+    ).validate()
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"redirect_uris": ["https://client.test/cb"]},
+        ["https://client.test/cb", 123],
+        "https://client.test/cb",
+    ],
+)
+def test_sector_identifier_uri_bad_document(monkeypatch, document):
+    """A document that is not a list of URIs rejects the registration."""
+    monkeypatch.setattr(
+        ClientMetadataClaims,
+        "fetch_sector_identifier_document",
+        lambda self, uri: document,
+    )
+    claims = ClientMetadataClaims(
+        {
+            "sector_identifier_uri": "https://client.test/sector.json",
+            "redirect_uris": ["https://client.test/cb"],
+        },
+        {},
+    )
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
+def test_sector_identifier_uri_fetch_error(monkeypatch):
+    """A document that cannot be fetched rejects the registration."""
+
+    def fetch(self, uri):
+        raise ValueError("network error")
+
+    monkeypatch.setattr(ClientMetadataClaims, "fetch_sector_identifier_document", fetch)
+    claims = ClientMetadataClaims(
+        {
+            "sector_identifier_uri": "https://client.test/sector.json",
+            "redirect_uris": ["https://client.test/cb"],
+        },
+        {},
+    )
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
 def test_token_endpoint_auth_signing_alg():
     claims = ClientMetadataClaims({"token_endpoint_auth_signing_alg": "RSA256"}, {})
     claims.validate()
@@ -94,3 +196,41 @@ def test_default_max_age_invalid_number(value):
     claims = ClientMetadataClaims({"default_max_age": value}, {})
     with pytest.raises(InvalidClaimError):
         claims.validate()
+
+
+@pytest.mark.parametrize(
+    "metadata,valid",
+    [
+        ({"grant_types": ["implicit"], "response_types": ["id_token"]}, True),
+        ({"grant_types": ["implicit"], "response_types": ["id_token token"]}, True),
+        (
+            {
+                "grant_types": ["authorization_code", "implicit"],
+                "response_types": ["code id_token"],
+            },
+            True,
+        ),
+        ({"response_types": ["id_token"]}, True),
+        ({"grant_types": ["authorization_code"], "response_types": ["code"]}, True),
+        (
+            {"grant_types": ["authorization_code"], "response_types": ["id_token"]},
+            False,
+        ),
+        (
+            {
+                "grant_types": ["authorization_code"],
+                "response_types": ["code id_token"],
+            },
+            False,
+        ),
+    ],
+)
+def test_response_types_grant_types(metadata, valid):
+    """Per OpenID Connect Registration §2, a response type needs the grant
+    types of its words."""
+    claims = ClientMetadataClaims(metadata, {})
+    if valid:
+        claims.validate()
+    else:
+        with pytest.raises(InvalidClaimError, match="response type needs"):
+            claims.validate()

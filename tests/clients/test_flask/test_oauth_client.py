@@ -904,7 +904,7 @@ def test_oauth2_access_token_with_post():
     )
     payload = {"code": "a", "state": "b"}
     with app.test_request_context(data=payload, method="POST"):
-        session["_state_dev_b"] = {"data": payload}
+        session["_state_dev_b"] = {"data": {"flow": "authorize"}}
         with mock.patch("requests.sessions.Session.send") as send:
             send.return_value = mock_send_value(get_bearer_token())
             token = client.authorize_access_token()
@@ -1391,3 +1391,59 @@ def test_validate_logout_response_invalid_state():
     with app.test_request_context(path="/?state=invalid-state"):
         with pytest.raises(OAuthError, match='Invalid "state" parameter'):
             client.validate_logout_response()
+
+
+def test_authorize_access_token_rejects_logout_state():
+    """The authorization callback refuses the state of a logout request."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    with app.test_request_context():
+        resp = client.logout_redirect(
+            post_logout_redirect_uri="https://client.test/logged-out"
+        )
+        url = resp.headers.get("Location")
+        state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+        session_data = session[f"_state_dev_{state}"]
+
+    with app.test_request_context(path=f"/?code=a&state={state}"):
+        session[f"_state_dev_{state}"] = session_data
+        with pytest.raises(OAuthError, match="mismatching_state"):
+            client.authorize_access_token()
+        assert f"_state_dev_{state}" in session
+
+
+def test_validate_logout_response_rejects_authorization_state():
+    """The logout callback refuses the state of an authorization request."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    with app.test_request_context():
+        resp = client.authorize_redirect("https://client.test/callback")
+        url = resp.headers.get("Location")
+        state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+        session_data = session[f"_state_dev_{state}"]
+
+    with app.test_request_context(path=f"/?state={state}"):
+        session[f"_state_dev_{state}"] = session_data
+        with pytest.raises(OAuthError, match='Invalid "state" parameter'):
+            client.validate_logout_response()
+        assert f"_state_dev_{state}" in session

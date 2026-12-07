@@ -182,7 +182,13 @@ class ClientConfigurationEndpoint:
 
             def authenticate_token(self, request):
                 auth = request.headers.get("Authorization")
-                return get_token_by_auth(auth)
+                return get_registration_token_by_auth(auth)
+
+        Per :rfc:`RFC 7592 §1.2 <7592#section-1.2>`, the registration access
+        token is issued by the client registration endpoint. Only accept
+        registration access tokens. Return ``None`` for an access token issued
+        by the token endpoint, or any access token of the client could read,
+        update or delete its registration.
 
         Return ``None`` for an unknown, expired or revoked token. The endpoint
         does not check the token state itself. The token only needs a

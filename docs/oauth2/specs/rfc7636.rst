@@ -157,6 +157,39 @@ Per :rfc:`RFC 9700 §2.1.1 <9700#section-2.1.1>`, clients should use ``S256``. T
 A request without ``code_challenge_method`` is then rejected, because the
 method defaults to ``plain`` (:rfc:`RFC 7636 §4.3 <7636#section-4.3>`).
 
+Using RFC 7636 in the OpenID Connect Hybrid Flow
+------------------------------------------------
+
+The hybrid flow also issues a code. Per :rfc:`RFC 9700 §2.1.1 <9700#section-2.1.1>`,
+PKCE applies to it too. The ``save_authorization_code`` method of
+``OpenIDHybridGrant`` must save the ``code_challenge`` and the
+``code_challenge_method``, like the one of ``AuthorizationCodeGrant``. Then
+register :class:`CodeChallenge` on both grants:
+
+.. code-block:: python
+
+    from authlib.oidc.core.grants import OpenIDCode
+    from authlib.oidc.core.grants import OpenIDHybridGrant
+
+    class MyOpenIDHybridGrant(OpenIDHybridGrant):
+        def save_authorization_code(self, code, request):
+            # Save code_challenge and code_challenge_method, as above.
+            ...
+
+    server.register_grant(MyOpenIDHybridGrant, [CodeChallenge()])
+    server.register_grant(MyAuthorizationCodeGrant, [OpenIDCode(), CodeChallenge()])
+
+``OpenIDHybridGrant`` checks the ``code_challenge`` at the authorization
+endpoint. The code is exchanged at the token endpoint by
+``AuthorizationCodeGrant``, which checks the ``code_verifier``. Without
+``CodeChallenge`` on ``AuthorizationCodeGrant``, the ``code_verifier`` is not
+checked.
+
+Register the same :class:`CodeChallenge` subclass on both grants, such as the
+``MyCodeChallenge`` examples of the previous section. Otherwise the two grants
+apply different rules. For instance, the hybrid grant would accept ``plain``
+while the code grant only supports ``S256``.
+
 Using ``code_challenge`` in Client
 ----------------------------------
 
