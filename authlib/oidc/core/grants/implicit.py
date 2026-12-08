@@ -20,6 +20,7 @@ from .util import get_requested_claims
 from .util import has_multiple_response_types
 from .util import is_openid_scope
 from .util import is_requested_sub_unmet
+from .util import require_redirect_uri
 from .util import resolve_authentication
 from .util import set_id_token_hint_sub
 from .util import set_silent
@@ -110,6 +111,18 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         Defaults to ``sub`` unchanged.
         """
         return sub
+
+    def query_authorization_client(self):
+        """Return the client of the authorization request. Then reject the
+        request when it has no ``redirect_uri``. The error is not redirected
+        to a default redirect URI of the client.
+
+        :raises InvalidClientError: if ``client_id`` is missing or unknown
+        :raises InvalidRequestError: if ``redirect_uri`` is missing
+        """
+        client = super().query_authorization_client()
+        require_redirect_uri(self)
+        return client
 
     def validate_authorization_request(self):
         redirect_uri = super().validate_authorization_request()

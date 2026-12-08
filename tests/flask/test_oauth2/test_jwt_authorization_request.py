@@ -1165,11 +1165,33 @@ def test_request_object_unsupported_prompt(test_client, server):
     server.register_extension(LimitedPromptValues())
     register_request_object_extension(server)
     rv = authorize_with_request_object(
-        test_client, {"scope": "openid", "prompt": "consent"}
+        test_client,
+        {"scope": "openid", "prompt": "consent", "redirect_uri": "https://client.test"},
     )
     assert rv.status_code == 400
     assert rv.json["error"] == "invalid_request"
     assert "prompt" in rv.json["error_description"]
+
+
+def test_request_object_redirect_uri(test_client, server):
+    """The redirect_uri of the request object meets the OpenID Connect
+    requirement."""
+    register_request_object_extension(server)
+    rv = authorize_with_request_object(
+        test_client, {"scope": "openid", "redirect_uri": "https://client.test"}
+    )
+    assert rv.data == b"login"
+
+
+def test_request_object_missing_redirect_uri(test_client, server):
+    """A request object with the openid scope and no redirect_uri is rejected.
+    The error is not redirected."""
+    register_request_object_extension(server)
+    rv = authorize_with_request_object(test_client, {"scope": "openid"})
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == "invalid_request"
+    assert "redirect_uri" in rv.json["error_description"]
 
 
 def test_request_object_openid_parameters_without_openid_scope(test_client, server):

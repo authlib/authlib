@@ -25,6 +25,7 @@ from .util import generate_client_user_info
 from .util import get_requested_claims
 from .util import is_openid_scope
 from .util import is_requested_sub_unmet
+from .util import require_redirect_uri
 from .util import resolve_auth_time
 from .util import resolve_authentication
 from .util import set_id_token_hint_sub
@@ -204,6 +205,15 @@ class OpenIDCode(OpenIDToken):
         """
         raise NotImplementedError()
 
+    def validate_openid_redirect_uri(self, grant, client):
+        """Reject the request when it has no ``redirect_uri``. The error is
+        not redirected to a default redirect URI of the client.
+
+        :param grant: the grant that validates the authorization request
+        :param client: the client of the authorization request
+        """
+        require_redirect_uri(grant)
+
     def validate_openid_authorization_request(self, grant, redirect_uri):
         validate_request_object_support(grant.request)
         validate_nonce(grant.request, self.exists_nonce, self.require_nonce)
@@ -289,6 +299,10 @@ class OpenIDCode(OpenIDToken):
             return
 
         grant.register_authorization_parameters(OPENID_AUTHORIZATION_PARAMETERS)
+        grant.register_hook(
+            self.validate_openid_redirect_uri,
+            after=grant.query_authorization_client,
+        )
         grant.register_hook(
             self.validate_openid_authorization_request,
             after=grant.validate_authorization_request_payload,

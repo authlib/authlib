@@ -172,6 +172,27 @@ def test_multiple_nonce(test_client):
     assert rv.json["error_description"] == "Multiple 'nonce' in request."
 
 
+def test_missing_redirect_uri_not_redirected(test_client):
+    """Per OpenID Connect Core §3.2.2.1, redirect_uri is required. The error
+    is not redirected to the default redirect URI of the client."""
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token token",
+            "client_id": "client-id",
+            "scope": "openid profile",
+            "state": "bar",
+            "nonce": "abc",
+            "user_id": "1",
+        },
+    )
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == "invalid_request"
+    assert "redirect_uri" in rv.json["error_description"]
+    assert rv.json["state"] == "bar"
+
+
 def test_missing_openid_in_scope(test_client):
     rv = test_client.post(
         "/oauth/authorize",

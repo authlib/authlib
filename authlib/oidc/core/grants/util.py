@@ -264,6 +264,21 @@ def validate_request_object_support(request):
         raise RequestURINotSupportedError()
 
 
+def require_redirect_uri(grant):
+    """Raise an error when the authorization request has no ``redirect_uri``.
+
+    The error is not redirected to a default redirect URI of the client.
+
+    :param grant: the grant that validates the authorization request
+    :raises InvalidRequestError: if ``redirect_uri`` is missing
+    """
+    # Per OpenID Connect Core §3.1.2.1, redirect_uri is REQUIRED.
+    if not grant.request.payload.redirect_uri:
+        raise InvalidRequestError(
+            "Missing 'redirect_uri' in request.", state=grant.request.payload.state
+        )
+
+
 def validate_nonce(request, exists_nonce, required=False):
     nonce = request.payload.data.get("nonce")
     if not nonce:
