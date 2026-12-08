@@ -12,7 +12,10 @@ from authlib._joserfc_helpers import import_any_key
 from ..rfc6749 import AuthorizationServer
 from ..rfc6749 import ClientMixin
 from ..rfc6749 import InvalidRequestError
+from ..rfc6749 import OAuth2Error
 from ..rfc6749.authenticate_client import _validate_client
+from ..rfc6749.authorization_server import _get_error_redirect_uri
+from ..rfc6749.authorization_server import _get_error_response_fragment
 from ..rfc6749.requests import BasicOAuth2Payload
 from ..rfc6749.requests import OAuth2Request
 from .errors import InvalidRequestObjectError
@@ -108,19 +111,27 @@ class JWTAuthenticationRequest:
         client = _validate_client(
             authorization_server.query_client, request.payload.client_id
         )
+        request.client = client
+        try:
+            if not self._shoud_proceed_with_request_object(request, client):
+                return
 
-        if not self._shoud_proceed_with_request_object(request, client):
-            return
+            raw_request_object = self._get_raw_request_object(request, client)
+            request_object = self._decode_request_object(
+                request, client, raw_request_object
+            )
+            _validate_parameter_types(
+                request_object.claims,
+                authorization_server.authorization_parameters,
+                request.payload.state,
+            )
+        except OAuth2Error as error:
+            error.redirect_uri = _get_error_redirect_uri(request, client)
+            error.redirect_fragment = _get_error_response_fragment(
+                authorization_server, request
+            )
+            raise
 
-        raw_request_object = self._get_raw_request_object(request, client)
-        request_object = self._decode_request_object(
-            request, client, raw_request_object
-        )
-        _validate_parameter_types(
-            request_object.claims,
-            authorization_server.authorization_parameters,
-            request.payload.state,
-        )
         request.payload = _RequestObjectPayload(request_object.claims)
 
     def validate_grant_parameter_types(self, authorization_server, grant):
@@ -132,10 +143,19 @@ class JWTAuthenticationRequest:
         :raises InvalidRequestObjectError: if a parameter has an invalid type
         """
         payload = grant.request.payload
-        if isinstance(payload, _RequestObjectPayload):
+        if not isinstance(payload, _RequestObjectPayload):
+            return
+
+        try:
             _validate_parameter_types(
                 payload.data, grant.authorization_parameters, payload.state
             )
+        except OAuth2Error as error:
+            error.redirect_uri = _get_error_redirect_uri(
+                grant.request, grant.request.client
+            )
+            error.redirect_fragment = grant.ERROR_RESPONSE_FRAGMENT
+            raise
 
     def _shoud_proceed_with_request_object(
         self,

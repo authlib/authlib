@@ -1,0 +1,9 @@
+Fixed
+~~~~~
+
+- The errors of a request object (:rfc:`9101`) are redirected to the client
+  with the ``state``, per :rfc:`9101#section-7`. They used to be returned as a
+  JSON response with HTTP 400. They only go to a redirect URI of the client.
+  The ``response_mode`` parameter does not apply to them. When the user is not
+  logged in, they are still returned as a JSON response, unless
+  ``defer_anonymous_errors`` is ``False``. :issue:`1072`
