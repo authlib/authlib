@@ -8,9 +8,9 @@ Here you can see the full list of changes between each Authlib release.
 
 .. scriv-insert-here
 
-.. _changelog-1.10.0b1:
+.. _changelog-1.10.0b2:
 
-Version 1.10.0b1 — 2026-11-12
+Version 1.10.0b2 — 2026-12-08
 -----------------------------
 
 Breaking changes
@@ -157,6 +157,9 @@ Breaking changes
 - Client registration and :rfc:`7592` updates reject a ``jwks`` that contains
   a symmetric or private key, per :rfc:`7591#section-2`. Registered clients
   with such keys must replace them before they can update their metadata.
+- Request Objects signed with an HMAC algorithm are only verified with the
+  secret from ``JWTAuthenticationRequest.resolve_client_secret``, never with
+  the keys from ``resolve_client_public_key``. By default, they are rejected.
 - ``JsonWebEncryption`` rejects a JWE whose ``crit`` header lists an unknown
   header parameter, or is not in the protected header, like
   ``JsonWebSignature``. Add the private header parameters listed in ``crit``
@@ -180,6 +183,28 @@ Breaking changes
   endpoints, need the ``issuer`` parameter, also set with ``{name}_ISSUER`` in
   the Flask and Starlette configuration. The document no longer replaces an
   ``issuer`` given to ``register``. :pr:`1046`
+- ``DeviceCodeGrant`` responds with ``invalid_grant`` to an unknown
+  ``device_code`` or to one issued to another client, per
+  :rfc:`6749#section-5.2`. It used to respond with ``invalid_request`` and
+  ``unauthorized_client``.
+- The RFC 7591 registration endpoint no longer issues a ``client_secret`` to
+  a client that does not use one. This applies to the ``none``,
+  ``private_key_jwt``, ``tls_client_auth`` and
+  ``self_signed_tls_client_auth`` methods. With the OpenID Connect claims, a
+  client still gets a secret when it requests an HMAC algorithm or a
+  symmetric encryption algorithm, per OpenID Connect Core §10. Without
+  secret, the response and the ``client_info`` of ``save_client`` have
+  neither ``client_secret`` nor ``client_secret_expires_at``, per
+  :rfc:`7591#section-3.2.1`. The response used to contain
+  ``"client_secret": null`` when ``generate_client_secret`` returned
+  ``None``.
+- ``OAuth2ClientMixin.client_info`` has neither ``client_secret`` nor
+  ``client_secret_expires_at`` for a client without secret. The responses of
+  the RFC 7592 configuration endpoint change the same way.
+- The RFC 7592 configuration endpoint rejects with an
+  ``invalid_client_metadata`` error a client without secret that switches to
+  metadata that need one, per :rfc:`7592#section-2.2`. Such a client must
+  register again.
 
 Added
 ~~~~~
@@ -277,9 +302,19 @@ Added
   :rfc:`RFC 9700 §2.1.1 <9700#section-2.1.1>`. :issue:`1012`
 - ``OAuth.remove_client(name)`` removes a registered remote application.
   :issue:`583`
+- ``authlib.oidc.core`` provides ``ClientSecretJWTAuthentication`` and
+  ``PrivateKeyJWTAuthentication`` for the ``client_secret_jwt`` and
+  ``private_key_jwt`` client authentication methods (OpenID Connect Core 1.0
+  §9). Each one only accepts the clients registered with its method, and only
+  its own algorithms: HMAC for ``client_secret_jwt``, asymmetric algorithms
+  such as ``PS256`` and ``Ed25519`` for ``private_key_jwt``. Servers that
+  subclass ``JWTBearerClientAssertion`` for these methods should use them.
 - The Requests and HTTPX OAuth 1 and OAuth 2 clients accept URL objects, such
   as ``httpx.URL``, for the endpoints, the redirect URI and the authorization
   response. :issue:`931`
+- ``JWTAuthenticationRequest.resolve_client_secret`` returns the client secret
+  that verifies Request Objects signed with ``HS256``, ``HS384`` or ``HS512``
+  (OpenID Connect Core §10.1).
 - The Requests clients accept ``headers``, sent with every request of the
   session, like the HTTPX clients. With the web clients,
   ``client_kwargs={"headers": ...}`` also applies to the
@@ -311,6 +346,45 @@ Added
   user must log in, or the request gets ``login_required``. An
   ``id_token_hint`` with an invalid signature gets ``invalid_request``.
   :issue:`758`
+- Token generators receive the current request as ``request``.
+  ``JWTBearerTokenGenerator.get_auth_time``, ``get_acr`` and ``get_amr`` receive it instead of the user.
+  They can return the values of the authentication that the token comes from, such as the ones stored on the authorization code.
+  ``get_extra_claims``, ``get_audiences`` and ``get_jti`` receive it as a last ``request`` argument.
+- ``ClientRegistrationEndpoint.generate_client_info`` and
+  ``generate_client_secret`` receive the client metadata as
+  ``client_metadata``.
+- ``ClientRegistrationEndpoint.needs_client_secret`` tells whether a client
+  needs a ``client_secret``. It asks each claims class with a
+  ``needs_client_secret`` class method. A client gets a secret when no claims
+  class decides. ``ClientConfigurationEndpoint.needs_client_secret`` works the
+  same way.
+- ``AuthorizationServer.create_authorization_response`` accepts an ``error``
+  that ends the request, for instance from the consent page. It is sent like
+  the errors of the grant, with the ``state``, the redirect URI and the
+  response mode of the request.
+- ``OpenIDCode``, ``OpenIDToken``, ``OpenIDImplicitGrant``,
+  ``OpenIDHybridGrant`` and ``UserInfoEndpoint`` have a ``get_client_sub``
+  method that gives the ``sub`` claim of a user for a client, for instance a
+  pairwise subject identifier, per OpenID Connect Core §8.1. The ID token, the
+  UserInfo response and the check of the requested ``sub`` use it.
+  :issue:`1073`
+- OpenID Connect registration checks the document of the
+  ``sector_identifier_uri`` when
+  ``ClientMetadataClaims.fetch_sector_identifier_document`` returns it. The
+  registration fails with ``invalid_client_metadata`` when a ``redirect_uri``
+  of the client is missing from the document (OpenID Connect Registration
+  §5). :issue:`1073`
+- ``authlib.oidc.registration`` provides the ``TokenEndpointAuthSigningAlg``
+  authorization server extension. At the token endpoint, it rejects the
+  ``client_secret_jwt`` and ``private_key_jwt`` assertions signed with an
+  algorithm other than the ``token_endpoint_auth_signing_alg`` of the client
+  (OpenID Connect Dynamic Client Registration 1.0 §2).
+- ``authlib.oidc.backchannel`` provides ``SessionIDClaimMixin``. It adds the
+  ``sid`` claim to the ID tokens of the authorization code, implicit and
+  hybrid flows (OpenID Connect Back-Channel Logout 1.0 §2.1).
+- ``OpenIDImplicitGrant`` and ``OpenIDHybridGrant`` have a
+  ``get_authorization_request_claims`` method. Override it to add claims to
+  the ID tokens of the authorization endpoint.
 
 Changed
 ~~~~~~~
@@ -318,6 +392,16 @@ Changed
 - With Flask, the client registration and configuration endpoints read the
   body as JSON whatever the ``Content-Type``, as with Django. Another
   ``Content-Type`` used to get an HTTP 415 error page.
+- A JWT client assertion from a client registered with another method gets the
+  generic ``invalid_client`` error of the endpoint, instead of an error that
+  names ``client_assertion_jwt``.
+- When ``get_client_claims`` returns no ``aud``, the ID token ``aud`` is the
+  client ID as a single string instead of a list, so RP-initiated logout can
+  find the client from an ``id_token_hint``. :issue:`1054`
+- Some authorization errors now use the code that the specifications define:
+  ``invalid_request`` without ``response_type`` (RFC 6749 §4.1.2.1), and
+  ``invalid_request_object`` for a request object ``alg`` that the server does
+  not accept (RFC 9101 §6.2).
 
 Deprecated
 ~~~~~~~~~~
@@ -353,17 +437,23 @@ Deprecated
 - The ``required`` parameter of ``CodeChallenge`` is deprecated. Override
   ``is_code_challenge_required`` instead. It will stop working in 1.11.
   :issue:`1012`
-- Access token generators without an ``expires_in`` parameter are deprecated.
-  In 1.11, they will always receive it. Add it to the function of
-  ``OAUTH2_ACCESS_TOKEN_GENERATOR`` (Flask) or ``access_token_generator``
-  (Django), and to the ``access_token_generator`` overrides of
-  ``JWTBearerTokenGenerator``.
 - ``authlib.oauth2.rfc7523.JWTBearerTokenGenerator`` and
   ``JWTBearerTokenValidator`` are deprecated. Use the classes of the same name
   in ``authlib.oauth2.rfc9068``. The generator will be removed in 1.11, and
   the validator in 2.0. :issue:`846`
 - ``generate_user_info`` methods without a ``claims`` argument are deprecated.
   In 1.11, they will always receive it. :issue:`758`
+- Token generators without a ``request`` parameter are deprecated.
+  In 1.11, they will always receive it.
+  This applies to the functions given to ``register_token_generator``, to ``OAUTH2_ACCESS_TOKEN_GENERATOR`` and ``OAUTH2_REFRESH_TOKEN_GENERATOR`` (Flask), and to ``access_token_generator`` and ``refresh_token_generator`` (Django).
+  It also applies to the overrides of ``AuthorizationServer.generate_token``, ``BearerTokenGenerator.generate``, and ``JWTBearerTokenGenerator.access_token_generator``, ``get_extra_claims``, ``get_audiences`` and ``get_jti``.
+- Access token generators without an ``expires_in`` parameter are deprecated.
+  In 1.11, they will always receive it.
+- ``JWTBearerTokenGenerator.get_auth_time``, ``get_acr`` and ``get_amr`` overrides that take the user are deprecated.
+  In 1.11, they will receive the request.
+- ``generate_client_info`` and ``generate_client_secret`` without a
+  ``client_metadata`` argument are deprecated. In 1.11, they will always
+  receive it.
 
 Fixed
 ~~~~~
@@ -524,6 +614,159 @@ Fixed
 - ``userinfo()`` raises an ``OAuthError`` when the ``sub`` of the response is
   not the ``sub`` of the ID token returned by ``authorize_access_token``, per
   OpenID Connect Core §5.3.2. :issue:`1043`
+- ``JWTBearerTokenGenerator`` signs access tokens with any ``alg`` that joserfc supports, such as ``RS512`` or ``PS256``.
+  Before, only ``HS256``, ``RS256`` and ``ES256`` worked.
+- The ``form_post`` page works under a Content Security Policy that restricts scripts.
+  It shows a "Continue" button when the browser blocks its script.
+  The script can be allowed by its hash, see :ref:`specs/form_post`.
+- ``AuthorizationServerMetadata.validate()`` accepts an empty ``response_types_supported``.
+  A server without an authorization endpoint can publish ``[]``, per :rfc:`8414#section-2`.
+- A client that authenticates with the ``Authorization`` header gets a 401 ``invalid_client`` with a ``WWW-Authenticate`` header, per :rfc:`6749#section-5.2`.
+  It used to get a 400 when the endpoint did not allow ``client_secret_basic``.
+- ``IDJAGGrant`` rejects an ID-JAG whose ``aud`` array contains several
+  audiences.
+- Without the RFC 9101 extension, the OpenID Connect grants reject an
+  authorization request with a ``request`` or ``request_uri`` parameter, with
+  ``request_not_supported`` or ``request_uri_not_supported``. They used to
+  ignore the parameter and process the other parameters of the request.
+- ``RevocationEndpoint`` accepts ``client_secret_post`` and public clients
+  (``none``) by default, not only ``client_secret_basic``. :issue:`1057`
+- ID tokens signed with ``Ed25519`` or ``ES256K`` now have an ``at_hash`` and
+  a ``c_hash``, and clients accept these claims.
+- ``OpenIDCode`` no longer issues an ID token for a request without ``openid``
+  in its ``scope`` parameter. Such a request used to skip the OpenID checks,
+  such as ``require_nonce`` and ``prompt``, and still get an ID token when the
+  default scope of the client contained ``openid``.
+- With Django, an endpoint registered after the RFC 9068 introspection or
+  revocation endpoint no longer fails when the RFC 9068 endpoint passes the
+  request on.
+- The Flask ``AuthorizationServer`` processes the ``request`` given to its
+  methods, such as ``get_consent_grant`` and ``create_token_response``. It
+  used to process the current Flask request in all cases.
+- The claims returned by ``generate_user_info`` no longer replace the claims
+  that the server sets in the ID token, such as ``iss``, ``aud``, ``nonce``,
+  ``auth_time``, ``at_hash`` and ``c_hash``. To change ``iss`` or ``aud``,
+  use ``get_client_claims``.
+- ``OpenIDProviderMetadata.validate()`` checks the RFC 8414 metadata too:
+  the revocation and introspection endpoints, their authentication methods
+  and algorithms, and ``code_challenge_methods_supported``.
+- With the RFC 9101 extension, an authorization request with a missing or
+  unknown ``client_id`` gets a 400 response again, as without the extension.
+  It got a 404 since 1.7.0.
+- ``OAuth2ClientMixin.check_client_secret`` returns ``False`` for a client
+  without secret. It used to raise a ``TypeError``, and the server responded
+  with HTTP 500.
+- The OpenID Connect registration rejects a ``pairwise`` client whose
+  ``redirect_uris`` have several hosts and that has no
+  ``sector_identifier_uri``, per OpenID Connect Core §8.1.
+- ``InsufficientScopeError`` responses include a ``WWW-Authenticate: Bearer``
+  header with ``error="insufficient_scope"``, per :rfc:`6750#section-3`. The
+  header has the ``realm`` and the extra attributes of the token validator, like
+  the header of ``invalid_token`` errors.
+- The errors of a request object (:rfc:`9101`) are redirected to the client
+  with the ``state``, per :rfc:`9101#section-7`. They used to be returned as a
+  JSON response with HTTP 400. They only go to a redirect URI of the client.
+  The ``response_mode`` parameter does not apply to them. When the user is not
+  logged in, they are still returned as a JSON response, unless
+  ``defer_anonymous_errors`` is ``False``. :issue:`1072`
+- :class:`~authlib.oidc.core.OpenIDJWTAuthenticationRequest` rejects the
+  request objects signed with an algorithm other than the
+  ``request_object_signing_alg`` of the client, including unsigned ones
+  (OpenID Connect Core §6.3.2). By default, the value is read from
+  ``client.client_metadata``. Override
+  ``get_client_request_object_signing_alg()`` to read it elsewhere.
+  :issue:`1021`
+- In the Flask, Django and Starlette clients, ``authorize_access_token()``
+  refuses the state of an RP-initiated logout with ``mismatching_state``, and
+  ``validate_logout_response()`` refuses the state of an authorization
+  request. Applications that save the authorization state themselves must add
+  ``"flow": "authorize"`` to it.
+- The RFC 7592 documentation looked up the registration access token among
+  the access tokens of the token endpoint, so any access token of a client was
+  accepted at its client configuration endpoint. The example and the
+  ``authenticate_token`` docstring now only accept registration access tokens.
+  Check the ``authenticate_token`` method of your
+  ``ClientConfigurationEndpoint``.
+- The OpenID Connect registration rejects a ``sector_identifier_uri`` or an
+  ``initiate_login_uri`` that does not use the ``https`` scheme, per OpenID
+  Connect Registration §2. ``AUTHLIB_INSECURE_TRANSPORT`` allows ``http`` for
+  development.
+- The password grant responds with ``invalid_grant`` to a wrong username or
+  password, per :rfc:`6749#section-5.2`. It used to respond with
+  ``invalid_request``.
+- The password grant only issues a refresh token to a client that has the
+  ``refresh_token`` grant type, like the authorization code grant. Other
+  clients could not use it.
+- Dynamic client registration and client updates (RFC 7592) refuse a
+  response type when ``grant_types`` lacks the grant type it needs, with
+  ``invalid_client_metadata``: ``code`` needs ``authorization_code``,
+  ``token`` and ``id_token`` need ``implicit`` (RFC 7591 §2.1, OpenID Connect
+  Registration §2). The check only runs when the client sends both
+  ``grant_types`` and ``response_types``. Such metadata used to be accepted.
+- ``JWTBearerTokenValidator`` returns a 403 ``insufficient_scope`` error when
+  the token lacks the required ``groups``, ``roles`` or ``entitlements``, instead
+  of a 401 ``invalid_token`` error (RFC 6750 §3.1).
+- The values of ``WWW-Authenticate`` headers are escaped as quoted-strings
+  (RFC 9110 §5.6.4). A ``"`` or ``\`` in the ``realm`` or in the extra
+  attributes of the token validator no longer breaks the header.
+- The Bearer challenge has the ``error_uri`` attribute when the error has a
+  ``uri`` (RFC 6750 §3).
+- ``CodeChallenge`` can be registered on ``OpenIDHybridGrant``. The hybrid
+  grant checks the ``code_challenge``, and ``AuthorizationCodeGrant`` checks the
+  ``code_verifier`` when the code is exchanged. Every hybrid authorization
+  request used to fail with an ``AttributeError``.
+- Dynamic client registration and client updates (RFC 7592) reject omitted
+  metadata when the server does not support their default value (RFC 7591 §2).
+  The defaults are ``client_secret_basic`` for ``token_endpoint_auth_method``,
+  ``authorization_code`` for ``grant_types`` and ``code`` for
+  ``response_types``. Per RFC 7591 §2.1, ``code`` goes with
+  ``authorization_code``. So the default ``code`` is only checked for clients
+  with the ``authorization_code`` grant type, and the default
+  ``authorization_code`` only for clients with the ``code`` response type. An
+  empty list is handled like an omitted one. Such clients used to be
+  registered with metadata that the server does not support.
+- ``OpenIDHybridGrant`` accepts a ``code token`` request without ``nonce``.
+  Per OpenID Connect Core §3.3.2.1, ``nonce`` is only required with the
+  ``code id_token`` and ``code id_token token`` response types.
+- With ``MultipleResponseTypes``, the errors of the authorization request use
+  the requested response mode once the redirect URI is valid. For example, a
+  missing ``nonce`` with ``response_mode=form_post`` is sent with a form. They
+  used to use the default response mode of the grant (OpenID Connect Core
+  §3.1.2.6, OAuth 2.0 Multiple Response Type Encoding Practices §5).
+- A client that authenticates with ``client_secret_jwt`` or ``private_key_jwt``
+  can introspect or revoke an opaque token when ``JWTIntrospectionEndpoint`` or
+  ``JWTRevocationEndpoint`` comes first. It used to get ``invalid_client``.
+- ``JWTIntrospectionEndpoint`` returns ``{"active": false}`` for a JWT access
+  token with an invalid or missing claim, or a ``nbf`` in the future. It used
+  to return a ``401 invalid_token`` error or crash (RFC 7662 §2.3). A token
+  without ``scope`` no longer crashes the endpoint.
+- ``JWTBearerTokenGenerator`` omits the ``scope`` claim when no scope is
+  granted. It used to write an empty ``scope``, so the resource server and the
+  introspection endpoint rejected the token.
+- ``JWTBearerTokenValidator`` and ``JWTIntrospectionEndpoint`` reject a token
+  whose ``scope`` is a list or a number (RFC 8693 §4.2). The resource server
+  returns ``invalid_token``, and the introspection returns
+  ``{"active": false}``. A list used to be accepted, and a number crashed the
+  resource server.
+- ``EndSessionEndpoint`` finds the client of an ``id_token_hint`` whose ``aud``
+  is a list of one audience. With several audiences, it uses the audience named
+  by the ``azp`` claim (OpenID Connect Core §2). Without ``client_id``, these
+  clients used to get no post-logout redirection.
+- An ``id_token_hint`` whose ``aud`` is neither a string nor a list no longer
+  crashes ``EndSessionEndpoint`` when ``client_id`` is given.
+- OpenID Connect authorization requests without ``redirect_uri`` are rejected
+  with ``invalid_request``, per OpenID Connect Core §3.1.2.1. They used to be
+  redirected to the default redirect URI of the client. The error is not
+  redirected. Requests without the ``openid`` scope still use the default
+  redirect URI. :issue:`712`
+
+Security
+~~~~~~~~
+
+- ``authlib.jose`` rejects an RSA private key without ``p``, ``q``, ``dp``,
+  ``dq`` and ``qi``, including in a key set. Recovering them from ``d`` could
+  use a lot of CPU with a crafted key. Export the key with all its members.
+  `GHSA-7wgf-r6fq-5h3c <https://github.com/authlib/authlib/security/advisories/GHSA-7wgf-r6fq-5h3c>`_
 
 .. _changelog-1.9.11:
 
