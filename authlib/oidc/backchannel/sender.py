@@ -3,6 +3,8 @@
 https://openid.net/specs/openid-connect-backchannel-1_0.html
 """
 
+from .errors import LogoutDeliveryError
+from .errors import LogoutTokenError
 from .logout_token import create_logout_token
 
 
@@ -22,10 +24,8 @@ class BackchannelLogoutSender:
                 return [(s.client, s.sid) for s in db.query_sessions(sub, sid)]
 
             def deliver_logout_token(self, client, uri, logout_token):
-                try:
-                    httpx2.post(uri, data={"logout_token": logout_token}, timeout=5)
-                except httpx2.HTTPError:
-                    logger.exception("Back-channel logout failed for %s", uri)
+                resp = httpx2.post(uri, data={"logout_token": logout_token}, timeout=5)
+                resp.raise_for_status()
 
 
         backchannel_logout = MyBackchannelLogoutSender()
@@ -53,7 +53,12 @@ class BackchannelLogoutSender:
         """Notify all relevant RPs that the user session has ended.
 
         Each session returned by :meth:`get_logout_sessions` gets its own
-        logout token.
+        logout token. If the token of a client cannot be created or delivered,
+        the other clients are still notified. The errors are then raised
+        together in an :class:`ExceptionGroup`. It contains a
+        :class:`LogoutTokenError` or a :class:`LogoutDeliveryError` for each
+        logout token that was not created or delivered. An override of
+        :meth:`deliver_logout_tokens` may add other exceptions to it.
 
         :param sub: Identifier of the logged-out user in your application.
             It is passed to :meth:`get_logout_sessions`. Each client gets the
@@ -61,6 +66,8 @@ class BackchannelLogoutSender:
         :param sid: Session ID of the terminated session. Without it, all the
             sessions of the user are logged out.
         :raises ValueError: If neither ``sub`` nor ``sid`` is provided.
+        :raises ExceptionGroup: If the token of some clients cannot be
+            created or delivered.
         """
         # backchannel §2.4: "A Logout Token MUST contain either a sub or a sid
         # Claim, and MAY contain both."
@@ -70,6 +77,7 @@ class BackchannelLogoutSender:
         sessions = self.get_logout_sessions(sub, sid)
         issuer = self.get_issuer()
         deliveries = []
+        errors = []
 
         for client, session_id in sessions:
             metadata = client.client_metadata
@@ -88,22 +96,39 @@ class BackchannelLogoutSender:
             if session_required and session_id is None:
                 continue
 
-            client_sub = self.get_client_sub(client, sub) if sub is not None else None
-            if client_sub is None and session_id is None:
+            try:
+                client_sub = (
+                    self.get_client_sub(client, sub) if sub is not None else None
+                )
+                if client_sub is None and session_id is None:
+                    continue
+
+                token = create_logout_token(
+                    issuer=issuer,
+                    audience=client.get_client_id(),
+                    key=self.resolve_client_private_key(client),
+                    algorithm=self.get_client_algorithm(client),
+                    sub=client_sub,
+                    sid=session_id,
+                    expires_in=self.EXPIRES_IN,
+                )
+            except Exception as error:
+                token_error = LogoutTokenError(client)
+                token_error.__cause__ = error
+                errors.append(token_error)
                 continue
 
-            token = create_logout_token(
-                issuer=issuer,
-                audience=client.get_client_id(),
-                key=self.resolve_client_private_key(client),
-                algorithm=self.get_client_algorithm(client),
-                sub=client_sub,
-                sid=session_id,
-                expires_in=self.EXPIRES_IN,
-            )
             deliveries.append((client, uri, token))
 
-        self.deliver_logout_tokens(deliveries)
+        try:
+            self.deliver_logout_tokens(deliveries)
+        except ExceptionGroup as group:
+            errors.extend(group.exceptions)
+        except Exception as error:
+            errors.append(error)
+
+        if errors:
+            raise ExceptionGroup("Back-channel logout failed for some clients", errors)
 
     def get_issuer(self) -> str:
         """Return the OP's issuer identifier (e.g. ``'https://auth.example.com'``)."""
@@ -154,19 +179,13 @@ class BackchannelLogoutSender:
         ``logout_token`` parameter. The RP answers ``200`` or ``204`` on
         success, and ``400`` on error.
 
-        This method should not raise exceptions. With the default
-        :meth:`deliver_logout_tokens`, an exception stops the loop, and the
-        next clients are not notified. Catch the errors you expect, and log
-        them::
+        Raise an exception when the delivery fails. The next clients are
+        still notified. :meth:`send_logout` then raises the error, wrapped in
+        a :class:`LogoutDeliveryError`::
 
             def deliver_logout_token(self, client, uri, logout_token):
-                try:
-                    resp = httpx2.post(
-                        uri, data={"logout_token": logout_token}, timeout=5
-                    )
-                    resp.raise_for_status()
-                except httpx2.HTTPError:
-                    logger.exception("Back-channel logout failed for %s", uri)
+                resp = httpx2.post(uri, data={"logout_token": logout_token}, timeout=5)
+                resp.raise_for_status()
         """
         raise NotImplementedError()
 
@@ -175,7 +194,9 @@ class BackchannelLogoutSender:
 
         ``deliveries`` is a list of ``(client, uri, logout_token)`` tuples.
         By default, the tokens are sent one after another with
-        :meth:`deliver_logout_token`.
+        :meth:`deliver_logout_token`. When a delivery fails, the next tokens
+        are still sent. The errors are then raised together in an
+        :class:`ExceptionGroup` of :class:`LogoutDeliveryError`.
 
         Override it to send the tokens in parallel, or to push them to a task
         queue::
@@ -186,8 +207,17 @@ class BackchannelLogoutSender:
         """
         # backchannel §2.3: "OPs are encouraged to send logout requests to them
         # in parallel."
+        errors = []
         for client, uri, logout_token in deliveries:
-            self.deliver_logout_token(client, uri, logout_token)
+            try:
+                self.deliver_logout_token(client, uri, logout_token)
+            except Exception as error:
+                delivery_error = LogoutDeliveryError(client, uri)
+                delivery_error.__cause__ = error
+                errors.append(delivery_error)
+
+        if errors:
+            raise ExceptionGroup("Some logout tokens could not be delivered", errors)
 
     def get_client_algorithm(self, client) -> str:
         """Return the algorithm used to sign the logout token for this client.

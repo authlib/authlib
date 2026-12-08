@@ -90,11 +90,9 @@ one instance, and keep a reference to it:
             return [(s.client, s.sid) for s in query_sessions(sub=sub, sid=sid)]
 
         def deliver_logout_token(self, client, uri, logout_token):
-            # Perform the HTTP POST. Choose your own library and error handling.
-            try:
-                httpx2.post(uri, data={"logout_token": logout_token}, timeout=5)
-            except httpx2.HTTPError:
-                logger.exception("Back-channel logout failed for %s", uri)
+            # Perform the HTTP POST, and raise an exception when it fails.
+            resp = httpx2.post(uri, data={"logout_token": logout_token}, timeout=5)
+            resp.raise_for_status()
 
 
     backchannel_logout = MyBackchannelLogoutSender()
@@ -170,8 +168,17 @@ A common pattern is to trigger backchannel logout from
             user_id = session.get("user_id")
             sid = session.get("sid")
             session.clear()
-            if user_id or sid:
+            if not user_id and not sid:
+                return
+
+            try:
                 backchannel_logout.send_logout(sub=user_id, sid=sid)
+            except ExceptionGroup as group:
+                logger.error("Back-channel logout failed", exc_info=group)
+
+The user is logged out at the OP even when some RPs cannot be notified, so
+catch the errors of :meth:`~BackchannelLogoutSender.send_logout`. See
+`Handling Errors`_.
 
 Use the identifiers of the OP session that you are closing.
 Do not use the claims of the ``id_token_hint``.
@@ -275,18 +282,10 @@ and a ``logout_token`` parameter. Implement this in
 .. code-block:: python
 
     def deliver_logout_token(self, client, uri, logout_token):
-        try:
-            resp = httpx2.post(uri, data={"logout_token": logout_token}, timeout=5)
-            resp.raise_for_status()
-        except httpx2.HTTPError:
-            logger.exception("Back-channel logout failed for %s", uri)
+        resp = httpx2.post(uri, data={"logout_token": logout_token}, timeout=5)
+        resp.raise_for_status()
 
-By default, the tokens are sent one after another. Authlib does not catch the
-exceptions raised by
-:meth:`~BackchannelLogoutSender.deliver_logout_token`. An exception stops
-the loop, and the next clients are not notified. It also reaches the caller of
-:meth:`~BackchannelLogoutSender.send_logout`. Catch the errors you expect in
-your implementation.
+By default, the tokens are sent one after another.
 
 The spec encourages OPs to send the logout requests in parallel. To do so,
 override :meth:`~BackchannelLogoutSender.deliver_logout_tokens`. It receives
@@ -308,6 +307,42 @@ then be replayed for a longer time.
 The OP should not send a logout token again, unless the previous request may
 have failed because of a temporary error, such as a network outage. In this
 case, wait before sending it again.
+
+Handling Errors
+~~~~~~~~~~~~~~~
+
+A client is not notified when its logout token cannot be created, for instance
+when no key matches its algorithm. It is not notified either when
+:meth:`~BackchannelLogoutSender.deliver_logout_token` raises an exception. In
+both cases, the other clients are still notified. Then
+:meth:`~BackchannelLogoutSender.send_logout` raises an :class:`ExceptionGroup`
+with one error for each logout token that was not created or delivered:
+
+- :class:`LogoutTokenError` when the logout token was not created, and
+  therefore not sent;
+- :class:`LogoutDeliveryError` when the delivery failed.
+
+Both errors have a ``client`` attribute, and :class:`LogoutDeliveryError` has
+a ``uri`` attribute. The original exception is available as ``__cause__``:
+
+.. code-block:: python
+
+    from authlib.oidc.backchannel import LogoutDeliveryError
+    from authlib.oidc.backchannel import LogoutTokenError
+
+    try:
+        backchannel_logout.send_logout(sub="user-123")
+    except* LogoutTokenError as group:
+        for error in group.exceptions:
+            logger.error("No logout token for %s", error.client, exc_info=error)
+    except* LogoutDeliveryError as group:
+        for error in group.exceptions:
+            logger.warning("Logout failed at %s: %s", error.uri, error.__cause__)
+
+When you override :meth:`~BackchannelLogoutSender.deliver_logout_tokens`, the
+exceptions that it raises are added to the group as they are. If it pushes the
+tokens to a task queue, the delivery errors happen in the workers. They do not
+reach :meth:`~BackchannelLogoutSender.send_logout`.
 
 Logout Token
 ------------
@@ -423,6 +458,12 @@ API Reference
     :members:
 
 .. autofunction:: create_logout_token
+
+.. autoclass:: BackchannelLogoutError
+
+.. autoclass:: LogoutTokenError
+
+.. autoclass:: LogoutDeliveryError
 
 .. autoclass:: SessionIDClaimMixin
     :member-order: bysource
