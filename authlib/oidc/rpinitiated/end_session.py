@@ -215,7 +215,8 @@ class EndSessionEndpoint(Endpoint):
             claims_registry = _NonExpiringClaimsRegistry(nbf={"essential": False})
             claims_registry.validate(token.claims)
         except JoseError as exc:
-            raise InvalidRequestError(exc.description) from exc
+            description = exc.description or "The id_token_hint is invalid."
+            raise InvalidRequestError(description) from exc
 
         # Per RFC 8725 §3.11, other kinds of JWTs, like logout tokens or
         # access tokens, use a typ header that ID tokens do not use.

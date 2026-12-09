@@ -4,6 +4,7 @@ import pytest
 from flask import request
 from joserfc import jwt
 from joserfc.jwk import KeySet
+from joserfc.jwk import RSAKey
 
 from authlib.oauth2.rfc6749.errors import OAuth2Error
 from authlib.oidc.rpinitiated import EndSessionEndpoint
@@ -670,3 +671,16 @@ def test_logout_token_hint_without_typ_rejected(
     rv = test_client.get(f"/logout?id_token_hint={hint}")
 
     assert rv.status_code == 400
+
+
+def test_hint_with_bad_signature_has_error_description(
+    test_client, endpoint_server, client_model
+):
+    """A hint signed by another key is refused with an error description."""
+    key = RSAKey.generate_key(2048)
+    hint = jwt.encode({"alg": "RS256", "kid": "abc"}, ID_TOKEN_CLAIMS, key)
+    rv = test_client.get(f"/logout?id_token_hint={hint}")
+
+    assert rv.status_code == 400
+    assert rv.json["error"] == "invalid_request"
+    assert rv.json["error_description"] == "The id_token_hint is invalid."
