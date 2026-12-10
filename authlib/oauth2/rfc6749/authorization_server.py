@@ -5,6 +5,7 @@ from authlib.common.hooks import Hookable
 from authlib.deprecate import call_with_accepted_arguments
 from authlib.deprecate import deprecate
 from authlib.deprecate import deprecate_missing_arguments
+from authlib.oauth2.base import invalid_error_characters
 
 from .authenticate_client import ClientAuthentication
 from .endpoint import Endpoint
@@ -306,9 +307,15 @@ class AuthorizationServer(Hookable):
                 "Missing 'response_type' parameter.", redirect_uri=redirect_uri
             )
 
+        description = (
+            f"The response type '{response_type}' is not supported by the server."
+        )
+        if invalid_error_characters(response_type):
+            description = "The response type is not supported by the server."
+
         raise UnsupportedResponseTypeError(
             response_type,
-            description=f"The response type '{response_type}' is not supported by the server.",
+            description=description,
             redirect_uri=redirect_uri,
         )
 
