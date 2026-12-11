@@ -272,3 +272,57 @@ def test_form_post_script_hash(test_client, server):
     script = re.search(r"<script>(.*?)</script>", body).group(1)
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     assert digest == "nCsFrQ+Ja+vLpu6ciL1PmD4EK2itYPA9RvLUwMuU4uw="
+
+
+@pytest.mark.parametrize(
+    "response_type,error",
+    [("", "invalid_request"), ("&response_type=unknown", "unsupported_response_type")],
+)
+def test_error_without_grant(test_client, server, response_type, error):
+    """An error raised before a grant is found uses the requested response
+    mode."""
+    server.register_grant(AuthorizationCodeGrant)
+    register_form_post(server)
+
+    rv = test_client.post(
+        f"{authorize_url}{response_type}&response_mode=form_post",
+        data={"user_id": "1"},
+    )
+
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.action == "https://client.test/authorized"
+    assert form.values["error"] == error
+    assert form.values["state"] == "bar"
+
+
+def test_error_without_grant_with_unsupported_response_mode(test_client, server):
+    """An error raised before a grant is found uses the query with an
+    unsupported response mode."""
+    server.register_grant(AuthorizationCodeGrant)
+    register_form_post(server)
+
+    rv = test_client.post(
+        f"{authorize_url}&response_type=unknown&response_mode=unknown",
+        data={"user_id": "1"},
+    )
+
+    assert rv.status_code == 303
+    assert "?error=unsupported_response_type" in rv.location
+
+
+def test_error_without_grant_with_non_http_redirect_uri(test_client, server):
+    """An error raised before a grant is found does not use form_post with a
+    redirect URI that does not use http or https."""
+    server.register_grant(AuthorizationCodeGrant)
+    register_form_post(server)
+
+    rv = test_client.post(
+        f"{authorize_url}&response_type=unknown&response_mode=form_post"
+        "&redirect_uri=javascript://client.test/%250Aalert(1)",
+        data={"user_id": "1"},
+    )
+
+    assert rv.status_code == 303
+    assert rv.location.startswith("javascript://client.test/")
+    assert "error=unsupported_response_type" in rv.location

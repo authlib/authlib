@@ -26,7 +26,7 @@ class AuthorizationCodeGrant(CodeGrantMixin, _AuthorizationCodeGrant):
 class JsonResponseMode(ResponseMode):
     RESPONSE_MODES = ["json"]
 
-    def validate(self, grant, redirect_uri):
+    def validate(self, request, redirect_uri):
         if "forbidden" in redirect_uri:
             raise InvalidRequestError(
                 "The redirect URI cannot use 'json'.", redirect_uri=redirect_uri

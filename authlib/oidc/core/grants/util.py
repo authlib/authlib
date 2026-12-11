@@ -249,7 +249,7 @@ def validate_response_mode(grant, redirect_uri):
         )
 
     if response_mode == "form_post":
-        FormPost().validate(grant, redirect_uri)
+        FormPost().validate(grant.request, redirect_uri)
 
 
 def validate_request_object_support(request):
