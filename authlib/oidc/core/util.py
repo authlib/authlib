@@ -27,17 +27,20 @@ def create_half_hash(s, alg):
     """Return the ``at_hash`` or ``c_hash`` value of a string.
 
     Per OpenID Connect Core §3.1.3.6, the hash algorithm is the one used by
-    the ``alg`` of the ID Token.
+    the ``alg`` of the ID Token. For ML-DSA, the OpenID Connect Token Hash
+    Algorithm Implementer's Guide specifies SHAKE256 with 64 bytes of output.
 
     :param s: the access token or the authorization code
     :param alg: the ``alg`` of the ID Token
     :return: the base64url encoded left half of the hash, or ``None`` if
         the ``alg`` has no known hash algorithm
     """
-    hash_alg = _HASH_ALGORITHMS.get(alg)
-    if hash_alg is None:
-        return None
-
-    data_digest = hash_alg(to_bytes(s)).digest()
+    if alg in {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}:
+        data_digest = hashlib.shake_256(to_bytes(s)).digest(64)
+    else:
+        hash_alg = _HASH_ALGORITHMS.get(alg)
+        if hash_alg is None:
+            return None
+        data_digest = hash_alg(to_bytes(s)).digest()
     slice_index = int(len(data_digest) / 2)
     return urlsafe_b64encode(data_digest[:slice_index])

@@ -221,6 +221,17 @@ that accept them:
 OpenID Claims
 -------------
 
+For ID Tokens using ``ML-DSA-44``, ``ML-DSA-65``, or ``ML-DSA-87``, Authlib
+generates and validates ``at_hash`` and ``c_hash`` using SHAKE256 with 64 bytes
+of output, taking the leftmost 32 bytes and base64url-encoding them without
+padding. This follows the OpenID Connect Working Group's maintained
+`Token Hash Algorithm Implementer's Guide`_. Signing and verifying an ML-DSA
+ID Token also requires an installed joserfc version that supports the selected
+algorithm.
+
+.. _`Token Hash Algorithm Implementer's Guide`:
+   https://openid.net/specs/openid-connect-token-hash-algorithms-1_0.html
+
 .. module:: authlib.oidc.core.claims
 
 .. autoclass:: IDToken
