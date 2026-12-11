@@ -130,11 +130,11 @@ class ClientConfigurationEndpoint:
     def extract_client_metadata(self, request):
         json_data = _get_json_object(request).copy()
         client_metadata = {}
-        server_metadata = self.get_server_metadata()
+        server_metadata = self.get_server_metadata() or {}
         for claims_class in self.claims_classes:
             options = (
                 claims_class.get_claims_options(server_metadata)
-                if hasattr(claims_class, "get_claims_options") and server_metadata
+                if hasattr(claims_class, "get_claims_options")
                 else {}
             )
             claims = claims_class(json_data, {}, options, server_metadata)

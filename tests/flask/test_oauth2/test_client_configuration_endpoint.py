@@ -682,3 +682,42 @@ def test_revoke_access_token_legacy_signature(test_client, app, server, token):
     rv = test_client.get("/legacy_configure_client/invalid_client_id", headers=headers)
     assert rv.status_code == 401
     assert token.revoked
+
+
+def test_oidc_userinfo_signed_response_alg_default(test_client, server, client, token):
+    """RFC 7592 validates OIDC userinfo_signed_response_alg against the default
+    algorithms even when get_server_metadata returns an empty dict."""
+    from authlib.oauth2.rfc7591 import (
+        ClientMetadataClaims as OAuth2ClientMetadataClaims,
+    )
+    from authlib.oidc.registration import (
+        ClientMetadataClaims as OIDCClientMetadataClaims,
+    )
+
+    endpoint = server._endpoints[ClientConfigurationEndpoint.ENDPOINT_NAME][0]
+    endpoint.claims_classes = [OAuth2ClientMetadataClaims, OIDCClientMetadataClaims]
+
+    headers = {"Authorization": f"bearer {token.access_token}"}
+    rv = test_client.put(
+        "/configure_client/client-id",
+        json={
+            "client_id": "client-id",
+            "client_name": "Authlib",
+            "userinfo_signed_response_alg": "PS256",
+        },
+        headers=headers,
+    )
+    assert rv.status_code == 400
+    assert json.loads(rv.data)["error"] == "invalid_client_metadata"
+
+    rv = test_client.put(
+        "/configure_client/client-id",
+        json={
+            "client_id": "client-id",
+            "client_name": "Authlib",
+            "userinfo_signed_response_alg": "RS256",
+        },
+        headers=headers,
+    )
+    assert rv.status_code == 200
+    assert json.loads(rv.data)["userinfo_signed_response_alg"] == "RS256"
