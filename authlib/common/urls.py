@@ -119,10 +119,12 @@ def extract_params(raw):
     value of None.
     """
     if isinstance(raw, (list, tuple)):
+        # Check that the items are pairs, but keep the repeated names.
         try:
-            raw = dict(raw)
+            dict(raw)
         except (TypeError, ValueError):
             return None
+        return [(to_unicode(k), to_unicode(v)) for k, v in raw]
 
     if isinstance(raw, dict):
         params = []

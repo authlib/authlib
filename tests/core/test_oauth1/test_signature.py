@@ -1,6 +1,12 @@
+from unittest import mock
+
 import pytest
 
+from authlib.oauth1 import SIGNATURE_TYPE_BODY
+from authlib.oauth1 import ClientAuth
 from authlib.oauth1.rfc5849.signature import normalize_base_string_uri
+from authlib.oauth1.rfc5849.signature import verify_hmac_sha1
+from authlib.oauth1.rfc5849.wrapper import OAuth1Request
 
 
 @pytest.mark.parametrize(
@@ -46,3 +52,19 @@ def test_normalize_base_string_uri_uses_host_header():
 def test_normalize_base_string_uri_requires_scheme_and_netloc():
     with pytest.raises(ValueError):
         normalize_base_string_uri("/relative/path")
+
+
+def test_sign_body_keeps_repeated_parameters():
+    """A body given as pairs keeps every value of a repeated parameter."""
+    client = ClientAuth(
+        "client-id", "client-secret", signature_type=SIGNATURE_TYPE_BODY
+    )
+    uri = "https://provider.test/resource"
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    _, headers, body = client.prepare("POST", uri, headers, [("a", "1"), ("a", "2")])
+    assert body.startswith("a=1&a=2&")
+
+    request = OAuth1Request("POST", uri, body, headers)
+    assert request.body_params[:2] == [("a", "1"), ("a", "2")]
+    request.client = mock.Mock(get_client_secret=lambda: "client-secret")
+    assert verify_hmac_sha1(request)

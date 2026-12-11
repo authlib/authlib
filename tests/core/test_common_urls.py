@@ -96,6 +96,19 @@ def test_extract_params(raw, expected):
 @pytest.mark.parametrize(
     "raw",
     [
+        pytest.param("a=1&a=2", id="query-string"),
+        pytest.param([("a", "1"), ("a", "2")], id="list-of-pairs"),
+        pytest.param((("a", "1"), ("a", "2")), id="tuple-of-pairs"),
+    ],
+)
+def test_extract_params_keeps_repeated_names(raw):
+    """Repeated parameters are all signed, per RFC 5849 section 3.4.1.3."""
+    assert extract_params(raw) == [("a", "1"), ("a", "2")]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
         pytest.param(None, id="none"),
         pytest.param(5, id="int"),
         pytest.param(object(), id="object"),
