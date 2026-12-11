@@ -1,3 +1,4 @@
+import math
 import time
 
 from authlib.jose.errors import ExpiredTokenError
@@ -175,7 +176,7 @@ class JWTClaims(BaseClaims):
             exp = self["exp"]
             if not _validate_numeric_time(exp):
                 raise InvalidClaimError("exp")
-            if exp < (now - leeway):
+            if exp <= (now - leeway):
                 raise ExpiredTokenError()
 
     def validate_nbf(self, now, leeway):
@@ -224,4 +225,6 @@ class JWTClaims(BaseClaims):
 
 
 def _validate_numeric_time(s):
-    return isinstance(s, (int, float)) and not isinstance(s, bool)
+    if isinstance(s, bool):
+        return False
+    return isinstance(s, int) or (isinstance(s, float) and math.isfinite(s))
