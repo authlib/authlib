@@ -8,9 +8,9 @@ Here you can see the full list of changes between each Authlib release.
 
 .. scriv-insert-here
 
-.. _changelog-1.10.0b2:
+.. _changelog-1.10.0b3:
 
-Version 1.10.0b2 — 2026-12-08
+Version 1.10.0b3 — 2026-12-11
 -----------------------------
 
 Breaking changes
@@ -653,6 +653,11 @@ Fixed
 - With the RFC 9101 extension, an authorization request with a missing or
   unknown ``client_id`` gets a 400 response again, as without the extension.
   It got a 404 since 1.7.0.
+- An OAuth 2.0 client with a ``token_endpoint_auth_method`` that is not
+  registered, such as ``client_secret_jwt`` without
+  ``register_client_auth_method``, raises a ``ValueError`` that names the
+  method. It used to raise ``TypeError: 'str' object is not callable``.
+  :issue:`584`
 - ``OAuth2ClientMixin.check_client_secret`` returns ``False`` for a client
   without secret. It used to raise a ``TypeError``, and the server responded
   with HTTP 500.
@@ -666,9 +671,8 @@ Fixed
 - The errors of a request object (:rfc:`9101`) are redirected to the client
   with the ``state``, per :rfc:`9101#section-7`. They used to be returned as a
   JSON response with HTTP 400. They only go to a redirect URI of the client.
-  The ``response_mode`` parameter does not apply to them. When the user is not
-  logged in, they are still returned as a JSON response, unless
-  ``defer_anonymous_errors`` is ``False``. :issue:`1072`
+  When the user is not logged in, they are still returned as a JSON response,
+  unless ``defer_anonymous_errors`` is ``False``. :issue:`1072`
 - :class:`~authlib.oidc.core.OpenIDJWTAuthenticationRequest` rejects the
   request objects signed with an algorithm other than the
   ``request_object_signing_alg`` of the client, including unsigned ones
@@ -732,7 +736,12 @@ Fixed
   the requested response mode once the redirect URI is valid. For example, a
   missing ``nonce`` with ``response_mode=form_post`` is sent with a form. They
   used to use the default response mode of the grant (OpenID Connect Core
-  §3.1.2.6, OAuth 2.0 Multiple Response Type Encoding Practices §5).
+  §3.1.2.6, OAuth 2.0 Multiple Response Type Encoding Practices §5). The
+  errors raised before a grant is found use it too, such as a missing or
+  unsupported ``response_type``, or an invalid request object (:rfc:`9101`).
+  They used to use the query or the fragment. An error about a request object
+  uses the ``response_mode`` of the query parameters. An error about the type
+  of a parameter uses the one of the request object.
 - A client that authenticates with ``client_secret_jwt`` or ``private_key_jwt``
   can introspect or revoke an opaque token when ``JWTIntrospectionEndpoint`` or
   ``JWTRevocationEndpoint`` comes first. It used to get ``invalid_client``.
@@ -759,6 +768,12 @@ Fixed
   redirected to the default redirect URI of the client. The error is not
   redirected. Requests without the ``openid`` scope still use the default
   redirect URI. :issue:`712`
+- The end session endpoint gives an ``error_description`` when the signature
+  of the ``id_token_hint`` is invalid. It used to be empty.
+- An authorization request with a ``response_type`` that contains characters
+  forbidden in ``error_description``, such as non-ASCII characters, ``"`` or
+  ``\``, gets an ``unsupported_response_type`` error. It used to raise a
+  ``ValueError``.
 
 Security
 ~~~~~~~~
