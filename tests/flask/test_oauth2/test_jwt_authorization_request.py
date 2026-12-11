@@ -20,12 +20,14 @@ from authlib.oauth2.rfc7636 import CodeChallenge as _CodeChallenge
 from authlib.oidc.core import OpenIDCode as _OpenIDCode
 from authlib.oidc.core import OpenIDJWTAuthenticationRequest
 from authlib.oidc.prompt_create import PromptValues
+from tests.util import parse_form
 from tests.util import read_file_path
 
 from .models import Client
 from .models import CodeGrantMixin
 from .models import exists_nonce
 from .models import save_authorization_code
+from .oauth2_server import register_form_post
 
 authorize_url = "/oauth/authorize"
 
@@ -658,6 +660,77 @@ def test_parameter_type_error_redirected(test_client, server):
     query = dict(url_decode(urlparse.urlparse(rv.location).query))
     assert query["error"] == "invalid_request_object"
     assert query["state"] == "foo"
+
+
+@pytest.mark.parametrize("error", ERROR_NAMES)
+def test_error_uses_query_response_mode(test_client, server, error):
+    """An error about the request object uses the response_mode of the
+    query."""
+    register_form_post(server)
+    params, extension_kwargs = _error_request_params(error)
+    register_request_object_extension(server, **extension_kwargs)
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "response_mode": "form_post",
+            "state": "foo",
+            "user_id": "1",
+            **params,
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.action == "https://client.test"
+    assert form.values["error"] == error
+    assert form.values["state"] == "foo"
+
+
+def test_error_after_request_object_decoding_uses_query_response_mode(
+    test_client, server
+):
+    """An error about the content of the request object uses the
+    response_mode of the query, not the one of the request object."""
+    register_form_post(server)
+    register_request_object_extension(server)
+    request_object = _signed_request_object(
+        client_id="other-code-client", response_mode="query"
+    )
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "request": request_object,
+            "response_mode": "form_post",
+            "state": "foo",
+            "user_id": "1",
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.values["error"] == "invalid_request"
+    assert form.values["state"] == "foo"
+
+
+def test_parameter_type_error_uses_request_object_response_mode(test_client, server):
+    """A type error of a parameter that the grant declares uses the
+    response_mode of the request object."""
+    register_form_post(server)
+    register_request_object_extension(server)
+    request_object = _signed_request_object(
+        code_challenge=123, response_mode="form_post", state="foo"
+    )
+    url = add_params_to_uri(
+        authorize_url,
+        {"client_id": "client-id", "request": request_object, "user_id": "1"},
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.values["error"] == "invalid_request_object"
+    assert form.values["state"] == "foo"
 
 
 def test_implicit_error_redirected_in_fragment(test_client, server, client, db):

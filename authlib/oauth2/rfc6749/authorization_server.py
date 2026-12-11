@@ -213,6 +213,18 @@ class AuthorizationServer(Hookable):
         """Return a URI for the given error, framework may implement this method."""
         return None
 
+    def set_error_response_mode(self, request, grant, error):
+        """Set the response mode of an error of an authorization request. The
+        error uses the response mode of the grant.
+
+        :param request: the authorization request
+        :param grant: the grant of the request, or ``None`` when the error is
+            raised by :meth:`get_authorization_grant` or its hooks
+        :param error: the :class:`~authlib.oauth2.OAuth2Error` of the request
+        """
+        if error.response_mode is None:
+            error.response_mode = getattr(grant, "response_mode", None)
+
     def send_signal(self, name, *args, **kwargs):
         """Framework integration can re-implement this method to support
         signal system.
@@ -360,7 +372,7 @@ class AuthorizationServer(Hookable):
             # authorization request.  The exact value received from the
             # client.
             error.state = request.payload.state
-            _set_error_response_mode(error, grant)
+            self.set_error_response_mode(request, grant, error)
             if self._is_deferred(request, grant, error):
                 error.redirect_uri = None
                 if grant is not None:
@@ -552,7 +564,7 @@ class AuthorizationServer(Hookable):
             return self._send_response(result)
         except OAuth2Error as error:
             error.state = grant.request.payload.state
-            _set_error_response_mode(error, grant)
+            self.set_error_response_mode(grant.request, grant, error)
             _check_error_redirect(grant.authorization_session, grant.request, error)
             return self.handle_error_response(request, error)
 
@@ -641,12 +653,6 @@ def _get_error_response_fragment(server, request):
             return grant_cls.ERROR_RESPONSE_FRAGMENT
 
     return False
-
-
-def _set_error_response_mode(error, grant):
-    """Send the error with the response mode chosen for the request."""
-    if error.response_mode is None:
-        error.response_mode = getattr(grant, "response_mode", None)
 
 
 def _application_error(error, grant):

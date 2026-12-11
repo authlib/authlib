@@ -63,8 +63,8 @@ class MultipleResponseTypes:
     def __call__(self, authorization_server):
         authorization_server.register_authorization_parameters({"response_mode": str})
         authorization_server.register_hook(
-            self._get_authorization_grant,
-            replace=AuthorizationServer.get_authorization_grant,
+            self._set_error_response_mode,
+            replace=AuthorizationServer.set_error_response_mode,
         )
         authorization_server.register_hook(
             self.resolve_response_mode,
@@ -115,26 +115,21 @@ class MultipleResponseTypes:
         response_types = set(grant.request.payload.response_type.split())
         return not response_types & {"token", "id_token"}
 
-    def _get_authorization_grant(self, authorization_server, original, request):
-        """Find the grant of the authorization request. An error raised
-        before a grant is found uses the requested response mode, if the
-        server supports it.
-        """
-        try:
-            return original(request)
-        except OAuth2Error as error:
-            self._set_error_response_mode(request, error)
-            raise
-
-    def _set_error_response_mode(self, request, error):
-        """Use the requested response mode for an error raised before a
-        grant is found.
+    def _set_error_response_mode(
+        self, authorization_server, original, request, grant, error
+    ):
+        """Use the requested response mode for an error raised by
+        get_authorization_grant or its hooks, if the server supports it.
 
         Per OAuth 2.0 Multiple Response Type Encoding Practices §4 and §5,
         both successful and error responses SHOULD be returned using the
         supplied Response Mode.
         """
-        if not error.redirect_uri or error.response_mode is not None:
+        original(request, grant, error)
+        if grant is not None or not error.redirect_uri:
+            return
+
+        if error.response_mode is not None:
             return
 
         response_mode = request.payload.data.get("response_mode")
