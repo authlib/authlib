@@ -1,11 +1,22 @@
+from collections.abc import Mapping
+from collections.abc import Sequence
+from typing import Any
+from typing import ClassVar
+from typing import Generic
+from typing import Protocol
+from typing import cast
+
 from joserfc.errors import JoseError
 
+from ..claims import BaseClaims
 from ..rfc6749 import AuthorizationServer
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import JsonResponse
 from ..rfc6749 import MissingAuthorizationError
 from ..rfc6749 import OAuth2Response
 from ..rfc6749 import UnauthorizedClientError
+from ..rfc6749._typevars import ClientT
+from ..rfc6749.requests import JsonRequest
 from ..rfc6750 import InvalidTokenError
 from ..rfc7591 import InvalidClientMetadataError
 from ..rfc7591.claims import ClientMetadataClaims
@@ -13,22 +24,34 @@ from ..rfc7591.endpoint import _get_json_object
 from ..rfc7591.endpoint import _needs_client_secret
 
 
-class ClientConfigurationEndpoint:
-    ENDPOINT_NAME = "client_configuration"
+class _RegisteredClient(Protocol):
+    @property
+    def client_info(self) -> Mapping[str, Any]: ...
+
+    @property
+    def client_metadata(self) -> Mapping[str, Any]: ...
+
+
+class ClientConfigurationEndpoint(Generic[ClientT]):
+    ENDPOINT_NAME: ClassVar[str] = "client_configuration"
 
     #: The authorization server, set when the endpoint is registered.
-    server: AuthorizationServer
+    server: AuthorizationServer[ClientT, Any]
 
-    def __init__(self, server: AuthorizationServer | None = None, claims_classes=None):
+    def __init__(
+        self,
+        server: AuthorizationServer[ClientT, Any] | None = None,
+        claims_classes: Sequence[type[BaseClaims]] | None = None,
+    ):
         if server is not None:
             self.server = server
 
         self.claims_classes = claims_classes or [ClientMetadataClaims]
 
-    def __call__(self, request):
+    def __call__(self, request: JsonRequest) -> OAuth2Response:
         return self.create_configuration_response(request)
 
-    def create_configuration_response(self, request):
+    def create_configuration_response(self, request: JsonRequest) -> OAuth2Response:
         # Per RFC 7592 §2, an unsupported method gets the appropriate error code.
         # Per RFC 9110 §15.5.6, a 405 response lists the supported methods.
         if request.method not in ("GET", "PUT", "DELETE"):
@@ -78,15 +101,19 @@ class ClientConfigurationEndpoint:
 
         return self.create_update_client_response(client, request)
 
-    def create_endpoint_request(self, request):
+    def create_endpoint_request(self, request: Any) -> JsonRequest:
         return self.server.create_json_request(request)
 
-    def create_read_client_response(self, client, request):
+    def create_read_client_response(
+        self, client: ClientT, request: JsonRequest
+    ) -> JsonResponse:
         body = self.introspect_client(client)
         body.update(self.generate_client_registration_info(client, request))
         return JsonResponse(body)
 
-    def create_delete_client_response(self, client, request):
+    def create_delete_client_response(
+        self, client: ClientT, request: JsonRequest
+    ) -> OAuth2Response:
         self.delete_client(client, request)
         headers = [
             ("Cache-Control", "no-store"),
@@ -94,7 +121,9 @@ class ClientConfigurationEndpoint:
         ]
         return OAuth2Response(204, "", headers)
 
-    def create_update_client_response(self, client, request):
+    def create_update_client_response(
+        self, client: ClientT, request: JsonRequest
+    ) -> JsonResponse:
         data = _get_json_object(request)
 
         # The updated client metadata fields request MUST NOT include the
@@ -114,6 +143,7 @@ class ClientConfigurationEndpoint:
         client_id = data.get("client_id")
         if not client_id:
             raise InvalidRequestError()
+
         if client_id != client.get_client_id():
             raise InvalidRequestError()
 
@@ -127,10 +157,11 @@ class ClientConfigurationEndpoint:
         client_metadata = self.extract_client_metadata(request)
 
         # Per RFC 7592 §2.2, the server may reject the new metadata.
+        registered_client = cast(_RegisteredClient, client)
         if (
             self.needs_client_secret(client_metadata)
-            and not self.needs_client_secret(client.client_metadata)
-            and not client.client_info.get("client_secret")
+            and not self.needs_client_secret(registered_client.client_metadata)
+            and not registered_client.client_info.get("client_secret")
         ):
             raise InvalidClientMetadataError(
                 "The client has no client_secret. Register a new client instead."
@@ -139,9 +170,9 @@ class ClientConfigurationEndpoint:
         client = self.update_client(client, client_metadata, request)
         return self.create_read_client_response(client, request)
 
-    def extract_client_metadata(self, request):
+    def extract_client_metadata(self, request: JsonRequest) -> dict[str, Any]:
         json_data = _get_json_object(request).copy()
-        client_metadata = {}
+        client_metadata: dict[str, Any] = {}
         server_metadata = self.get_server_metadata()
         for claims_class in self.claims_classes:
             get_claims_options = getattr(claims_class, "get_claims_options", None)
@@ -157,9 +188,10 @@ class ClientConfigurationEndpoint:
                 raise InvalidClientMetadataError(error.description) from error
 
             client_metadata.update(**claims.get_registered_claims())
+
         return client_metadata
 
-    def needs_client_secret(self, client_metadata):
+    def needs_client_secret(self, client_metadata: Mapping[str, Any]) -> bool:
         """Tell whether a client with these metadata needs a ``client_secret``.
         It works like
         :meth:`~authlib.oauth2.rfc7591.ClientRegistrationEndpoint.needs_client_secret`.
@@ -168,10 +200,13 @@ class ClientConfigurationEndpoint:
         """
         return _needs_client_secret(self.claims_classes, client_metadata)
 
-    def introspect_client(self, client):
-        return {**client.client_info, **client.client_metadata}
+    def introspect_client(self, client: ClientT) -> dict[str, Any]:
+        registered_client = cast(_RegisteredClient, client)
+        return {**registered_client.client_info, **registered_client.client_metadata}
 
-    def generate_client_registration_info(self, client, request):
+    def generate_client_registration_info(
+        self, client: ClientT, request: JsonRequest
+    ) -> dict[str, Any]:
         """Generate ```registration_client_uri`` and ``registration_access_token``
         for RFC7592. By default this method returns the values sent in the current
         request. Developers MUST rewrite this method to return different registration
@@ -189,7 +224,7 @@ class ClientConfigurationEndpoint:
         """
         raise NotImplementedError()
 
-    def authenticate_token(self, request):
+    def authenticate_token(self, request: JsonRequest) -> Any:
         """Authenticate the registration access token of the request.
         Developers MUST implement this method in subclass::
 
@@ -215,7 +250,7 @@ class ClientConfigurationEndpoint:
         """
         raise NotImplementedError()
 
-    def authenticate_client(self, request):
+    def authenticate_client(self, request: JsonRequest) -> ClientT | None:
         """Read the client from the client configuration endpoint URL.
         Developers MUST implement this method in subclass::
 
@@ -233,7 +268,7 @@ class ClientConfigurationEndpoint:
         """
         raise NotImplementedError()
 
-    def revoke_access_token(self, token, request):
+    def revoke_access_token(self, token: Any, request: JsonRequest) -> None:
         """Revoke the registration access token when the requested client
         does not exist. Developers MUST implement this method in subclass::
 
@@ -249,7 +284,7 @@ class ClientConfigurationEndpoint:
         """
         raise NotImplementedError()
 
-    def check_permission(self, client, request):
+    def check_permission(self, client: ClientT, request: JsonRequest) -> bool:
         """Checks whether the current client is allowed to be accessed, edited
         or deleted. Developers MUST implement it in subclass, e.g.::
 
@@ -265,7 +300,7 @@ class ClientConfigurationEndpoint:
         """
         raise NotImplementedError()
 
-    def delete_client(self, client, request):
+    def delete_client(self, client: ClientT, request: JsonRequest) -> None:
         """Delete authorization code from database or cache. Developers MUST
         implement it in subclass, e.g.::
 
@@ -277,7 +312,9 @@ class ClientConfigurationEndpoint:
         """
         raise NotImplementedError()
 
-    def update_client(self, client, client_metadata, request):
+    def update_client(
+        self, client: ClientT, client_metadata: dict[str, Any], request: JsonRequest
+    ) -> ClientT:
         """Update the client in the database. Developers MUST implement this method
         in subclass::
 
@@ -295,7 +332,7 @@ class ClientConfigurationEndpoint:
         """
         raise NotImplementedError()
 
-    def get_server_metadata(self):
+    def get_server_metadata(self) -> dict[str, Any] | None:
         """Return server metadata which includes supported grant types,
         response types and etc.
         """

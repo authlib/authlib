@@ -1,6 +1,14 @@
 import binascii
 import os
 import time
+from collections.abc import Callable
+from collections.abc import Iterable
+from collections.abc import Mapping
+from collections.abc import Sequence
+from typing import Any
+from typing import ClassVar
+from typing import Generic
+from typing import TypeVar
 
 from joserfc import jwt
 from joserfc.errors import JoseError
@@ -11,36 +19,45 @@ from authlib.common.security import generate_token
 from authlib.deprecate import accepts_argument
 from authlib.deprecate import deprecate_missing_arguments
 
+from ..claims import BaseClaims
 from ..rfc6749 import AuthorizationServer
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import JsonResponse
 from ..rfc6749 import MissingAuthorizationError
+from ..rfc6749._typevars import ClientT
+from ..rfc6749.requests import JsonRequest
 from ..rfc6750 import InvalidTokenError
 from .claims import ClientMetadataClaims
 from .errors import InvalidClientMetadataError
 from .errors import InvalidSoftwareStatementError
 from .errors import UnapprovedSoftwareStatementError
 
+_T = TypeVar("_T")
 
-class ClientRegistrationEndpoint:
+
+class ClientRegistrationEndpoint(Generic[ClientT]):
     """The client registration endpoint is an OAuth 2.0 endpoint designed to
     allow a client to be registered with the authorization server.
     """
 
-    ENDPOINT_NAME = "client_registration"
+    ENDPOINT_NAME: ClassVar[str] = "client_registration"
 
     #: Rewrite this value with a list to support ``software_statement``
     #: e.g. ``software_statement_alg_values_supported = ['RS256']``
-    software_statement_alg_values_supported = None
+    software_statement_alg_values_supported: list[str] | None = None
 
     #: Seconds of clock skew allowed when checking the ``exp``, ``nbf`` and
     #: ``iat`` claims of a software statement.
-    software_statement_leeway = 60
+    software_statement_leeway: int = 60
 
     #: The authorization server, set when the endpoint is registered.
-    server: AuthorizationServer
+    server: AuthorizationServer[ClientT, Any]
 
-    def __init__(self, server: AuthorizationServer | None = None, claims_classes=None):
+    def __init__(
+        self,
+        server: AuthorizationServer[ClientT, Any] | None = None,
+        claims_classes: Sequence[type[BaseClaims]] | None = None,
+    ):
         if server is not None:
             self.server = server
 
@@ -52,16 +69,17 @@ class ClientRegistrationEndpoint:
             "method", self.generate_client_secret, ["client_metadata"]
         )
 
-    def __call__(self, request):
+    def __call__(self, request: JsonRequest) -> JsonResponse:
         return self.create_registration_response(request)
 
-    def create_registration_response(self, request):
+    def create_registration_response(self, request: JsonRequest) -> JsonResponse:
         token = self.authenticate_token(request)
         if not token:
             # Per RFC 6750 §3.1, a request without authentication information
             # gets no error code.
             if not request.headers.get("Authorization"):
                 raise MissingAuthorizationError()
+
             raise InvalidTokenError()
 
         request.credential = token
@@ -70,16 +88,17 @@ class ClientRegistrationEndpoint:
         client_info = _call_with_metadata(
             self.generate_client_info, request, client_metadata
         )
-        body = {}
+        body: dict[str, Any] = {}
         body.update(client_metadata)
         body.update(client_info)
         client = self.save_client(client_info, client_metadata, request)
         registration_info = self.generate_client_registration_info(client, request)
         if registration_info:
             body.update(registration_info)
+
         return JsonResponse(body, status_code=201)
 
-    def extract_client_metadata(self, request):
+    def extract_client_metadata(self, request: JsonRequest) -> dict[str, Any]:
         json_data = _get_json_object(request).copy()
         if not json_data:
             raise InvalidRequestError()
@@ -89,7 +108,7 @@ class ClientRegistrationEndpoint:
             data = self.extract_software_statement(software_statement, request)
             json_data.update(data)
 
-        client_metadata = {}
+        client_metadata: dict[str, Any] = {}
         server_metadata = self.get_server_metadata()
         for claims_class in self.claims_classes:
             get_claims_options = getattr(claims_class, "get_claims_options", None)
@@ -105,9 +124,12 @@ class ClientRegistrationEndpoint:
                 raise InvalidClientMetadataError(error.description) from error
 
             client_metadata.update(**claims.get_registered_claims())
+
         return client_metadata
 
-    def extract_software_statement(self, software_statement, request):
+    def extract_software_statement(
+        self, software_statement: str, request: JsonRequest
+    ) -> dict[str, Any]:
         key = self.resolve_public_key(request)
         if not key:
             raise UnapprovedSoftwareStatementError()
@@ -136,14 +158,16 @@ class ClientRegistrationEndpoint:
 
         return token.claims
 
-    def generate_client_info(self, request, client_metadata=None):
+    def generate_client_info(
+        self, request: JsonRequest, client_metadata: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Generate the ``client_id`` and ``client_secret`` of a new client,
         with their issue and expiration times. A client without secret gets
         neither ``client_secret`` nor ``client_secret_expires_at``.
         """
         # Per RFC 7591 §3.2.1, client_secret_expires_at is only required if a
         # client_secret is issued.
-        client_info = {
+        client_info: dict[str, Any] = {
             "client_id": self.generate_client_id(request),
             "client_id_issued_at": int(time.time()),
         }
@@ -157,23 +181,27 @@ class ClientRegistrationEndpoint:
         client_info["client_secret_expires_at"] = 0
         return client_info
 
-    def generate_client_registration_info(self, client, request):
+    def generate_client_registration_info(
+        self, client: ClientT, request: JsonRequest
+    ) -> dict[str, Any] | None:
         """Generate ```registration_client_uri`` and ``registration_access_token``
         for RFC7592. This method returns ``None`` by default. Developers MAY rewrite
         this method to return registration information.
         """
         return None
 
-    def create_endpoint_request(self, request):
+    def create_endpoint_request(self, request: Any) -> JsonRequest:
         return self.server.create_json_request(request)
 
-    def generate_client_id(self, request):
+    def generate_client_id(self, request: JsonRequest) -> str:
         """Generate ``client_id`` value. Developers MAY rewrite this method
         to use their own way to generate ``client_id``.
         """
         return generate_token(42)
 
-    def generate_client_secret(self, request, client_metadata=None):
+    def generate_client_secret(
+        self, request: JsonRequest, client_metadata: dict[str, Any] | None = None
+    ) -> str | None:
         """Generate ``client_secret`` value. Developers MAY rewrite this method
         to use their own way to generate ``client_secret``.
 
@@ -187,7 +215,7 @@ class ClientRegistrationEndpoint:
 
         return binascii.hexlify(os.urandom(24)).decode("ascii")
 
-    def needs_client_secret(self, client_metadata):
+    def needs_client_secret(self, client_metadata: Mapping[str, Any]) -> bool:
         """Tell whether a client with these metadata needs a ``client_secret``.
 
         Each class of ``claims_classes`` with a ``needs_client_secret``
@@ -197,13 +225,13 @@ class ClientRegistrationEndpoint:
         """
         return _needs_client_secret(self.claims_classes, client_metadata)
 
-    def get_server_metadata(self):
+    def get_server_metadata(self) -> dict[str, Any] | None:
         """Return server metadata which includes supported grant types,
         response types and etc.
         """
         raise NotImplementedError()
 
-    def get_audiences(self):
+    def get_audiences(self) -> list[str]:
         """Return the accepted values of the software statement ``aud`` claim.
 
         A software statement with an ``aud`` claim is rejected when ``aud`` does
@@ -222,7 +250,7 @@ class ClientRegistrationEndpoint:
         issuer = (self.get_server_metadata() or {}).get("issuer")
         return [issuer] if issuer else []
 
-    def authenticate_token(self, request):
+    def authenticate_token(self, request: JsonRequest) -> Any:
         """Authenticate current credential who is requesting to register a client.
         Developers MUST implement this method in subclass::
 
@@ -240,7 +268,7 @@ class ClientRegistrationEndpoint:
         """
         raise NotImplementedError()
 
-    def resolve_public_key(self, request):
+    def resolve_public_key(self, request: JsonRequest) -> Any:
         """Resolve a public key for decoding ``software_statement``. If
         ``enable_software_statement=True``, developers MUST implement this
         method in subclass::
@@ -252,7 +280,12 @@ class ClientRegistrationEndpoint:
         """
         raise NotImplementedError()
 
-    def save_client(self, client_info, client_metadata, request):
+    def save_client(
+        self,
+        client_info: dict[str, Any],
+        client_metadata: dict[str, Any],
+        request: JsonRequest,
+    ) -> ClientT:
         """Save client into database. Developers MUST implement this method
         in subclass::
 
@@ -268,7 +301,7 @@ class ClientRegistrationEndpoint:
         raise NotImplementedError()
 
 
-def _get_json_object(request):
+def _get_json_object(request: JsonRequest) -> dict[str, Any]:
     """Return the request body, which must be a JSON object."""
     data = request.payload.data
     if not isinstance(data, dict):
@@ -277,7 +310,9 @@ def _get_json_object(request):
     return data
 
 
-def _needs_client_secret(claims_classes, client_metadata):
+def _needs_client_secret(
+    claims_classes: Iterable[type[BaseClaims]], client_metadata: Mapping[str, Any]
+) -> bool:
     """Ask the claims classes whether a client needs a ``client_secret``."""
     answers = []
     for claims_class in claims_classes:
@@ -292,7 +327,11 @@ def _needs_client_secret(claims_classes, client_metadata):
     return any(answers)
 
 
-def _call_with_metadata(method, request, client_metadata):
+def _call_with_metadata(
+    method: Callable[..., _T],
+    request: JsonRequest,
+    client_metadata: dict[str, Any] | None,
+) -> _T:
     """Call a method with the client metadata, if it accepts them."""
     if accepts_argument(method, "client_metadata"):
         return method(request, client_metadata=client_metadata)

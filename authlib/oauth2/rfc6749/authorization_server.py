@@ -6,6 +6,7 @@ from typing import Any
 from typing import Generic
 from typing import TypeVar
 from typing import cast
+from typing import get_origin
 
 from joserfc.errors import MissingKeyError
 from joserfc.jwk import Key
@@ -26,6 +27,7 @@ from .authenticate_client import ClientAuthentication
 from .authenticate_client import _ClientAuthMethod
 from .endpoint import Endpoint
 from .endpoint import EndpointRequest
+from .endpoint import _ServerEndpoint
 from .errors import InvalidRequestError
 from .errors import InvalidScopeError
 from .errors import OAuth2Error
@@ -40,6 +42,7 @@ from .models import ClientMixin
 from .requests import JsonRequest
 from .requests import OAuth2Request
 from .responses import AuthorizationResponse
+from .responses import JsonResponse
 from .responses import OAuth2Response
 from .responses import _encode_redirect
 from .token_endpoint import TokenEndpoint
@@ -89,7 +92,7 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
                 Sequence[_GrantExtension] | None,
             ]
         ] = []
-        self._endpoints: dict[str | None, list[Endpoint[ClientT, UserT]]] = {}
+        self._endpoints: dict[str | None, list[_ServerEndpoint[ClientT, UserT]]] = {}
         self._extensions: list[
             Callable[[AuthorizationServer[ClientT, UserT]], object]
         ] = []
@@ -404,7 +407,8 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
 
     def register_endpoint(
         self,
-        endpoint: type[Endpoint[ClientT, UserT]] | Endpoint[ClientT, UserT],
+        endpoint: type[_ServerEndpoint[ClientT, UserT]]
+        | _ServerEndpoint[ClientT, UserT],
     ) -> None:
         """Add extra endpoint to authorization server. e.g.
         RevocationEndpoint::
@@ -413,22 +417,30 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
 
         :param endpoint: An endpoint class or instance.
         """
-        if isinstance(endpoint, type):
-            endpoint = endpoint(self)
+        if isinstance(endpoint, type) or get_origin(endpoint) is not None:
+            endpoint_cls = cast(
+                Callable[
+                    ["AuthorizationServer[ClientT, UserT]"],
+                    _ServerEndpoint[ClientT, UserT],
+                ],
+                endpoint,
+            )
+            instance = endpoint_cls(self)
         else:
-            endpoint.server = self
+            instance = cast(_ServerEndpoint[ClientT, UserT], endpoint)
+            instance.server = self
 
-        endpoints = self._endpoints.setdefault(endpoint.ENDPOINT_NAME, [])
-        if endpoints and isinstance(endpoint, TokenEndpoint):
+        endpoints = self._endpoints.setdefault(instance.ENDPOINT_NAME, [])
+        if endpoints and isinstance(instance, TokenEndpoint):
             deprecate(
-                f"Registering several '{endpoint.ENDPOINT_NAME}' endpoints is "
+                f"Registering several '{instance.ENDPOINT_NAME}' endpoints is "
                 "deprecated. To handle several token formats, register them on "
                 "one endpoint with 'register_token_format'.",
                 version="1.11.0",
                 stacklevel=4,
             )
 
-        endpoints.append(endpoint)
+        endpoints.append(instance)
 
     def get_authorization_grant(
         self, request: OAuth2Request[ClientT, UserT]
@@ -596,7 +608,7 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
         if name not in self._endpoints:
             raise RuntimeError(f"There is no '{name}' endpoint.")
 
-        endpoint = self._endpoints[name][0]
+        endpoint = cast(Endpoint[ClientT, UserT], self._endpoints[name][0])
         request = endpoint.create_endpoint_request(request)
         return endpoint.validate_request(request)
 
@@ -620,7 +632,7 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
 
         # If request is already validated, create response directly
         if isinstance(request, EndpointRequest):
-            endpoint = endpoints[0]
+            endpoint = cast(Endpoint[ClientT, UserT], endpoints[0])
             try:
                 result = endpoint.create_response(request)
                 if result is None:
@@ -790,7 +802,9 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
             return self._send_response(response)
 
         status_code, body, headers = error(self.get_error_uri(request, error))
-        response = OAuth2Response(status_code, body, headers)
+        response = JsonResponse(
+            cast(dict[str, Any], body), status_code=status_code, headers=headers
+        )
         return self._send_response(response)
 
     def _send_response(self, result: OAuth2Response | tuple[Any, ...]) -> ResponseT:

@@ -1,4 +1,7 @@
+from typing import Any
+
 from authlib.oauth2.rfc6749.authorization_server import AuthorizationServer
+from authlib.oauth2.rfc6749.responses import AuthorizationResponse
 
 
 class IssuerParameter:
@@ -8,13 +11,17 @@ class IssuerParameter:
         server.register_extension(IssuerParameter())
     """
 
-    def __call__(self, authorization_server):
+    def __call__(self, authorization_server: AuthorizationServer[Any, Any]) -> None:
         authorization_server.register_hook(
             self.add_issuer_parameter,
             before=AuthorizationServer.encode_authorization_response,
         )
 
-    def add_issuer_parameter(self, authorization_server, response):
+    def add_issuer_parameter(
+        self,
+        authorization_server: AuthorizationServer[Any, Any],
+        response: AuthorizationResponse,
+    ) -> None:
         """Add the ``iss`` parameter to an authorization response.
 
         Per RFC 9207 §2, the authorization server MUST include ``iss`` in its

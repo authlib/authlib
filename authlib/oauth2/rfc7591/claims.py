@@ -1,4 +1,7 @@
 import copy
+from collections.abc import Mapping
+from typing import Any
+from typing import ClassVar
 
 from joserfc.errors import InvalidClaimError
 from joserfc.errors import JoseError
@@ -7,6 +10,8 @@ from joserfc.jwk import KeySet
 from authlib.common.urls import is_valid_url
 from authlib.common.urls import urlparse
 from authlib.oauth2.claims import BaseClaims
+from authlib.oauth2.claims import ClaimsOption
+from authlib.oauth2.claims import _ClaimType
 
 from ..rfc6749 import scope_to_list
 
@@ -15,7 +20,7 @@ _DEFAULT_VALUE_ERROR = (
 )
 
 # Per RFC 7591 §2, the default values of omitted metadata.
-_DEFAULT_VALUES = {
+_DEFAULT_VALUES: dict[str, Any] = {
     "token_endpoint_auth_method": "client_secret_basic",
     "grant_types": ["authorization_code"],
     "response_types": ["code"],
@@ -31,7 +36,7 @@ _AUTH_METHODS_WITHOUT_SECRET = {
 
 class ClientMetadataClaims(BaseClaims):
     # https://tools.ietf.org/html/rfc7591#section-2
-    REGISTERED_CLAIMS = [
+    REGISTERED_CLAIMS: ClassVar[list[str]] = [
         "redirect_uris",
         "token_endpoint_auth_method",
         "grant_types",
@@ -48,7 +53,7 @@ class ClientMetadataClaims(BaseClaims):
         "software_id",
         "software_version",
     ]
-    CLAIM_TYPES = {
+    CLAIM_TYPES: dict[str, _ClaimType] = {
         "redirect_uris": [str],
         "token_endpoint_auth_method": str,
         "grant_types": [str],
@@ -66,7 +71,7 @@ class ClientMetadataClaims(BaseClaims):
         "software_version": str,
     }
 
-    def validate(self, now=None, leeway=0):
+    def validate(self, now: int | None = None, leeway: int = 0) -> None:
         super().validate(now, leeway)
         omitted = {key for key in _DEFAULT_VALUES if key not in self}
         self.validate_redirect_uris()
@@ -86,7 +91,7 @@ class ClientMetadataClaims(BaseClaims):
         self.validate_software_version()
         self._validate_default_values(omitted)
 
-    def validate_redirect_uris(self):
+    def validate_redirect_uris(self) -> None:
         """Array of redirection URI strings for use in redirect-based flows
         such as the authorization code and implicit flows.  As required by
         Section 2 of OAuth 2.0 [RFC6749], clients using flows with
@@ -115,7 +120,7 @@ class ClientMetadataClaims(BaseClaims):
             ):
                 raise InvalidClaimError("redirect_uris")
 
-    def validate_token_endpoint_auth_method(self):
+    def validate_token_endpoint_auth_method(self) -> None:
         """String indicator of the requested authentication method for the
         token endpoint.
         """
@@ -123,12 +128,12 @@ class ClientMetadataClaims(BaseClaims):
         if "token_endpoint_auth_method" not in self:
             self["token_endpoint_auth_method"] = "client_secret_basic"
 
-    def validate_grant_types(self):
+    def validate_grant_types(self) -> None:
         """Array of OAuth 2.0 grant type strings that the client can use at
         the token endpoint.
         """
 
-    def validate_response_types(self):
+    def validate_response_types(self) -> None:
         """Array of the OAuth 2.0 response type strings that the client can
         use at the authorization endpoint.
 
@@ -141,7 +146,7 @@ class ClientMetadataClaims(BaseClaims):
             self, {"code": "authorization_code", "token": "implicit"}
         )
 
-    def validate_client_name(self):
+    def validate_client_name(self) -> None:
         """Human-readable string name of the client to be presented to the
         end-user during authorization.  If omitted, the authorization
         server MAY display the raw "client_id" value to the end-user
@@ -150,7 +155,7 @@ class ClientMetadataClaims(BaseClaims):
         Section 2.2.
         """
 
-    def validate_client_uri(self):
+    def validate_client_uri(self) -> None:
         """URL string of a web page providing information about the client.
         If present, the server SHOULD display this URL to the end-user in
         a clickable fashion.  It is RECOMMENDED that clients always send
@@ -160,7 +165,7 @@ class ClientMetadataClaims(BaseClaims):
         """
         self._validate_web_uri("client_uri")
 
-    def validate_logo_uri(self):
+    def validate_logo_uri(self) -> None:
         """URL string that references a logo for the client.  If present, the
         server SHOULD display this image to the end-user during approval.
         The value of this field MUST point to a valid image file.  The
@@ -169,7 +174,7 @@ class ClientMetadataClaims(BaseClaims):
         """
         self._validate_web_uri("logo_uri")
 
-    def validate_scope(self):
+    def validate_scope(self) -> None:
         """String containing a space-separated list of scope values (as
         described in Section 3.3 of OAuth 2.0 [RFC6749]) that the client
         can use when requesting access tokens.  The semantics of values in
@@ -177,7 +182,7 @@ class ClientMetadataClaims(BaseClaims):
         server MAY register a client with a default set of scopes.
         """
 
-    def validate_contacts(self):
+    def validate_contacts(self) -> None:
         """Array of strings representing ways to contact people responsible
         for this client, typically email addresses.  The authorization
         server MAY make these contact addresses available to end-users for
@@ -185,7 +190,7 @@ class ClientMetadataClaims(BaseClaims):
         Privacy Considerations.
         """
 
-    def validate_tos_uri(self):
+    def validate_tos_uri(self) -> None:
         """URL string that points to a human-readable terms of service
         document for the client that describes a contractual relationship
         between the end-user and the client that the end-user accepts when
@@ -196,7 +201,7 @@ class ClientMetadataClaims(BaseClaims):
         """
         self._validate_web_uri("tos_uri")
 
-    def validate_policy_uri(self):
+    def validate_policy_uri(self) -> None:
         """URL string that points to a human-readable privacy policy document
         that describes how the deployment organization collects, uses,
         retains, and discloses personal data.  The authorization server
@@ -206,7 +211,7 @@ class ClientMetadataClaims(BaseClaims):
         """
         self._validate_web_uri("policy_uri")
 
-    def validate_jwks_uri(self):
+    def validate_jwks_uri(self) -> None:
         """URL string referencing the client's JSON Web Key (JWK) Set
         [RFC7517] document, which contains the client's public keys.  The
         value of this field MUST point to a valid JWK Set document.  These
@@ -222,7 +227,7 @@ class ClientMetadataClaims(BaseClaims):
         # TODO: use real HTTP library
         self._validate_uri("jwks_uri")
 
-    def validate_jwks(self):
+    def validate_jwks(self) -> None:
         """Client's JSON Web Key Set [RFC7517] document value, which contains
         the client's public keys.  The value of this field MUST be a JSON
         object containing a valid JWK Set.  These keys can be used by
@@ -258,7 +263,7 @@ class ClientMetadataClaims(BaseClaims):
         if any(key.is_private for key in key_set):
             raise InvalidClaimError("jwks")
 
-    def validate_software_id(self):
+    def validate_software_id(self) -> None:
         """A unique identifier string (e.g., a Universally Unique Identifier
         (UUID)) assigned by the client developer or software publisher
         used by registration endpoints to identify the client software to
@@ -271,7 +276,7 @@ class ClientMetadataClaims(BaseClaims):
         usually opaque to the client and authorization server.
         """
 
-    def validate_software_version(self):
+    def validate_software_version(self) -> None:
         """A version identifier string for the client software identified by
         "software_id".  The value of the "software_version" SHOULD change
         on any update to the client software identified by the same
@@ -286,7 +291,7 @@ class ClientMetadataClaims(BaseClaims):
         of this specification.
         """
 
-    def _validate_default_values(self, omitted):
+    def _validate_default_values(self, omitted: set[str]) -> None:
         """Check the default values of the omitted metadata against the
         metadata of the server. A value that a validate method set in place of
         the default is not checked."""
@@ -304,7 +309,7 @@ class ClientMetadataClaims(BaseClaims):
 
             self._validate_default_value(key, default)
 
-    def _validate_default_value(self, key, value):
+    def _validate_default_value(self, key: str, value: Any) -> None:
         """Check the default value of the key with its claims options."""
         value = copy.copy(value)
         text = " ".join(value) if isinstance(value, list) else value
@@ -320,13 +325,14 @@ class ClientMetadataClaims(BaseClaims):
         if validate and not validate(self, copy.copy(value)):
             raise error
 
-    def _validate_uri(self, key, uri=None):
+    def _validate_uri(self, key: str, uri: str | None = None) -> None:
         if uri is None:
             uri = self.get(key)
+
         if uri and not is_valid_url(uri, fragments_allowed=False):
             raise InvalidClaimError(key)
 
-    def _validate_web_uri(self, key):
+    def _validate_web_uri(self, key: str) -> None:
         # Per RFC 7591 §2, the value MUST point to a valid web page or image file.
         self._validate_uri(key)
         uri = self.get(key)
@@ -334,7 +340,7 @@ class ClientMetadataClaims(BaseClaims):
             raise InvalidClaimError(key)
 
     @classmethod
-    def needs_client_secret(cls, client_metadata):
+    def needs_client_secret(cls, client_metadata: Mapping[str, Any]) -> bool:
         """Tell whether the ``token_endpoint_auth_method`` of a client uses a
         ``client_secret``. Unknown methods are considered to use one.
         """
@@ -345,17 +351,17 @@ class ClientMetadataClaims(BaseClaims):
         return method not in _AUTH_METHODS_WITHOUT_SECRET
 
     @classmethod
-    def get_claims_options(cls, metadata):
+    def get_claims_options(cls, metadata: Mapping[str, Any]) -> dict[str, ClaimsOption]:
         """Generate claims options validation from Authorization Server metadata."""
         scopes_supported = metadata.get("scopes_supported")
         response_types_supported = metadata.get("response_types_supported")
         grant_types_supported = metadata.get("grant_types_supported")
         auth_methods_supported = metadata.get("token_endpoint_auth_methods_supported")
-        options = {}
+        options: dict[str, ClaimsOption] = {}
         if scopes_supported is not None:
             scopes_supported = set(scopes_supported)
 
-            def _validate_scope(claims, value):
+            def _validate_scope(claims: BaseClaims, value: Any) -> bool:
                 if not value:
                     return True
 
@@ -369,7 +375,7 @@ class ClientMetadataClaims(BaseClaims):
                 set(items.split()) for items in response_types_supported
             ]
 
-            def _validate_response_types(claims, value):
+            def _validate_response_types(claims: BaseClaims, value: Any) -> bool:
                 # If omitted, the default is that the client will use only the "code"
                 # response type.
                 # Per RFC 7591 §2.1, "code" goes with the "authorization_code"
@@ -391,7 +397,7 @@ class ClientMetadataClaims(BaseClaims):
         if grant_types_supported is not None:
             grant_types_supported = set(grant_types_supported)
 
-            def _validate_grant_types(claims, value):
+            def _validate_grant_types(claims: BaseClaims, value: Any) -> bool:
                 # If omitted, the default behavior is that the client will use only
                 # the "authorization_code" Grant Type.
                 # Per RFC 7591 §2.1, "code" goes with the "authorization_code"
@@ -413,7 +419,7 @@ class ClientMetadataClaims(BaseClaims):
         return options
 
 
-def _uses_code(claims):
+def _uses_code(claims: Mapping[str, Any]) -> bool:
     """Tell whether the response types of the client, or their default value,
     have the code response type."""
     response_types = claims.get("response_types")
@@ -423,14 +429,16 @@ def _uses_code(claims):
     return any("code" in response_type.split() for response_type in response_types)
 
 
-def _uses_authorization_code(claims):
+def _uses_authorization_code(claims: Mapping[str, Any]) -> bool:
     """Tell whether the grant types of the client, or their default value,
     have the authorization_code grant type."""
     grant_types = claims.get("grant_types") or ["authorization_code"]
     return "authorization_code" in grant_types
 
 
-def _validate_response_type_grants(claims, grant_types_by_word):
+def _validate_response_type_grants(
+    claims: Mapping[str, Any], grant_types_by_word: Mapping[str, str]
+) -> None:
     """Refuse a response type when grant_types lacks the grant type of one of
     its words, as given by grant_types_by_word."""
     grant_types = claims.get("grant_types")

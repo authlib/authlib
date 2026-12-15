@@ -1,10 +1,14 @@
 import time
+from typing import Any
+from typing import ClassVar
 
 from joserfc import jwt
 
 from authlib._joserfc_helpers import import_any_key
 from authlib.deprecate import deprecate
 from authlib.oauth2.rfc6750 import BearerTokenGenerator
+
+from ..rfc6749 import ClientMixin
 
 
 class JWTBearerTokenGenerator:
@@ -33,9 +37,9 @@ class JWTBearerTokenGenerator:
         follows :rfc:`9068`.
     """
 
-    DEFAULT_EXPIRES_IN = 3600
+    DEFAULT_EXPIRES_IN: ClassVar[int] = 3600
 
-    def __init__(self, secret_key, issuer=None, alg="RS256"):
+    def __init__(self, secret_key: Any, issuer: str | None = None, alg: str = "RS256"):
         deprecate(
             "'authlib.oauth2.rfc7523.JWTBearerTokenGenerator' is deprecated, "
             "use 'authlib.oauth2.rfc9068.JWTBearerTokenGenerator' instead.",
@@ -46,12 +50,12 @@ class JWTBearerTokenGenerator:
         self.alg = alg
 
     @staticmethod
-    def get_allowed_scope(client, scope):
+    def get_allowed_scope(client: ClientMixin, scope: str | None) -> str | None:
         """Remove the scopes that the client may not use."""
         return BearerTokenGenerator.get_allowed_scope(client, scope)
 
     @staticmethod
-    def get_sub_value(user):
+    def get_sub_value(user: Any) -> str:
         """Return user's ID as ``sub`` value in token payload. For instance::
 
         @staticmethod
@@ -60,9 +64,16 @@ class JWTBearerTokenGenerator:
         """
         return str(user.get_user_id())
 
-    def get_token_data(self, grant_type, client, expires_in, user=None, scope=None):
+    def get_token_data(
+        self,
+        grant_type: str,
+        client: ClientMixin,
+        expires_in: int,
+        user: Any = None,
+        scope: str | None = None,
+    ) -> dict[str, Any]:
         issued_at = int(time.time())
-        data = {
+        data: dict[str, Any] = {
             "scope": scope,
             "grant_type": grant_type,
             "iat": issued_at,
@@ -71,11 +82,20 @@ class JWTBearerTokenGenerator:
         }
         if self.issuer:
             data["iss"] = self.issuer
+
         if user:
             data["sub"] = self.get_sub_value(user)
+
         return data
 
-    def generate(self, grant_type, client, user=None, scope=None, expires_in=None):
+    def generate(
+        self,
+        grant_type: str,
+        client: ClientMixin,
+        user: Any = None,
+        scope: str | None = None,
+        expires_in: int | None = None,
+    ) -> dict[str, Any]:
         """Generate a bearer token for OAuth 2.0 authorization token endpoint.
 
         :param client: the client that making the request.
@@ -96,25 +116,26 @@ class JWTBearerTokenGenerator:
             key=self.secret_key,
             algorithms=[self.alg],
         )
-        token = {
+        token: dict[str, Any] = {
             "token_type": "Bearer",
             "access_token": access_token,
             "expires_in": expires_in,
         }
         if scope:
             token["scope"] = scope
+
         return token
 
     def __call__(
         self,
-        grant_type,
-        client,
-        user=None,
-        scope=None,
-        expires_in=None,
-        include_refresh_token=True,
-        request=None,
-    ):
+        grant_type: str,
+        client: ClientMixin,
+        user: Any = None,
+        scope: str | None = None,
+        expires_in: int | None = None,
+        include_refresh_token: bool = True,
+        request: Any = None,
+    ) -> dict[str, Any]:
         """Generate a bearer token. See :meth:`generate`."""
         # there is absolutely no refresh token in JWT format
         return self.generate(grant_type, client, user, scope, expires_in)

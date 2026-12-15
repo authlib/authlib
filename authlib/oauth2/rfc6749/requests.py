@@ -163,6 +163,11 @@ class JsonRequest:
         self.method = method
         self.uri = uri
         self.headers: Headers = headers or {}
+        #: The client of the request, once the endpoint has authenticated it.
+        self.client: Any = None
+        #: The token that authenticated the request, such as an initial or
+        #: registration access token.
+        self.credential: Any = None
 
     if TYPE_CHECKING:
 

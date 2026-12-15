@@ -1,8 +1,16 @@
+from collections.abc import Mapping
+from typing import Any
+from typing import Generic
+from typing import cast
+
 from joserfc import jwt
 from joserfc.errors import DecodeError
 from joserfc.errors import JoseError
 from joserfc.errors import MissingKeyError
 from joserfc.errors import UnsupportedAlgorithmError
+from joserfc.jwk import GuestProtocol
+from joserfc.jwk import KeyBase
+from joserfc.jwk import KeyCallable
 from joserfc.jwk import OctKey
 from joserfc.jws import JWSRegistry
 
@@ -12,10 +20,11 @@ from authlib.deprecate import deprecate
 from authlib.deprecate import overrides
 from authlib.oauth2.rfc6749.keys import ClientKeysMixin
 
+from ..rfc6749 import AuthorizationEndpointMixin
 from ..rfc6749 import AuthorizationServer
-from ..rfc6749 import ClientMixin
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import OAuth2Error
+from ..rfc6749._typevars import ClientT
 from ..rfc6749.authenticate_client import _validate_client
 from ..rfc6749.authorization_server import _get_error_redirect_uri
 from ..rfc6749.authorization_server import _get_error_response_fragment
@@ -31,7 +40,7 @@ class _RequestObjectPayload(BasicOAuth2Payload):
     """The authorization request parameters of a request object."""
 
 
-class JWTAuthenticationRequest(ClientKeysMixin):
+class JWTAuthenticationRequest(ClientKeysMixin, Generic[ClientT]):
     """Authorization server extension implementing the support
     for JWT secured authentication request, as defined in :rfc:`RFC9101 <9101>`.
 
@@ -75,7 +84,7 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         self.support_request = support_request
         self.support_request_uri = support_request_uri
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if overrides(cls, "resolve_client_public_key", JWTAuthenticationRequest):
             deprecate(
@@ -85,7 +94,7 @@ class JWTAuthenticationRequest(ClientKeysMixin):
                 version="1.11",
             )
 
-    def __call__(self, authorization_server: AuthorizationServer):
+    def __call__(self, authorization_server: AuthorizationServer[Any, Any]) -> None:
         authorization_server.register_authorization_parameters(
             {"request": str, "request_uri": str}
         )
@@ -98,7 +107,7 @@ class JWTAuthenticationRequest(ClientKeysMixin):
             after=AuthorizationServer.get_authorization_grant,
         )
 
-    def get_request_object_signing_algorithms(self, client):
+    def get_request_object_signing_algorithms(self, client: ClientT) -> list[str]:
         """Return the supported algorithms for verifying the ``request_object`` JWT signature.
         By default, this method will only return the recommended algorithms. If signed request
         object is not required, "none" algorithm will be included. The signature
@@ -118,11 +127,14 @@ class JWTAuthenticationRequest(ClientKeysMixin):
                 algorithms = JWSRegistry.recommended
             else:
                 algorithms = [*JWSRegistry.recommended, "none"]
+
         return algorithms
 
     def parse_authorization_request(
-        self, authorization_server: AuthorizationServer, request: OAuth2Request
-    ):
+        self,
+        authorization_server: AuthorizationServer[Any, Any],
+        request: OAuth2Request[Any, Any],
+    ) -> None:
         client = _validate_client(
             authorization_server.query_client, request.payload.client_id
         )
@@ -149,7 +161,11 @@ class JWTAuthenticationRequest(ClientKeysMixin):
 
         request.payload = _RequestObjectPayload(request_object.claims)
 
-    def validate_grant_parameter_types(self, authorization_server, grant):
+    def validate_grant_parameter_types(
+        self,
+        authorization_server: AuthorizationServer[Any, Any],
+        grant: AuthorizationEndpointMixin[Any, Any],
+    ) -> None:
         """Check the JSON types of the request object parameters that the
         grant and its extensions declare.
 
@@ -162,6 +178,7 @@ class JWTAuthenticationRequest(ClientKeysMixin):
             return
 
         client = grant.request.client
+        assert client is not None
         try:
             _validate_parameter_types(
                 payload.data, grant.authorization_parameters, payload.state
@@ -173,8 +190,8 @@ class JWTAuthenticationRequest(ClientKeysMixin):
 
     def _shoud_proceed_with_request_object(
         self,
-        request: OAuth2Request,
-        client: ClientMixin,
+        request: OAuth2Request[Any, Any],
+        client: ClientT,
     ) -> bool:
         if "request" in request.payload.data and "request_uri" in request.payload.data:
             raise InvalidRequestError(
@@ -185,11 +202,13 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         if "request" in request.payload.data:
             if not self.support_request:
                 raise RequestNotSupportedError(state=request.payload.state)
+
             return True
 
         if "request_uri" in request.payload.data:
             if not self.support_request_uri:
                 raise RequestUriNotSupportedError(state=request.payload.state)
+
             return True
 
         # When the value of it [require_signed_request_object] as client metadata is true,
@@ -214,12 +233,13 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         return False
 
     def _get_raw_request_object(
-        self, request: OAuth2Request, client: ClientMixin
+        self, request: OAuth2Request[Any, Any], client: ClientT
     ) -> str:
         if "request_uri" in request.payload.data:
             request_uri = request.payload.data["request_uri"]
             if not request_uri or not self.validate_request_uri(request_uri, client):
                 raise InvalidRequestUriError(state=request.payload.state)
+
             raw_request_object = self.get_request_object(request_uri)
             if not raw_request_object:
                 raise InvalidRequestUriError(state=request.payload.state)
@@ -230,9 +250,12 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         return raw_request_object
 
     def _decode_request_object(
-        self, request, client: ClientMixin, raw_request_object: str
-    ):
-        def resolve_key(obj):
+        self,
+        request: OAuth2Request[Any, Any],
+        client: ClientT,
+        raw_request_object: str,
+    ) -> jwt.Token:
+        def resolve_key(obj: GuestProtocol) -> KeyBase:
             # Per RFC 9101 §6.2, the signature is validated with a key
             # associated with the client and the algorithm of the alg header.
             if JWSRegistry.algorithms[obj.headers()["alg"]].key_type == "oct":
@@ -257,7 +280,7 @@ class JWTAuthenticationRequest(ClientKeysMixin):
                 )
 
             if callable(key):
-                return key(obj)
+                return cast(KeyCallable, key)(obj)
 
             return key
 
@@ -268,11 +291,13 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         ):
             # Algorithm customization must not weaken the signature requirement.
             algorithms = [algorithm for algorithm in algorithms if algorithm != "none"]
+
         algorithms = self._restrict_signing_algorithms(client, algorithms)
 
         try:
             if not algorithms:
                 raise UnsupportedAlgorithmError()
+
             request_object = jwt.decode(
                 raw_request_object, resolve_key, algorithms=algorithms
             )
@@ -322,13 +347,13 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         return request_object
 
     def _restrict_signing_algorithms(
-        self, client: ClientMixin, algorithms: list[str]
+        self, client: ClientT, algorithms: list[str]
     ) -> list[str]:
         """Narrow the accepted signing algorithms for this client. Extensions
         for other specifications can override it to add their own rules."""
         return algorithms
 
-    def validate_request_uri(self, request_uri: str, client: ClientMixin) -> bool:
+    def validate_request_uri(self, request_uri: str, client: ClientT) -> bool:
         """Return whether ``request_uri`` may be retrieved for this client.
 
         Called before :meth:`get_request_object`. The default rejects every URI;
@@ -343,7 +368,7 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         """
         return False
 
-    def get_request_object(self, request_uri: str):
+    def get_request_object(self, request_uri: str) -> str | None:
         """Retrieve the request object at an approved ``request_uri``.
 
         This method must be implemented if ``request_uri`` is supported.
@@ -392,7 +417,7 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         """
         raise NotImplementedError()
 
-    def resolve_client_public_key(self, client: ClientMixin):
+    def resolve_client_public_key(self, client: ClientT) -> Any:
         """Deprecated: implement
         :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks` instead, or
         override :meth:`resolve_client_jwks`. This method will be removed in
@@ -400,7 +425,7 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         """
         raise NotImplementedError()
 
-    def get_server_metadata(self) -> dict:
+    def get_server_metadata(self) -> dict[str, Any]:
         """Return server metadata which includes supported grant types,
         response types and etc.
 
@@ -440,7 +465,7 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         issuer = (self.get_server_metadata() or {}).get("issuer")
         return [issuer] if issuer else []
 
-    def get_client_require_signed_request_object(self, client: ClientMixin) -> bool:
+    def get_client_require_signed_request_object(self, client: ClientT) -> bool:
         """Return the 'require_signed_request_object' client metadata.
 
         When :data:`True`, the client requires that authorization requests
@@ -456,7 +481,9 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         return False  # pragma: no cover
 
 
-def _validate_parameter_types(claims, parameters, state):
+def _validate_parameter_types(
+    claims: Mapping[str, Any], parameters: Mapping[str, type], state: str | None
+) -> None:
     """Check the JSON types of the request object parameters."""
     # RFC 9101 §4: parameter names and string values MUST be included as
     # JSON strings. Numerical values MUST be included as JSON numbers.

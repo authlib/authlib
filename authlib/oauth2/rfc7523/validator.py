@@ -1,5 +1,7 @@
 import logging
 import time
+from typing import Any
+from typing import ClassVar
 
 from joserfc import jwt
 from joserfc.errors import JoseError
@@ -8,30 +10,31 @@ from joserfc.jwt import ClaimsOption
 from authlib._joserfc_helpers import import_any_key
 from authlib.deprecate import deprecate
 
+from ..rfc6749 import ClientMixin
 from ..rfc6749 import TokenMixin
 from ..rfc6750 import BearerTokenValidator
 
 logger = logging.getLogger(__name__)
 
 
-class JWTBearerToken(TokenMixin, dict):
-    def check_client(self, client):
+class JWTBearerToken(TokenMixin, dict[str, Any]):
+    def check_client(self, client: ClientMixin) -> bool:
         return self["client_id"] == client.get_client_id()
 
-    def get_scope(self):
+    def get_scope(self) -> str | None:
         return self.get("scope")
 
-    def get_expires_in(self):
+    def get_expires_in(self) -> int:
         return self["exp"] - self["iat"]
 
-    def is_expired(self):
+    def is_expired(self) -> bool:
         return self["exp"] < time.time()
 
-    def is_revoked(self):
+    def is_revoked(self) -> bool:
         return False
 
 
-class JWTBearerTokenValidator(BearerTokenValidator):
+class JWTBearerTokenValidator(BearerTokenValidator[JWTBearerToken]):
     """Validate JWT access tokens, such as those of ``JWTBearerTokenGenerator``.
 
     :param public_key: the key that verifies the token signature.
@@ -47,17 +50,17 @@ class JWTBearerTokenValidator(BearerTokenValidator):
         follows :rfc:`9068`.
     """
 
-    TOKEN_TYPE = "bearer"
-    token_cls = JWTBearerToken
+    TOKEN_TYPE: str = "bearer"
+    token_cls: ClassVar[type[JWTBearerToken]] = JWTBearerToken
 
     def __init__(
         self,
-        public_key,
-        issuer=None,
-        realm=None,
-        leeway=60,
-        audience=None,
-        **extra_attributes,
+        public_key: Any,
+        issuer: str | None = None,
+        realm: str | None = None,
+        leeway: int = 60,
+        audience: str | None = None,
+        **extra_attributes: Any,
     ):
         deprecate(
             "'authlib.oauth2.rfc7523.JWTBearerTokenValidator' is deprecated, "
@@ -80,7 +83,7 @@ class JWTBearerTokenValidator(BearerTokenValidator):
 
         self.claims_options = claims_options
 
-    def authenticate_token(self, token_string: str):
+    def authenticate_token(self, token_string: str) -> JWTBearerToken | None:
         try:
             token = jwt.decode(token_string, self.public_key)
         except JoseError as error:

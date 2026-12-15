@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
+from typing import Protocol
 
 from ._typevars import ClientT
 from ._typevars import UserT
@@ -19,6 +20,21 @@ if TYPE_CHECKING:
     from .authorization_server import AuthorizationServer
     from .requests import OAuth2Request
     from .responses import OAuth2Response
+
+
+class _ServerEndpoint(Protocol[ClientT, UserT]):
+    """What the authorization server needs from a registered endpoint.
+    :class:`Endpoint` and endpoints that do not inherit from it, such as
+    the client registration endpoint, provide it."""
+
+    server: AuthorizationServer[ClientT, UserT]
+
+    @property
+    def ENDPOINT_NAME(self) -> str | None: ...
+
+    def create_endpoint_request(self, request: Any) -> Any: ...
+
+    def __call__(self, request: Any) -> OAuth2Response | None: ...
 
 
 @dataclass

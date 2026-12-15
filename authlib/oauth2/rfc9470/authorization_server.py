@@ -1,8 +1,19 @@
 import time
+from typing import Any
+from typing import Protocol
+from typing import cast
 
+from ..rfc6749 import AuthorizationEndpointMixin
 from ..rfc6749 import AuthorizationServer
+from ..rfc6749 import AuthorizationSessionMixin
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import OAuth2Error
+from ..rfc6749 import OAuth2Request
+
+
+class _AuthenticationContext(Protocol):
+    acr: str | None
+    amr: list[str] | None
 
 
 class StepUpAuthentication:
@@ -19,7 +30,7 @@ class StepUpAuthentication:
     interactions except ``"create"``.
     """
 
-    def __call__(self, authorization_server):
+    def __call__(self, authorization_server: AuthorizationServer[Any, Any]) -> None:
         authorization_server.register_authorization_parameters(
             {"acr_values": str, "max_age": int}
         )
@@ -28,7 +39,11 @@ class StepUpAuthentication:
             after=AuthorizationServer.get_authorization_grant,
         )
 
-    def register_grant_hooks(self, authorization_server, grant):
+    def register_grant_hooks(
+        self,
+        authorization_server: AuthorizationServer[Any, Any],
+        grant: AuthorizationEndpointMixin[Any, Any],
+    ) -> None:
         """Validate ``max_age`` when the grant validates the request.
 
         :param authorization_server: the authorization server
@@ -36,7 +51,9 @@ class StepUpAuthentication:
         """
         grant.register_hook(self.validate_max_age, after=grant.validate_consent_request)
 
-    def validate_max_age(self, grant, redirect_uri):
+    def validate_max_age(
+        self, grant: AuthorizationEndpointMixin[Any, Any], redirect_uri: str
+    ) -> None:
         """Add ``"login"`` to ``grant.interactions`` when the authentication of
         the user is older than ``max_age``.
 
@@ -64,7 +81,12 @@ class StepUpAuthentication:
             grant.interactions.insert(index, "login")
 
 
-def is_login_required(request, session, max_age=None, fresh_login=False):
+def is_login_required(
+    request: OAuth2Request[Any, Any],
+    session: AuthorizationSessionMixin,
+    max_age: int | None = None,
+    fresh_login: bool = False,
+) -> bool:
     """Tell if the user must log in, because the request asks for a new
     login or for a recent authentication.
 
@@ -97,7 +119,11 @@ def is_login_required(request, session, max_age=None, fresh_login=False):
     return int(request_time) - int(auth_time) > max_age
 
 
-def get_max_age(request, redirect_uri, redirect_fragment=False):
+def get_max_age(
+    request: OAuth2Request[Any, Any],
+    redirect_uri: str | None,
+    redirect_fragment: bool = False,
+) -> int | None:
     """Return the ``max_age`` parameter of a request, or ``None``.
 
     :param request: the authorization request
@@ -127,7 +153,7 @@ def get_max_age(request, redirect_uri, redirect_fragment=False):
     )
 
 
-def get_requested_acr_values(request):
+def get_requested_acr_values(request: OAuth2Request[Any, Any]) -> list[str]:
     """Return the ``acr`` values that the ``acr_values`` parameter requests,
     in order of preference, or an empty list.
 
@@ -140,7 +166,9 @@ def get_requested_acr_values(request):
     return acr_values.split()
 
 
-def set_authentication_context(grant, redirect_uri):
+def set_authentication_context(
+    grant: AuthorizationEndpointMixin[Any, Any], redirect_uri: str
+) -> None:
     """Set ``request.acr`` and ``request.amr`` from the authorization session
     of the grant. An error raised by ``get_acr`` is redirected to the client.
 
@@ -148,11 +176,12 @@ def set_authentication_context(grant, redirect_uri):
     :param redirect_uri: the redirect URI of the authorization request
     """
     request = grant.request
+    context = cast(_AuthenticationContext, request)
     session = grant.authorization_session
     get_acr = getattr(session, "get_acr", None)
     get_amr = getattr(session, "get_amr", None)
     try:
-        request.acr = get_acr(request) if get_acr else None
+        context.acr = get_acr(request) if get_acr else None
     except OAuth2Error as error:
         if error.redirect_uri is None:
             error.redirect_uri = redirect_uri
@@ -160,4 +189,4 @@ def set_authentication_context(grant, redirect_uri):
 
         raise
 
-    request.amr = get_amr() if get_amr else None
+    context.amr = get_amr() if get_amr else None
