@@ -1,4 +1,7 @@
 import logging
+from typing import Any
+from typing import ClassVar
+from typing import cast
 
 from joserfc import jwt
 
@@ -10,10 +13,16 @@ from authlib.oauth2.rfc6749 import AuthorizationResponse
 from authlib.oauth2.rfc6749 import ImplicitGrant
 from authlib.oauth2.rfc6749 import InvalidScopeError
 from authlib.oauth2.rfc6749 import OAuth2Error
+from authlib.oauth2.rfc6749 import OAuth2Request
+from authlib.oauth2.rfc6749 import OAuth2Response
+from authlib.oauth2.rfc6749._typevars import ClientT
+from authlib.oauth2.rfc6749._typevars import UserT
 from authlib.oauth2.rfc6749.errors import InvalidRequestError
 
+from ..claims import UserInfo
 from ._legacy import LegacyMixin
 from .util import OPENID_AUTHORIZATION_PARAMETERS
+from .util import _OpenIDRequest
 from .util import create_half_hash
 from .util import generate_client_user_info
 from .util import get_requested_claims
@@ -35,7 +44,7 @@ from .util import validate_response_mode
 log = logging.getLogger(__name__)
 
 
-class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
+class OpenIDImplicitGrant(LegacyMixin[ClientT], ImplicitGrant[ClientT, UserT]):
     RESPONSE_TYPES = {"id_token token", "id_token"}
     AUTHORIZATION_PARAMETERS = {
         **ImplicitGrant.AUTHORIZATION_PARAMETERS,
@@ -43,9 +52,9 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
     }
 
     #: Deprecated. Use ``RESPONSE_MODE``.
-    DEFAULT_RESPONSE_MODE = "fragment"
+    DEFAULT_RESPONSE_MODE: ClassVar[str] = "fragment"
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if "DEFAULT_RESPONSE_MODE" in vars(cls) and "RESPONSE_MODE" not in vars(cls):
             deprecate(
@@ -55,7 +64,7 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
             cls.RESPONSE_MODE = cls.DEFAULT_RESPONSE_MODE
 
     @classmethod
-    def is_silent_request(cls, request):
+    def is_silent_request(cls, request: OAuth2Request[Any, Any]) -> bool:
         """Tell if the request asks for no user interaction with
         ``prompt=none``. Per OIDC Core §3.1.2.1.
 
@@ -63,7 +72,7 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         """
         return is_silent_request(request)
 
-    def exists_nonce(self, nonce, request):
+    def exists_nonce(self, nonce: str, request: OAuth2Request[ClientT, UserT]) -> bool:
         """Check if the given nonce was already used. Developers should
         implement this method in subclass. Per OpenID Connect Core §2, the
         authorization server should not process the nonce, so it can accept
@@ -78,7 +87,9 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         """
         raise NotImplementedError()
 
-    def generate_user_info(self, user, scope, claims):
+    def generate_user_info(
+        self, user: UserT, scope: str, claims: dict[str, Any] | None
+    ) -> UserInfo:
         """Provide user information for the given scope. Developers
         MUST implement this method in subclass, e.g.::
 
@@ -102,7 +113,7 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         """
         raise NotImplementedError()
 
-    def get_client_sub(self, client, sub):
+    def get_client_sub(self, client: ClientT, sub: str) -> str:
         """Return the ``sub`` claim of the user for this client.
 
         ``sub`` is the ``sub`` claim that :meth:`generate_user_info` returns.
@@ -122,7 +133,7 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         """
         return sub
 
-    def query_authorization_client(self):
+    def query_authorization_client(self) -> ClientT:
         """Return the client of the authorization request. Then reject the
         request when it has no ``redirect_uri``. The error is not redirected
         to a default redirect URI of the client.
@@ -134,7 +145,7 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         require_redirect_uri(self)
         return client
 
-    def validate_authorization_request(self):
+    def validate_authorization_request(self) -> str:
         redirect_uri = super().validate_authorization_request()
         validate_response_mode(self, redirect_uri)
         if not is_openid_scope(self.request.scope):
@@ -153,7 +164,7 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
             raise error
         return redirect_uri
 
-    def validate_consent_request(self):
+    def validate_consent_request(self) -> str:
         set_silent(self)
         redirect_uri = self.validate_authorization_request()
         self.redirect_uri = redirect_uri
@@ -165,11 +176,13 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         )
         return redirect_uri
 
-    def validate_interactions(self):
+    def validate_interactions(self) -> None:
         super().validate_interactions()
         validate_prompt_none(self, redirect_fragment=True)
 
-    def create_authorization_response(self, redirect_uri, grant_user):
+    def create_authorization_response(  # ty: ignore[incompatible-method-override]
+        self, redirect_uri: str, grant_user: UserT | None
+    ) -> OAuth2Response:
         if not grant_user:
             raise AccessDeniedError(redirect_uri=redirect_uri, redirect_fragment=True)
 
@@ -193,7 +206,7 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
 
         return response
 
-    def create_granted_params(self, grant_user):
+    def create_granted_params(self, grant_user: UserT) -> list[tuple[str, Any]]:
         self.request.user = grant_user
         client = self.request.client
         token = self.generate_token(
@@ -214,7 +227,9 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         params = [(k, token[k]) for k in token]
         return params
 
-    def get_authorization_request_claims(self, request):
+    def get_authorization_request_claims(
+        self, request: OAuth2Request[ClientT, UserT]
+    ) -> dict[str, Any]:
         """Return the claims of the ID token that come from the authorization
         request: ``nonce``, ``auth_time``, ``acr`` and ``amr``. It is the
         counterpart of ``get_authorization_code_claims`` in
@@ -230,23 +245,27 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         :param request: The authorization request, the same object as
             ``self.request``.
         """
-        claims = {}
+        claims: dict[str, Any] = {}
         if nonce := request.payload.data.get("nonce"):
             claims["nonce"] = nonce
 
-        if request.auth_time is not None:
-            claims["auth_time"] = request.auth_time
+        context = cast(_OpenIDRequest, request)
+        if context.auth_time is not None:
+            claims["auth_time"] = context.auth_time
 
-        if request.acr:
-            claims["acr"] = request.acr
+        if context.acr:
+            claims["acr"] = context.acr
 
-        if request.amr:
-            claims["amr"] = request.amr
+        if context.amr:
+            claims["amr"] = context.amr
 
         return claims
 
-    def process_implicit_token(self, token, code=None):
+    def process_implicit_token(
+        self, token: dict[str, Any], code: str | None = None
+    ) -> dict[str, Any]:
         client = self.request.client
+        assert client is not None
         alg = self.get_client_algorithm(client)
         if alg == "none":
             # According to oidc-registration §2 the 'none' alg is not valid in
@@ -285,8 +304,8 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
             ),
         )
         claims = {**user_info, **claims}
-        private_key = self._get_id_token_signing_key(self.request.client, alg)
-        header = add_key_id(self.get_encode_header(self.request.client), private_key)
-        id_token = jwt.encode(header, claims, private_key, [alg])  # ty: ignore[invalid-argument-type]
+        private_key = self._get_id_token_signing_key(client, alg)
+        header = add_key_id(self.get_encode_header(client), private_key)
+        id_token = jwt.encode(header, claims, private_key, [alg])
         token["id_token"] = id_token
         return token

@@ -1,8 +1,13 @@
 import logging
+from typing import Any
+from typing import ClassVar
 
 from authlib.common.security import generate_token
 from authlib.oauth2.rfc6749 import InvalidScopeError
 from authlib.oauth2.rfc6749 import OAuth2Error
+from authlib.oauth2.rfc6749 import OAuth2Request
+from authlib.oauth2.rfc6749._typevars import ClientT
+from authlib.oauth2.rfc6749._typevars import UserT
 from authlib.oauth2.rfc6749.grants.authorization_code import (
     validate_code_authorization_request,
 )
@@ -17,14 +22,14 @@ from .util import validate_response_mode
 log = logging.getLogger(__name__)
 
 
-class OpenIDHybridGrant(OpenIDImplicitGrant):
+class OpenIDHybridGrant(OpenIDImplicitGrant[ClientT, UserT]):
     #: Generated "code" length
-    AUTHORIZATION_CODE_LENGTH = 48
+    AUTHORIZATION_CODE_LENGTH: ClassVar[int] = 48
 
     RESPONSE_TYPES = {"code id_token", "code token", "code id_token token"}
     GRANT_TYPE = "code"
 
-    def generate_authorization_code(self):
+    def generate_authorization_code(self) -> str:
         """ "The method to generate "code" value for authorization code data.
         Developers may rewrite this method, or customize the code length with::
 
@@ -33,7 +38,9 @@ class OpenIDHybridGrant(OpenIDImplicitGrant):
         """
         return generate_token(self.AUTHORIZATION_CODE_LENGTH)
 
-    def save_authorization_code(self, code, request):
+    def save_authorization_code(
+        self, code: str, request: OAuth2Request[ClientT, UserT]
+    ) -> None:
         """Save authorization_code for later use. Developers MUST implement
         it in subclass. Here is an example::
 
@@ -54,7 +61,7 @@ class OpenIDHybridGrant(OpenIDImplicitGrant):
         """
         raise NotImplementedError()
 
-    def validate_authorization_request(self):
+    def validate_authorization_request(self) -> str:
         redirect_uri = validate_code_authorization_request(self)
         validate_response_mode(self, redirect_uri)
         if not is_openid_scope(self.request.scope):
@@ -84,12 +91,12 @@ class OpenIDHybridGrant(OpenIDImplicitGrant):
         )
         return redirect_uri
 
-    def create_granted_params(self, grant_user):
+    def create_granted_params(self, grant_user: UserT) -> list[tuple[str, Any]]:
         self.request.user = grant_user
         client = self.request.client
         code = self.generate_authorization_code()
         self.save_authorization_code(code, self.request)
-        params = [("code", code)]
+        params: list[tuple[str, Any]] = [("code", code)]
         token = self.generate_token(
             grant_type="implicit",
             user=grant_user,

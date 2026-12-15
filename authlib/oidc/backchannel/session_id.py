@@ -1,5 +1,7 @@
 from typing import Any
 
+from authlib.oauth2.rfc6749 import OAuth2Request
+
 
 class SessionIDClaimMixin:
     """Add the ``sid`` claim to the ID tokens. Use it with
@@ -29,7 +31,7 @@ class SessionIDClaimMixin:
     # Set by the grant this mixin is combined with.
     authorization_session: Any
 
-    def get_authorization_code_claims(self, authorization_code):
+    def get_authorization_code_claims(self, authorization_code: Any) -> dict[str, Any]:
         """Add the ``sid`` of the authorization code to the claims.
 
         :param authorization_code: The authorization code.
@@ -43,7 +45,9 @@ class SessionIDClaimMixin:
 
         return claims
 
-    def get_authorization_request_claims(self, request):
+    def get_authorization_request_claims(
+        self, request: OAuth2Request[Any, Any]
+    ) -> dict[str, Any]:
         """Add the ``sid`` of the authorization session to the claims.
 
         :param request: The authorization request.

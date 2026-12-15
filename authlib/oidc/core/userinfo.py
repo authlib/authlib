@@ -1,3 +1,7 @@
+from typing import Any
+from typing import ClassVar
+from typing import Generic
+
 from joserfc import jwt
 from joserfc.errors import UnsupportedAlgorithmError
 from joserfc.jws import JWSRegistry
@@ -6,6 +10,8 @@ from authlib._joserfc_helpers import add_key_id
 from authlib._joserfc_helpers import import_any_key
 from authlib.deprecate import deprecate
 from authlib.deprecate import overrides
+from authlib.oauth2.rfc6749._typevars import ClientT
+from authlib.oauth2.rfc6749._typevars import UserT
 from authlib.oauth2.rfc6749.authorization_server import AuthorizationServer
 from authlib.oauth2.rfc6749.authorization_server import OAuth2Request
 from authlib.oauth2.rfc6749.keys import ServerKeysMixin
@@ -22,7 +28,12 @@ from .grants.util import generate_client_user_info
 from .grants.util import get_requested_claims
 
 
-class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMixin):
+class UserInfoEndpoint(
+    ServerKeysMixin,
+    OpenIDClientKeysMixin,
+    ClientAlgorithmMixin,
+    Generic[ClientT, UserT],
+):
     """OpenID Connect Core UserInfo Endpoint.
 
     This endpoint returns information about a given user, as a JSON payload or as a JWT.
@@ -67,7 +78,7 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
 
     """
 
-    ENDPOINT_NAME = "userinfo"
+    ENDPOINT_NAME: ClassVar[str] = "userinfo"
 
     # Per OpenID Connect Registration §2, without userinfo_signed_response_alg
     # the UserInfo response is a JSON object.
@@ -75,12 +86,12 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
     DEFAULT_ALGORITHM = None
 
     #: The authorization server, set when the endpoint is registered.
-    server: AuthorizationServer
+    server: AuthorizationServer[ClientT, UserT]
 
     #: The resource protector that checks the access token.
-    resource_protector: ResourceProtector
+    resource_protector: ResourceProtector[Any]
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if overrides(cls, "resolve_private_key", UserInfoEndpoint):
             deprecate(
@@ -92,8 +103,8 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
 
     def __init__(
         self,
-        server: AuthorizationServer | None = None,
-        resource_protector: ResourceProtector | None = None,
+        server: AuthorizationServer[ClientT, UserT] | None = None,
+        resource_protector: ResourceProtector[Any] | None = None,
     ):
         if server is not None:
             self.server = server
@@ -101,10 +112,10 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
         if resource_protector is not None:
             self.resource_protector = resource_protector
 
-    def create_endpoint_request(self, request: OAuth2Request):
+    def create_endpoint_request(self, request: Any) -> OAuth2Request[ClientT, UserT]:
         return self.server.create_oauth2_request(request)
 
-    def __call__(self, request: OAuth2Request):
+    def __call__(self, request: OAuth2Request[ClientT, UserT]) -> OAuth2Response:
         token = self.resource_protector.acquire_request_token(request, ["openid"])
         client = self.get_token_client(token)
         if client is None:
@@ -142,7 +153,7 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
 
         return JsonResponse(user_info)
 
-    def get_token_client(self, token):
+    def get_token_client(self, token: Any) -> ClientT | None:
         """Return the client the access token was issued to.
         By default, it calls ``token.get_client()``.
         With :ref:`specs/rfc9068` JWT access tokens, developers must
@@ -158,7 +169,7 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
         """
         return token.get_client()
 
-    def get_token_user(self, token):
+    def get_token_user(self, token: Any) -> UserT | None:
         """Return the user the access token was issued for.
         By default, it calls ``token.get_user()``.
         With :ref:`specs/rfc9068` JWT access tokens, developers must
@@ -175,7 +186,7 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
         """
         return token.get_user()
 
-    def get_token_claims_request(self, token):
+    def get_token_claims_request(self, token: Any) -> dict[str, Any] | None:
         """Return the ``claims`` parameter of the authorization request that
         the access token was issued for, or ``None``. By default, there is
         none. With :class:`~authlib.oidc.core.ClaimsParameter`, store
@@ -188,7 +199,7 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
         """
         return None
 
-    def get_server_metadata(self) -> dict:
+    def get_server_metadata(self) -> dict[str, Any]:
         """Return the server metadata. :meth:`get_supported_algorithms` reads
         ``userinfo_signing_alg_values_supported`` from it::
 
@@ -225,7 +236,9 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
 
         return algorithms
 
-    def generate_user_info(self, user, scope: str, claims: dict | None) -> UserInfo:
+    def generate_user_info(
+        self, user: UserT, scope: str, claims: dict[str, Any] | None
+    ) -> UserInfo:
         """
         Generate a :class:`~authlib.oidc.core.UserInfo` object for an user::
 
@@ -245,7 +258,7 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
         """
         raise NotImplementedError()
 
-    def get_client_sub(self, client, sub):
+    def get_client_sub(self, client: ClientT, sub: str) -> str:
         """Return the ``sub`` claim of the user for this client.
 
         ``sub`` is the ``sub`` claim that :meth:`generate_user_info` returns.
@@ -277,7 +290,7 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
         """
         raise NotImplementedError()
 
-    def resolve_private_key(self):
+    def resolve_private_key(self) -> Any:
         """Deprecated: implement
         :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks` and
         :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_client_secret` instead.
@@ -285,7 +298,7 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
         """
         return None  # pragma: no cover
 
-    def _get_signing_key(self, client, alg):
+    def _get_signing_key(self, client: ClientT, alg: str) -> Any:
         """Return the key that signs the UserInfo responses of a client."""
         if overrides(self, "resolve_private_key", UserInfoEndpoint):
             return import_any_key(self.resolve_private_key())

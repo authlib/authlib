@@ -23,7 +23,7 @@ _HASH_ALGORITHMS = {
 }
 
 
-def create_half_hash(s, alg):
+def create_half_hash(s: str | bytes, alg: str) -> bytes | None:
     """Return the ``at_hash`` or ``c_hash`` value of a string.
 
     Per OpenID Connect Core §3.1.3.6, the hash algorithm is the one used by

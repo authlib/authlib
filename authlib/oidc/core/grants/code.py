@@ -8,20 +8,29 @@ per `Section 3.1`_.
 """
 
 import logging
+from collections.abc import Callable
+from typing import Any
+from typing import Generic
 from typing import cast
 
 from joserfc import jwt
 
 from authlib._joserfc_helpers import add_key_id
+from authlib.oauth2.rfc6749 import AuthorizationCodeGrant
 from authlib.oauth2.rfc6749 import OAuth2Request
 from authlib.oauth2.rfc6749 import OAuth2Response
+from authlib.oauth2.rfc6749 import TokenEndpointMixin
+from authlib.oauth2.rfc6749._typevars import ClientT
+from authlib.oauth2.rfc6749._typevars import UserT
 from authlib.oauth2.rfc6749.util import bind_server
 from authlib.oauth2.rfc6749.util import list_to_scope
 from authlib.oauth2.rfc6749.util import scope_to_list
 
+from ..claims import UserInfo
 from ..models import AuthorizationCodeMixin
 from ._legacy import LegacyMixin
 from .util import OPENID_AUTHORIZATION_PARAMETERS
+from .util import _OpenIDRequest
 from .util import create_half_hash
 from .util import generate_client_user_info
 from .util import get_requested_claims
@@ -42,9 +51,12 @@ from .util import validate_requested_sub
 log = logging.getLogger(__name__)
 
 
-class OpenIDToken(LegacyMixin):
-    def get_authorization_code_claims(self, authorization_code: AuthorizationCodeMixin):
-        claims = {}
+class OpenIDToken(LegacyMixin[ClientT], Generic[ClientT, UserT]):
+    """Add an ID token to the token responses of a grant. Its type
+    arguments are the client and the user models."""
+
+    def get_authorization_code_claims(self, authorization_code: Any) -> dict[str, Any]:
+        claims: dict[str, Any] = {}
         if nonce := authorization_code.get_nonce():
             claims["nonce"] = nonce
 
@@ -58,7 +70,9 @@ class OpenIDToken(LegacyMixin):
             claims["amr"] = amr
         return claims
 
-    def generate_user_info(self, user, scope, claims):
+    def generate_user_info(
+        self, user: UserT, scope: str, claims: dict[str, Any] | None
+    ) -> UserInfo:
         """Provide user information for the given scope. Developers
         MUST implement this method in subclass, e.g.::
 
@@ -82,7 +96,7 @@ class OpenIDToken(LegacyMixin):
         """
         raise NotImplementedError()
 
-    def get_client_sub(self, client, sub):
+    def get_client_sub(self, client: ClientT, sub: str) -> str:
         """Return the ``sub`` claim of the user for this client.
 
         ``sub`` is the ``sub`` claim that :meth:`generate_user_info` returns.
@@ -102,7 +116,10 @@ class OpenIDToken(LegacyMixin):
         """
         return sub
 
-    def encode_id_token(self, token, request: OAuth2Request):
+    def encode_id_token(
+        self, token: dict[str, Any], request: OAuth2Request[ClientT, UserT]
+    ) -> str:
+        assert request.client is not None
         alg = self.get_client_algorithm(request.client)
         header = self.get_encode_header(request.client)
 
@@ -142,16 +159,20 @@ class OpenIDToken(LegacyMixin):
 
         return jwt.encode(header, claims, private_key, [alg])  # ty: ignore[invalid-argument-type]
 
-    def process_token(self, grant, response):
+    def process_token(
+        self,
+        grant: TokenEndpointMixin[ClientT, UserT],
+        response: OAuth2Response | tuple[int, dict[str, Any], Any],
+    ) -> dict[str, Any]:
         if isinstance(response, OAuth2Response):
-            token = response.body
+            token = cast(dict[str, Any], response.body)
         else:
             _, token, _ = response
         if not is_openid_scope(token.get("scope")):
             # standard authorization code flow
             return token
 
-        request: OAuth2Request = grant.request
+        request = grant.request
         code = request.authorization_code
         if code is not None and not is_openid_scope(code.get_scope()):
             return token
@@ -160,12 +181,12 @@ class OpenIDToken(LegacyMixin):
         token["id_token"] = id_token
         return token
 
-    def __call__(self, grant):
+    def __call__(self, grant: TokenEndpointMixin[ClientT, UserT]) -> None:
         bind_server(self, grant.server)
         grant.register_hook(self.process_token, after=grant.create_token_response)
 
 
-class OpenIDCode(OpenIDToken):
+class OpenIDCode(OpenIDToken[ClientT, UserT]):
     """An extension from OpenID Connect for "grant_type=code" request. Developers
     MUST implement the missing methods::
 
@@ -196,12 +217,16 @@ class OpenIDCode(OpenIDToken):
 
     refresh_token_offline_access_only = False
 
-    def __init__(self, require_nonce=False, refresh_token_offline_access_only=None):
+    def __init__(
+        self,
+        require_nonce: bool = False,
+        refresh_token_offline_access_only: bool | None = None,
+    ):
         self.require_nonce = require_nonce
         if refresh_token_offline_access_only is not None:
             self.refresh_token_offline_access_only = refresh_token_offline_access_only
 
-    def exists_nonce(self, nonce, request):
+    def exists_nonce(self, nonce: str, request: OAuth2Request[ClientT, UserT]) -> bool:
         """Check if the given nonce is existing in your database. Developers
         MUST implement this method in subclass, e.g.::
 
@@ -217,7 +242,9 @@ class OpenIDCode(OpenIDToken):
         """
         raise NotImplementedError()
 
-    def validate_openid_redirect_uri(self, grant, client):
+    def validate_openid_redirect_uri(
+        self, grant: AuthorizationCodeGrant[ClientT, UserT, Any], client: ClientT
+    ) -> None:
         """Reject the request when it has no ``redirect_uri``. The error is
         not redirected to a default redirect URI of the client.
 
@@ -226,12 +253,19 @@ class OpenIDCode(OpenIDToken):
         """
         require_redirect_uri(grant)
 
-    def validate_openid_authorization_request(self, grant, redirect_uri):
+    def validate_openid_authorization_request(
+        self, grant: AuthorizationCodeGrant[ClientT, UserT, Any], redirect_uri: str
+    ) -> None:
         validate_request_object_support(grant.request)
         validate_nonce(grant.request, self.exists_nonce, self.require_nonce)
         set_id_token_hint_sub(grant.request, self)
 
-    def set_request_authentication(self, grant, redirect_uri, grant_user):
+    def set_request_authentication(
+        self,
+        grant: AuthorizationCodeGrant[ClientT, UserT, Any],
+        redirect_uri: str,
+        grant_user: UserT | None,
+    ) -> None:
         """Set ``request.auth_time``, ``request.acr`` and ``request.amr`` from
         the authorization session, so that ``save_authorization_code`` can
         store them. They become the ``auth_time``, ``acr`` and ``amr`` claims
@@ -242,21 +276,24 @@ class OpenIDCode(OpenIDToken):
         :param redirect_uri: the redirect URI of the authorization request
         :param grant_user: the user who grants the request, or ``None``
         """
-        grant.request.acr = None
-        grant.request.amr = None
+        context = cast(_OpenIDRequest, grant.request)
+        context.acr = None
+        context.amr = None
         if not grant_user:
-            grant.request.auth_time = None
+            context.auth_time = None
             return
 
         grant.request.user = grant_user
         if not is_openid_scope(grant.request.payload.scope):
-            grant.request.auth_time = resolve_auth_time(grant)
+            context.auth_time = resolve_auth_time(grant)
             return
 
         validate_requested_sub(grant, self, redirect_uri)
         resolve_authentication(grant, redirect_uri)
 
-    def remove_openid_scope(self, grant, redirect_uri):
+    def remove_openid_scope(
+        self, grant: AuthorizationCodeGrant[ClientT, UserT, Any], redirect_uri: str
+    ) -> None:
         """Remove ``openid`` from the scope of a request that does not ask for
         it. The scope that ``get_allowed_scope`` gives for a request without
         ``scope`` can contain ``openid``. Such a request then gets no ID token.
@@ -270,9 +307,12 @@ class OpenIDCode(OpenIDToken):
             return
 
         scopes = scope_to_list(grant.request.scope)
+        assert scopes is not None
         grant.request.scope = list_to_scope([s for s in scopes if s != "openid"])
 
-    def validate_openid_prompt(self, grant, redirect_uri):
+    def validate_openid_prompt(
+        self, grant: AuthorizationCodeGrant[ClientT, UserT, Any], redirect_uri: str
+    ) -> None:
         """Validate the ``prompt`` and ``max_age`` parameters of the request.
         The user must also log in when the request asks for another user,
         with ``id_token_hint`` or with the ``sub`` claim of the ``claims``
@@ -288,7 +328,7 @@ class OpenIDCode(OpenIDToken):
             other_user=is_requested_sub_unmet(grant.request, self),
         )
 
-    def is_silent_request(self, request):
+    def is_silent_request(self, request: OAuth2Request[Any, Any]) -> bool:
         """Tell if the request asks for no user interaction with
         ``prompt=none``. Per OIDC Core §3.1.2.1.
 
@@ -296,7 +336,9 @@ class OpenIDCode(OpenIDToken):
         """
         return is_silent_request(request)
 
-    def validate_openid_interactions(self, grant, result):
+    def validate_openid_interactions(
+        self, grant: AuthorizationCodeGrant[ClientT, UserT, Any], result: object
+    ) -> None:
         """Return an error when ``prompt`` is ``none`` and the user must go
         through an interaction.
 
@@ -305,7 +347,13 @@ class OpenIDCode(OpenIDToken):
         """
         validate_prompt_none(grant)
 
-    def should_issue_refresh_token(self, grant, original, client, authorization_code):
+    def should_issue_refresh_token(
+        self,
+        grant: AuthorizationCodeGrant[ClientT, UserT, Any],
+        original: Callable[[ClientT, AuthorizationCodeMixin], bool],
+        client: ClientT,
+        authorization_code: AuthorizationCodeMixin,
+    ) -> bool:
         """Issue no refresh token for a code with the ``openid`` scope and
         without ``offline_access``. Otherwise, let the grant decide.
 
@@ -320,7 +368,9 @@ class OpenIDCode(OpenIDToken):
 
         return original(client, authorization_code)
 
-    def __call__(self, grant):
+    def __call__(  # ty: ignore[incompatible-method-override]
+        self, grant: AuthorizationCodeGrant[ClientT, UserT, Any]
+    ) -> None:
         bind_server(self, grant.server)
         grant.register_hook(self.process_token, after=grant.create_token_response)
         if self.refresh_token_offline_access_only:

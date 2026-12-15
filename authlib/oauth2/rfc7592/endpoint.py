@@ -3,7 +3,6 @@ from collections.abc import Sequence
 from typing import Any
 from typing import ClassVar
 from typing import Generic
-from typing import Protocol
 from typing import cast
 
 from joserfc.errors import JoseError
@@ -19,17 +18,10 @@ from ..rfc6749._typevars import ClientT
 from ..rfc6749.requests import JsonRequest
 from ..rfc6750 import InvalidTokenError
 from ..rfc7591 import InvalidClientMetadataError
+from ..rfc7591._client import RegisteredClient
 from ..rfc7591.claims import ClientMetadataClaims
 from ..rfc7591.endpoint import _get_json_object
 from ..rfc7591.endpoint import _needs_client_secret
-
-
-class _RegisteredClient(Protocol):
-    @property
-    def client_info(self) -> Mapping[str, Any]: ...
-
-    @property
-    def client_metadata(self) -> Mapping[str, Any]: ...
 
 
 class ClientConfigurationEndpoint(Generic[ClientT]):
@@ -157,7 +149,7 @@ class ClientConfigurationEndpoint(Generic[ClientT]):
         client_metadata = self.extract_client_metadata(request)
 
         # Per RFC 7592 §2.2, the server may reject the new metadata.
-        registered_client = cast(_RegisteredClient, client)
+        registered_client = cast(RegisteredClient, client)
         if (
             self.needs_client_secret(client_metadata)
             and not self.needs_client_secret(registered_client.client_metadata)
@@ -201,7 +193,7 @@ class ClientConfigurationEndpoint(Generic[ClientT]):
         return _needs_client_secret(self.claims_classes, client_metadata)
 
     def introspect_client(self, client: ClientT) -> dict[str, Any]:
-        registered_client = cast(_RegisteredClient, client)
+        registered_client = cast(RegisteredClient, client)
         return {**registered_client.client_info, **registered_client.client_metadata}
 
     def generate_client_registration_info(
