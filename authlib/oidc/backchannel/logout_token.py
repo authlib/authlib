@@ -5,9 +5,13 @@ https://openid.net/specs/openid-connect-backchannel-1_0.html
 
 import time
 import uuid
+from typing import Any
+from typing import cast
 
 from joserfc import jwt
+from joserfc.jwk import Key
 from joserfc.jwk import KeySet
+from joserfc.jwk import KeySetSerialization
 from joserfc.jwk import import_key
 
 BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout"
@@ -16,7 +20,7 @@ BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 def create_logout_token(
     issuer: str,
     audience: str,
-    key,
+    key: Key | KeySet | dict[str, Any],
     algorithm: str = "RS256",
     sub: str | None = None,
     sid: str | None = None,
@@ -45,7 +49,7 @@ def create_logout_token(
         raise ValueError("Logout tokens must not use the 'none' algorithm")
 
     now = int(time.time())
-    payload: dict = {
+    payload: dict[str, Any] = {
         "iss": issuer,
         "aud": audience,
         "iat": now,
@@ -71,7 +75,7 @@ def create_logout_token(
 
     if isinstance(key, dict):
         if "keys" in key:
-            key = KeySet.import_key_set(key)  # type: ignore[arg-type]
+            key = KeySet.import_key_set(cast(KeySetSerialization, key))
         else:
             key = import_key(key)
 

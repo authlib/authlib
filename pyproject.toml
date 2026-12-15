@@ -139,12 +139,6 @@ mypy-init-return = true
 "authlib/oauth2/rfc7523/auth.py" = ["ANN"]
 "authlib/oauth2/auth.py" = ["ANN"]
 "authlib/oauth2/client.py" = ["ANN"]
-"authlib/oidc/backchannel/**" = ["ANN"]
-"authlib/oidc/discovery/**" = ["ANN"]
-"authlib/oidc/prompt_create/**" = ["ANN"]
-"authlib/oidc/registration/**" = ["ANN"]
-"authlib/oidc/rpinitiated/**" = ["ANN"]
-"authlib/oidc/unmet_authentication_requirements/**" = ["ANN"]
 "docs/**" = ["ANN"]
 "tests/**" = ["ANN"]
 

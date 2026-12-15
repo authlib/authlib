@@ -1,14 +1,21 @@
+from collections.abc import Callable
+from collections.abc import Sequence
+from typing import Any
+from typing import Generic
+
 from joserfc import jws
 from joserfc.errors import JoseError
 
 from authlib.common.encoding import to_bytes
 from authlib.oauth2.rfc6749 import AuthorizationServer
 from authlib.oauth2.rfc6749 import InvalidClientError
+from authlib.oauth2.rfc6749 import OAuth2Request
+from authlib.oauth2.rfc6749._typevars import ClientT
 
 JWT_AUTH_METHODS = ("client_secret_jwt", "private_key_jwt")
 
 
-class TokenEndpointAuthSigningAlg:
+class TokenEndpointAuthSigningAlg(Generic[ClientT]):
     """Authorization server extension for the ``token_endpoint_auth_signing_alg``
     client metadata of OpenID Connect Dynamic Client Registration 1.0 §2::
 
@@ -19,7 +26,7 @@ class TokenEndpointAuthSigningAlg:
     its registered algorithm. Otherwise, it gets ``invalid_client``.
     """
 
-    def __call__(self, authorization_server):
+    def __call__(self, authorization_server: AuthorizationServer[Any, Any]) -> None:
         authorization_server.register_hook(
             self.check_signing_alg,
             replace=AuthorizationServer.authenticate_client,
@@ -27,12 +34,12 @@ class TokenEndpointAuthSigningAlg:
 
     def check_signing_alg(
         self,
-        authorization_server,
-        authenticate_client,
-        request,
-        methods,
-        endpoint="token",
-    ):
+        authorization_server: AuthorizationServer[Any, Any],
+        authenticate_client: Callable[..., ClientT],
+        request: OAuth2Request[Any, Any],
+        methods: Sequence[str],
+        endpoint: str = "token",
+    ) -> ClientT:
         """Authenticate the client, then check the algorithm of its assertion.
 
         :param authorization_server: The authorization server.
@@ -63,7 +70,7 @@ class TokenEndpointAuthSigningAlg:
 
         return client
 
-    def get_client_token_endpoint_auth_signing_alg(self, client) -> str | None:
+    def get_client_token_endpoint_auth_signing_alg(self, client: ClientT) -> str | None:
         """Return the ``token_endpoint_auth_signing_alg`` of the client.
         When it returns ``None`` or an empty string, all the algorithms of the
         authentication method are accepted.
@@ -79,7 +86,7 @@ class TokenEndpointAuthSigningAlg:
         return metadata.get("token_endpoint_auth_signing_alg")
 
 
-def _assertion_alg(request):
+def _assertion_alg(request: OAuth2Request[Any, Any]) -> str | None:
     """Return the alg header of the client assertion, or None."""
     assertion = request.form.get("client_assertion")
     if not assertion:

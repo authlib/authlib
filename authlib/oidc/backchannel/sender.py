@@ -3,12 +3,21 @@
 https://openid.net/specs/openid-connect-backchannel-1_0.html
 """
 
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
+from typing import Any
+from typing import Generic
 from typing import cast
+
+from joserfc.jwk import Key
+from joserfc.jwk import KeySet
 
 from authlib._joserfc_helpers import import_any_key
 from authlib.deprecate import deprecate
 from authlib.deprecate import overrides
+from authlib.oauth2.rfc6749._typevars import ClientT
 from authlib.oauth2.rfc6749.keys import ServerKeysMixin
+from authlib.oauth2.rfc7591._client import get_client_metadata
 from authlib.oidc.core.keys import ClientAlgorithmMixin
 from authlib.oidc.core.keys import OpenIDClientKeysMixin
 from authlib.oidc.core.keys import server_signing_key
@@ -17,9 +26,12 @@ from .errors import LogoutDeliveryError
 from .errors import LogoutTokenError
 from .logout_token import create_logout_token
 
+if TYPE_CHECKING:
+    from authlib.oauth2.rfc6749.authorization_server import AuthorizationServer
+
 
 class BackchannelLogoutSender(
-    ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMixin
+    ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMixin, Generic[ClientT]
 ):
     """Send back-channel logout notifications to the RPs.
 
@@ -60,15 +72,15 @@ class BackchannelLogoutSender(
     """
 
     #: Lifetime of the logout tokens, in seconds.
-    EXPIRES_IN = 120
+    EXPIRES_IN: int = 120
 
     CLIENT_ALGORITHM_METADATA = "id_token_signed_response_alg"
     DEFAULT_ALGORITHM = "RS256"
 
-    def __init__(self, server=None):
+    def __init__(self, server: "AuthorizationServer[ClientT, Any] | None" = None):
         self.server = server
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if overrides(cls, "resolve_client_private_key", BackchannelLogoutSender):
             deprecate(
@@ -106,11 +118,11 @@ class BackchannelLogoutSender(
 
         sessions = self.get_logout_sessions(sub, sid)
         issuer = self.get_issuer()
-        deliveries = []
-        errors = []
+        deliveries: list[tuple[ClientT, str, str]] = []
+        errors: list[Exception] = []
 
         for client, session_id in sessions:
-            metadata = client.client_metadata
+            metadata = get_client_metadata(client)
             uri = metadata.get("backchannel_logout_uri")
             if not uri:
                 continue
@@ -165,7 +177,9 @@ class BackchannelLogoutSender(
         """Return the OP's issuer identifier (e.g. ``'https://auth.example.com'``)."""
         raise NotImplementedError()
 
-    def resolve_client_private_key(self, client):
+    def resolve_client_private_key(
+        self, client: ClientT
+    ) -> Key | KeySet | dict[str, Any]:
         """Deprecated: pass the server to the sender, and implement
         :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks` and
         :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_client_secret` instead.
@@ -173,7 +187,7 @@ class BackchannelLogoutSender(
         """
         raise NotImplementedError()
 
-    def _get_signing_key(self, client, algorithm):
+    def _get_signing_key(self, client: ClientT, algorithm: str) -> Any:
         """Return the key that signs the logout token of a client."""
         if overrides(self, "resolve_client_private_key", BackchannelLogoutSender):
             return import_any_key(self.resolve_client_private_key(client))
@@ -182,7 +196,9 @@ class BackchannelLogoutSender(
         # Tokens as are used for ID Tokens."
         return server_signing_key(self, algorithm, client)
 
-    def get_logout_sessions(self, sub: str | None, sid: str | None) -> list:
+    def get_logout_sessions(
+        self, sub: str | None, sid: str | None
+    ) -> Iterable[tuple[ClientT, str | None]]:
         """Return the ``(client, sid)`` pairs to notify for this session/user.
 
         Each client must be a
@@ -210,7 +226,9 @@ class BackchannelLogoutSender(
         """
         raise NotImplementedError()
 
-    def deliver_logout_token(self, client, uri: str, logout_token: str) -> None:
+    def deliver_logout_token(
+        self, client: ClientT, uri: str, logout_token: str
+    ) -> None:
         """Send the logout token to ``uri`` via HTTP POST.
 
         The request body must be ``application/x-www-form-urlencoded`` with a
@@ -227,7 +245,7 @@ class BackchannelLogoutSender(
         """
         raise NotImplementedError()
 
-    def deliver_logout_tokens(self, deliveries: list) -> None:
+    def deliver_logout_tokens(self, deliveries: list[tuple[ClientT, str, str]]) -> None:
         """Send all the logout tokens of a logout.
 
         ``deliveries`` is a list of ``(client, uri, logout_token)`` tuples.
@@ -245,7 +263,7 @@ class BackchannelLogoutSender(
         """
         # backchannel §2.3: "OPs are encouraged to send logout requests to them
         # in parallel."
-        errors = []
+        errors: list[LogoutDeliveryError] = []
         for client, uri, logout_token in deliveries:
             try:
                 self.deliver_logout_token(client, uri, logout_token)
@@ -257,7 +275,7 @@ class BackchannelLogoutSender(
         if errors:
             raise ExceptionGroup("Some logout tokens could not be delivered", errors)
 
-    def get_client_algorithm(self, client) -> str:
+    def get_client_algorithm(self, client: ClientT) -> str:
         """Return the algorithm used to sign the logout token for this client.
 
         Defaults to the ``id_token_signed_response_alg`` client metadata.
@@ -275,7 +293,7 @@ class BackchannelLogoutSender(
 
         return alg
 
-    def get_client_sub(self, client, sub: str) -> str:
+    def get_client_sub(self, client: ClientT, sub: str) -> str:
         """Return the ``sub`` claim of the logout token for this client.
 
         ``sub`` is the user identifier passed to :meth:`send_logout`. The

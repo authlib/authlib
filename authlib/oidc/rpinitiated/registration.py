@@ -3,11 +3,14 @@
 https://openid.net/specs/openid-connect-rpinitiated-1_0.html
 """
 
+from typing import ClassVar
+
 from joserfc.errors import InvalidClaimError
 
 from authlib.common.security import is_secure_transport
 from authlib.common.urls import is_valid_url
 from authlib.oauth2.claims import BaseClaims
+from authlib.oauth2.claims import _ClaimType
 
 
 class ClientMetadataClaims(BaseClaims):
@@ -30,16 +33,16 @@ class ClientMetadataClaims(BaseClaims):
         )
     """
 
-    REGISTERED_CLAIMS = [
+    REGISTERED_CLAIMS: ClassVar[list[str]] = [
         "post_logout_redirect_uris",
     ]
-    CLAIM_TYPES = {"post_logout_redirect_uris": [str]}
+    CLAIM_TYPES: dict[str, _ClaimType] = {"post_logout_redirect_uris": [str]}
 
-    def validate(self, now=None, leeway=0):
+    def validate(self, now: int | None = None, leeway: int = 0) -> None:
         super().validate(now, leeway)
         self._validate_post_logout_redirect_uris()
 
-    def _validate_post_logout_redirect_uris(self):
+    def _validate_post_logout_redirect_uris(self) -> None:
         # rpinitiated §3.1: "post_logout_redirect_uris - Array of URLs supplied
         # by the RP to which it MAY request that the End-User's User Agent be
         # redirected using the post_logout_redirect_uri parameter after a

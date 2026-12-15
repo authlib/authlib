@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from authlib.oauth2.rfc8414 import AuthorizationServerMetadata
 from authlib.oauth2.rfc8414.models import validate_array_value
 from authlib.oauth2.rfc8414.models import validate_boolean_value
@@ -17,7 +19,7 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
         metadata.validate(metadata_classes=[rpinitiated.OpenIDProviderMetadata])
     """
 
-    REGISTRY_KEYS = [
+    REGISTRY_KEYS: ClassVar[list[str]] = [
         "issuer",
         "authorization_endpoint",
         "token_endpoint",
@@ -63,20 +65,20 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
         "code_challenge_methods_supported",
     ]
 
-    def validate_jwks_uri(self):
+    def validate_jwks_uri(self) -> None:
         # REQUIRED in OpenID Connect
         jwks_uri = self.get("jwks_uri")
         if jwks_uri is None:
             raise ValueError('"jwks_uri" is required')
         return super().validate_jwks_uri()
 
-    def validate_acr_values_supported(self):
+    def validate_acr_values_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the Authentication
         Context Class References that this OP supports.
         """
         validate_array_value(self, "acr_values_supported")
 
-    def validate_subject_types_supported(self):
+    def validate_subject_types_supported(self) -> None:
         """REQUIRED. JSON array containing a list of the Subject Identifier
         types that this OP supports. Valid types include pairwise and public.
         """
@@ -94,7 +96,7 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
         if not valid_types.issuperset(set(values)):
             raise ValueError('"subject_types_supported" contains invalid values')
 
-    def validate_id_token_signing_alg_values_supported(self):
+    def validate_id_token_signing_alg_values_supported(self) -> None:
         """REQUIRED. JSON array containing a list of the JWS signing
         algorithms (alg values) supported by the OP for the ID Token to
         encode the Claims in a JWT [JWT]. The algorithm RS256 MUST be
@@ -120,42 +122,42 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
                 '"RS256" MUST be included in "id_token_signing_alg_values_supported"'
             )
 
-    def validate_id_token_encryption_alg_values_supported(self):
+    def validate_id_token_encryption_alg_values_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the JWE encryption
         algorithms (alg values) supported by the OP for the ID Token to
         encode the Claims in a JWT.
         """
         validate_array_value(self, "id_token_encryption_alg_values_supported")
 
-    def validate_id_token_encryption_enc_values_supported(self):
+    def validate_id_token_encryption_enc_values_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the JWE encryption
         algorithms (enc values) supported by the OP for the ID Token to
         encode the Claims in a JWT.
         """
         validate_array_value(self, "id_token_encryption_enc_values_supported")
 
-    def validate_userinfo_signing_alg_values_supported(self):
+    def validate_userinfo_signing_alg_values_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the JWS signing
         algorithms (alg values) [JWA] supported by the UserInfo Endpoint
         to encode the Claims in a JWT. The value none MAY be included.
         """
         validate_array_value(self, "userinfo_signing_alg_values_supported")
 
-    def validate_userinfo_encryption_alg_values_supported(self):
+    def validate_userinfo_encryption_alg_values_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the JWE encryption
         algorithms (alg values) [JWA] supported by the UserInfo Endpoint
         to encode the Claims in a JWT.
         """
         validate_array_value(self, "userinfo_encryption_alg_values_supported")
 
-    def validate_userinfo_encryption_enc_values_supported(self):
+    def validate_userinfo_encryption_enc_values_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the JWE encryption
         algorithms (enc values) [JWA] supported by the UserInfo Endpoint
         to encode the Claims in a JWT.
         """
         validate_array_value(self, "userinfo_encryption_enc_values_supported")
 
-    def validate_request_object_signing_alg_values_supported(self):
+    def validate_request_object_signing_alg_values_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the JWS signing
         algorithms (alg values) supported by the OP for Request Objects,
         which are described in Section 6.1 of OpenID Connect Core 1.0.
@@ -173,7 +175,7 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
                 '"request_object_signing_alg_values_supported" MUST be JSON array'
             )
 
-    def validate_request_object_encryption_alg_values_supported(self):
+    def validate_request_object_encryption_alg_values_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the JWE encryption
         algorithms (alg values) supported by the OP for Request Objects.
         These algorithms are used both when the Request Object is passed
@@ -181,7 +183,7 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
         """
         validate_array_value(self, "request_object_encryption_alg_values_supported")
 
-    def validate_request_object_encryption_enc_values_supported(self):
+    def validate_request_object_encryption_enc_values_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the JWE encryption
         algorithms (enc values) supported by the OP for Request Objects.
         These algorithms are used both when the Request Object is passed
@@ -189,7 +191,7 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
         """
         validate_array_value(self, "request_object_encryption_enc_values_supported")
 
-    def validate_display_values_supported(self):
+    def validate_display_values_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the display parameter
         values that the OpenID Provider supports. These values are described
         in Section 3.1.2.1 of OpenID Connect Core 1.0.
@@ -205,7 +207,7 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
         if not valid_values.issuperset(set(values)):
             raise ValueError('"display_values_supported" contains invalid values')
 
-    def validate_claim_types_supported(self):
+    def validate_claim_types_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the Claim Types that
         the OpenID Provider supports. These Claim Types are described in
         Section 5.6 of OpenID Connect Core 1.0. Values defined by this
@@ -223,7 +225,7 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
         if not valid_values.issuperset(set(values)):
             raise ValueError('"claim_types_supported" contains invalid values')
 
-    def validate_claims_supported(self):
+    def validate_claims_supported(self) -> None:
         """RECOMMENDED. JSON array containing a list of the Claim Names
         of the Claims that the OpenID Provider MAY be able to supply values
         for. Note that for privacy or other reasons, this might not be an
@@ -231,7 +233,7 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
         """
         validate_array_value(self, "claims_supported")
 
-    def validate_claims_locales_supported(self):
+    def validate_claims_locales_supported(self) -> None:
         """OPTIONAL. Languages and scripts supported for values in Claims
         being returned, represented as a JSON array of BCP47 [RFC5646]
         language tag values. Not all languages and scripts are necessarily
@@ -239,28 +241,28 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
         """
         validate_language_tags_array(self, "claims_locales_supported")
 
-    def validate_claims_parameter_supported(self):
+    def validate_claims_parameter_supported(self) -> None:
         """OPTIONAL. Boolean value specifying whether the OP supports use of
         the claims parameter, with true indicating support. If omitted, the
         default value is false.
         """
         validate_boolean_value(self, "claims_parameter_supported")
 
-    def validate_request_parameter_supported(self):
+    def validate_request_parameter_supported(self) -> None:
         """OPTIONAL. Boolean value specifying whether the OP supports use of
         the request parameter, with true indicating support. If omitted, the
         default value is false.
         """
         validate_boolean_value(self, "request_parameter_supported")
 
-    def validate_request_uri_parameter_supported(self):
+    def validate_request_uri_parameter_supported(self) -> None:
         """OPTIONAL. Boolean value specifying whether the OP supports use of
         the request_uri parameter, with true indicating support. If omitted,
         the default value is true.
         """
         validate_boolean_value(self, "request_uri_parameter_supported")
 
-    def validate_require_request_uri_registration(self):
+    def validate_require_request_uri_registration(self) -> None:
         """OPTIONAL. Boolean value specifying whether the OP requires any
         request_uri values used to be pre-registered using the request_uris
         registration parameter. Pre-registration is REQUIRED when the value
@@ -269,26 +271,26 @@ class OpenIDProviderMetadata(AuthorizationServerMetadata):
         validate_boolean_value(self, "require_request_uri_registration")
 
     @property
-    def claim_types_supported(self):
+    def claim_types_supported(self) -> list[str]:
         # If omitted, the implementation supports only normal Claims
         return self.get("claim_types_supported", ["normal"])
 
     @property
-    def claims_parameter_supported(self):
+    def claims_parameter_supported(self) -> bool:
         # If omitted, the default value is false.
         return self.get("claims_parameter_supported", False)
 
     @property
-    def request_parameter_supported(self):
+    def request_parameter_supported(self) -> bool:
         # If omitted, the default value is false.
         return self.get("request_parameter_supported", False)
 
     @property
-    def request_uri_parameter_supported(self):
+    def request_uri_parameter_supported(self) -> bool:
         # If omitted, the default value is true.
         return self.get("request_uri_parameter_supported", True)
 
     @property
-    def require_request_uri_registration(self):
+    def require_request_uri_registration(self) -> bool:
         # If omitted, the default value is false.
         return self.get("require_request_uri_registration", False)

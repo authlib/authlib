@@ -1,4 +1,9 @@
 import math
+from collections.abc import Callable
+from collections.abc import Collection
+from collections.abc import Mapping
+from typing import Any
+from typing import ClassVar
 from urllib.parse import urlparse
 
 from joserfc.errors import InvalidClaimError
@@ -6,6 +11,8 @@ from joserfc.errors import InvalidClaimError
 from authlib.common.security import is_secure_transport
 from authlib.common.urls import is_valid_url
 from authlib.oauth2.claims import BaseClaims
+from authlib.oauth2.claims import ClaimsOption
+from authlib.oauth2.claims import _ClaimType
 from authlib.oauth2.rfc7591.claims import _validate_response_type_grants
 
 _SIGNING_ALG_CLAIMS = [
@@ -35,7 +42,7 @@ _SYMMETRIC_ENCRYPTION_ALGS = {
 
 
 class ClientMetadataClaims(BaseClaims):
-    REGISTERED_CLAIMS = [
+    REGISTERED_CLAIMS: ClassVar[list[str]] = [
         "token_endpoint_auth_signing_alg",
         "application_type",
         "sector_identifier_uri",
@@ -55,7 +62,7 @@ class ClientMetadataClaims(BaseClaims):
         "request_object_encryption_enc",
         "request_uris",
     ]
-    CLAIM_TYPES = {
+    CLAIM_TYPES: dict[str, _ClaimType] = {
         "token_endpoint_auth_signing_alg": str,
         "application_type": str,
         "sector_identifier_uri": str,
@@ -78,7 +85,7 @@ class ClientMetadataClaims(BaseClaims):
         "grant_types": [str],
     }
 
-    def fetch_sector_identifier_document(self, uri):
+    def fetch_sector_identifier_document(self, uri: str) -> list[str] | None:
         """Return the document of the ``sector_identifier_uri``. Authlib does
         not fetch it. Override this method to check the document at
         registration, per OpenID Connect Registration §5. Raise an exception
@@ -93,7 +100,7 @@ class ClientMetadataClaims(BaseClaims):
         """
         return None
 
-    def validate(self, now=None, leeway=0):
+    def validate(self, now: int | None = None, leeway: int = 0) -> None:
         super().validate(now, leeway)
         self.validate_token_endpoint_auth_signing_alg()
         self.validate_application_type()
@@ -115,21 +122,21 @@ class ClientMetadataClaims(BaseClaims):
         self.validate_response_types()
         self.validate_sector_identifier_uri()
 
-    def _validate_uri(self, key):
+    def _validate_uri(self, key: str) -> None:
         uri = self.get(key)
         uris = uri if isinstance(uri, list) else [uri]
         for uri in uris:
             if uri and not is_valid_url(uri):
                 raise InvalidClaimError(key)
 
-    def _validate_https_uri(self, key):
+    def _validate_https_uri(self, key: str) -> None:
         self._validate_uri(key)
         uri = self.get(key)
         if uri and not is_secure_transport(uri, allow_loopback=False):
             raise InvalidClaimError(key)
 
     @classmethod
-    def needs_client_secret(cls, client_metadata):
+    def needs_client_secret(cls, client_metadata: Mapping[str, Any]) -> bool | None:
         """Return ``True`` when a client uses a symmetric algorithm, whose key
         comes from its ``client_secret``. Otherwise, return ``None`` to leave
         the decision to the other claims classes.
@@ -153,13 +160,13 @@ class ClientMetadataClaims(BaseClaims):
         return None
 
     @classmethod
-    def get_claims_options(cls, metadata):
+    def get_claims_options(cls, metadata: Mapping[str, Any]) -> dict[str, ClaimsOption]:
         """Generate claims options validation from Authorization Server metadata."""
-        options = {}
+        options: dict[str, ClaimsOption] = {}
 
         if acr_values_supported := metadata.get("acr_values_supported"):
 
-            def _validate_default_acr_values(claims, value):
+            def _validate_default_acr_values(claims: BaseClaims, value: Any) -> bool:
                 return not value or set(value).issubset(set(acr_values_supported))
 
             options["default_acr_values"] = {"validate": _validate_default_acr_values}
@@ -178,8 +185,10 @@ class ClientMetadataClaims(BaseClaims):
             "request_object_encryption_enc_values_supported": "request_object_encryption_enc",
         }
 
-        def make_validator(metadata_claim_values):
-            def _validate(claims, value):
+        def make_validator(
+            metadata_claim_values: Collection[str],
+        ) -> Callable[[BaseClaims, Any], bool]:
+            def _validate(claims: BaseClaims, value: Any) -> bool:
                 return not value or value in metadata_claim_values
 
             return _validate
@@ -192,7 +201,7 @@ class ClientMetadataClaims(BaseClaims):
 
         return options
 
-    def validate_token_endpoint_auth_signing_alg(self):
+    def validate_token_endpoint_auth_signing_alg(self) -> None:
         """JWS [JWS] alg algorithm [JWA] that MUST be used for signing the JWT [JWT]
         used to authenticate the Client at the Token Endpoint for the private_key_jwt
         and client_secret_jwt authentication methods.
@@ -205,7 +214,7 @@ class ClientMetadataClaims(BaseClaims):
         if self.get("token_endpoint_auth_signing_alg") == "none":
             raise InvalidClaimError("token_endpoint_auth_signing_alg")
 
-    def validate_application_type(self):
+    def validate_application_type(self) -> None:
         """Kind of the application.
 
         The default, if omitted, is web. The defined values are native or web. Web
@@ -224,7 +233,7 @@ class ClientMetadataClaims(BaseClaims):
         if self.get("application_type") not in ("web", "native"):
             raise InvalidClaimError("application_type")
 
-    def validate_sector_identifier_uri(self):
+    def validate_sector_identifier_uri(self) -> None:
         """URL using the https scheme to be used in calculating Pseudonymous Identifiers
         by the OP.
 
@@ -259,7 +268,7 @@ class ClientMetadataClaims(BaseClaims):
         if any(redirect_uri not in document for redirect_uri in redirect_uris):
             raise InvalidClaimError("sector_identifier_uri")
 
-    def validate_subject_type(self):
+    def validate_subject_type(self) -> None:
         """subject_type requested for responses to this Client.
 
         The subject_types_supported discovery parameter contains a list of the supported
@@ -281,7 +290,7 @@ class ClientMetadataClaims(BaseClaims):
         if len(hosts) > 1:
             raise InvalidClaimError("sector_identifier_uri")
 
-    def validate_id_token_signed_response_alg(self):
+    def validate_id_token_signed_response_alg(self) -> None:
         """JWS alg algorithm [JWA] REQUIRED for signing the ID Token issued to this
         Client.
 
@@ -300,7 +309,7 @@ class ClientMetadataClaims(BaseClaims):
 
         self.setdefault("id_token_signed_response_alg", "RS256")
 
-    def validate_id_token_encrypted_response_alg(self):
+    def validate_id_token_encrypted_response_alg(self) -> None:
         """JWE alg algorithm [JWA] REQUIRED for encrypting the ID Token issued to this
         Client.
 
@@ -309,7 +318,7 @@ class ClientMetadataClaims(BaseClaims):
         no encryption is performed.
         """
 
-    def validate_id_token_encrypted_response_enc(self):
+    def validate_id_token_encrypted_response_enc(self) -> None:
         """JWE enc algorithm [JWA] REQUIRED for encrypting the ID Token issued to this
         Client.
 
@@ -326,7 +335,7 @@ class ClientMetadataClaims(BaseClaims):
         if self.get("id_token_encrypted_response_alg"):
             self.setdefault("id_token_encrypted_response_enc", "A128CBC-HS256")
 
-    def validate_userinfo_signed_response_alg(self):
+    def validate_userinfo_signed_response_alg(self) -> None:
         """JWS alg algorithm [JWA] REQUIRED for signing UserInfo Responses.
 
         If this is specified, the response will be JWT [JWT] serialized, and signed
@@ -335,7 +344,7 @@ class ClientMetadataClaims(BaseClaims):
         content-type.
         """
 
-    def validate_userinfo_encrypted_response_alg(self):
+    def validate_userinfo_encrypted_response_alg(self) -> None:
         """JWE [JWE] alg algorithm [JWA] REQUIRED for encrypting UserInfo Responses.
 
         If both signing and encryption are requested, the response will be signed then
@@ -343,7 +352,7 @@ class ClientMetadataClaims(BaseClaims):
         if omitted, is that no encryption is performed.
         """
 
-    def validate_userinfo_encrypted_response_enc(self):
+    def validate_userinfo_encrypted_response_enc(self) -> None:
         """JWE enc algorithm [JWA] REQUIRED for encrypting UserInfo Responses.
 
         If userinfo_encrypted_response_alg is specified, the default
@@ -359,7 +368,7 @@ class ClientMetadataClaims(BaseClaims):
         if self.get("userinfo_encrypted_response_alg"):
             self.setdefault("userinfo_encrypted_response_enc", "A128CBC-HS256")
 
-    def validate_default_max_age(self):
+    def validate_default_max_age(self) -> None:
         """Default Maximum Authentication Age.
 
         Specifies that the End-User MUST be actively authenticated if the End-User was
@@ -374,7 +383,7 @@ class ClientMetadataClaims(BaseClaims):
         if not math.isfinite(value) or value < 0:
             raise InvalidClaimError("default_max_age")
 
-    def validate_require_auth_time(self):
+    def validate_require_auth_time(self) -> None:
         """Boolean value specifying whether the auth_time Claim in the ID Token is
         REQUIRED.
 
@@ -385,7 +394,7 @@ class ClientMetadataClaims(BaseClaims):
         """
         self.setdefault("require_auth_time", False)
 
-    def validate_default_acr_values(self):
+    def validate_default_acr_values(self) -> None:
         """Default requested Authentication Context Class Reference values.
 
         Array of strings that specifies the default acr values that the OP is being
@@ -398,7 +407,7 @@ class ClientMetadataClaims(BaseClaims):
         or an individual acr Claim request override these default values.
         """
 
-    def validate_initiate_login_uri(self):
+    def validate_initiate_login_uri(self) -> None:
         """URI using the https scheme that a third party can use to initiate a login by
         the RP, as specified in Section 4 of OpenID Connect Core 1.0 [OpenID.Core].
 
@@ -408,7 +417,7 @@ class ClientMetadataClaims(BaseClaims):
         """
         self._validate_https_uri("initiate_login_uri")
 
-    def validate_request_object_signing_alg(self):
+    def validate_request_object_signing_alg(self) -> None:
         """JWS [JWS] alg algorithm [JWA] that MUST be used for signing Request Objects
         sent to the OP.
 
@@ -421,7 +430,7 @@ class ClientMetadataClaims(BaseClaims):
         and the RP MAY be used.
         """
 
-    def validate_request_object_encryption_alg(self):
+    def validate_request_object_encryption_alg(self) -> None:
         """JWE [JWE] alg algorithm [JWA] the RP is declaring that it may use for
         encrypting Request Objects sent to the OP.
 
@@ -435,7 +444,7 @@ class ClientMetadataClaims(BaseClaims):
         that the RP is not declaring whether it might encrypt any Request Objects.
         """
 
-    def validate_request_object_encryption_enc(self):
+    def validate_request_object_encryption_enc(self) -> None:
         """JWE enc algorithm [JWA] the RP is declaring that it may use for encrypting
         Request Objects sent to the OP.
 
@@ -452,7 +461,7 @@ class ClientMetadataClaims(BaseClaims):
         if self.get("request_object_encryption_alg"):
             self.setdefault("request_object_encryption_enc", "A128CBC-HS256")
 
-    def validate_request_uris(self):
+    def validate_request_uris(self) -> None:
         """Array of request_uri values that are pre-registered by the RP for use at the
         OP.
 
@@ -476,7 +485,7 @@ class ClientMetadataClaims(BaseClaims):
         if not all(is_secure_transport(uri, allow_loopback=False) for uri in uris):
             raise InvalidClaimError("request_uris")
 
-    def validate_response_types(self):
+    def validate_response_types(self) -> None:
         """Per OpenID Connect Registration §2, the grant types that a response
         type needs MUST be in ``grant_types``. ``code`` needs the
         ``authorization_code`` grant type, ``token`` and ``id_token`` need the
