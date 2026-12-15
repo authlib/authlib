@@ -1,5 +1,8 @@
 import logging
+from typing import ClassVar
 
+from .._typevars import ClientT
+from .._typevars import UserT
 from ..errors import InvalidGrantError
 from ..errors import InvalidRequestError
 from ..errors import UnauthorizedClientError
@@ -10,7 +13,9 @@ from .base import TokenEndpointMixin
 log = logging.getLogger(__name__)
 
 
-class ResourceOwnerPasswordCredentialsGrant(BaseGrant, TokenEndpointMixin):
+class ResourceOwnerPasswordCredentialsGrant(
+    BaseGrant[ClientT, UserT], TokenEndpointMixin[ClientT, UserT]
+):
     """The resource owner password credentials grant type is suitable in
     cases where the resource owner has a trust relationship with the
     client, such as the device operating system or a highly privileged.
@@ -45,9 +50,9 @@ class ResourceOwnerPasswordCredentialsGrant(BaseGrant, TokenEndpointMixin):
         +---------+                                  +---------------+
     """
 
-    GRANT_TYPE = "password"
+    GRANT_TYPE: ClassVar[str | None] = "password"
 
-    def validate_token_request(self):
+    def validate_token_request(self) -> None:
         """The client makes a request to the token endpoint by adding the
         following parameters using the "application/x-www-form-urlencoded"
         format per Appendix B with a character encoding of UTF-8 in the HTTP
@@ -89,6 +94,7 @@ class ResourceOwnerPasswordCredentialsGrant(BaseGrant, TokenEndpointMixin):
         client = self.authenticate_token_endpoint_client()
         log.debug("Validate token request of %r", client)
 
+        assert self.GRANT_TYPE is not None
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"
@@ -111,7 +117,7 @@ class ResourceOwnerPasswordCredentialsGrant(BaseGrant, TokenEndpointMixin):
         self.validate_requested_scope()
         self.request.scope = self.resolve_scope(self.request.payload.scope)
 
-    def create_token_response(self):
+    def create_token_response(self) -> JsonResponse:
         """If the access token request is valid and authorized, the
         authorization server issues an access token and optional refresh
         token as described in Section 5.1.  If the request failed client
@@ -139,6 +145,7 @@ class ResourceOwnerPasswordCredentialsGrant(BaseGrant, TokenEndpointMixin):
         """
         user = self.request.user
         client = self.client
+        assert client is not None
         scope = self.request.scope
         token = self.generate_token(
             user=user,
@@ -149,7 +156,7 @@ class ResourceOwnerPasswordCredentialsGrant(BaseGrant, TokenEndpointMixin):
         self.save_token(token)
         return JsonResponse(token, headers=self.TOKEN_RESPONSE_HEADER)
 
-    def authenticate_user(self, username, password):
+    def authenticate_user(self, username: str, password: str) -> UserT | None:
         """Validate the resource owner password credentials using its
         existing password validation algorithm::
 

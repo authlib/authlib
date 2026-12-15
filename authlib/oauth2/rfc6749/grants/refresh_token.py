@@ -6,7 +6,14 @@ Access Token per :rfc:`6749#section-6`.
 """
 
 import logging
+from typing import Any
+from typing import ClassVar
+from typing import Generic
+from typing import cast
 
+from .._typevars import ClientT
+from .._typevars import TokenT
+from .._typevars import UserT
 from ..errors import InvalidGrantError
 from ..errors import InvalidRequestError
 from ..errors import InvalidScopeError
@@ -19,23 +26,28 @@ from .base import TokenEndpointMixin
 log = logging.getLogger(__name__)
 
 
-class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
+class RefreshTokenGrant(
+    BaseGrant[ClientT, UserT],
+    TokenEndpointMixin[ClientT, UserT],
+    Generic[ClientT, UserT, TokenT],
+):
     """A special grant endpoint for refresh_token grant_type. Refreshing an
     Access Token per :rfc:`6749#section-6`.
     """
 
-    GRANT_TYPE = "refresh_token"
+    GRANT_TYPE: ClassVar[str | None] = "refresh_token"
 
     #: The authorization server MAY issue a new refresh token
-    INCLUDE_NEW_REFRESH_TOKEN = False
+    INCLUDE_NEW_REFRESH_TOKEN: ClassVar[bool] = False
 
-    def _validate_request_client(self):
+    def _validate_request_client(self) -> ClientT:
         # require client authentication for confidential clients or for any
         # client that was issued client credentials (or with other
         # authentication requirements)
         client = self.authenticate_token_endpoint_client()
         log.debug("Validate token request of %r", client)
 
+        assert self.GRANT_TYPE is not None
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"
@@ -43,7 +55,7 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
 
         return client
 
-    def _validate_request_token(self, client):
+    def _validate_request_token(self, client: ClientT) -> TokenT:
         refresh_token = self.request.form.get("refresh_token")
         if refresh_token is None:
             raise InvalidRequestError("Missing 'refresh_token' in request.")
@@ -58,7 +70,7 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
 
         return token
 
-    def _validate_token_scope(self, token):
+    def _validate_token_scope(self, token: TokenT) -> None:
         scope = self.request.payload.scope
         if not scope:
             return
@@ -71,7 +83,7 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
         if not original_scopes.issuperset(set(scope_to_list(scope))):
             raise InvalidScopeError()
 
-    def validate_token_request(self):
+    def validate_token_request(self) -> None:
         """If the authorization server issued a refresh token to the client, the
         client makes a refresh request to the token endpoint by adding the
         following parameters using the "application/x-www-form-urlencoded"
@@ -111,18 +123,19 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
         self._validate_token_scope(refresh_token)
         self.request.refresh_token = refresh_token
 
-    def create_token_response(self):
+    def create_token_response(self) -> JsonResponse:
         """If valid and authorized, the authorization server issues an access
         token as described in Section 5.1.  If the request failed
         verification or is invalid, the authorization server returns an error
         response as described in Section 5.2.
         """
-        refresh_token = self.request.refresh_token
+        refresh_token = cast(TokenT, self.request.refresh_token)
         user = self.authenticate_user(refresh_token)
         if not user:
             raise InvalidRequestError("There is no 'user' for this token.")
 
         client = self.request.client
+        assert client is not None
         token = self.issue_token(user, refresh_token)
         log.debug("Issue token %r to %r", token, client)
 
@@ -135,7 +148,7 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
             raise
         return JsonResponse(token, headers=self.TOKEN_RESPONSE_HEADER)
 
-    def issue_token(self, user, refresh_token):
+    def issue_token(self, user: UserT, refresh_token: TokenT) -> dict[str, Any]:
         scope = self.request.payload.scope
         if not scope:
             scope = refresh_token.get_scope()
@@ -147,7 +160,7 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
         )
         return token
 
-    def authenticate_refresh_token(self, refresh_token):
+    def authenticate_refresh_token(self, refresh_token: str) -> TokenT | None:
         """Get token information with refresh_token string. Developers MUST
         implement this method in subclass::
 
@@ -161,7 +174,7 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
         """
         raise NotImplementedError()
 
-    def authenticate_user(self, refresh_token):
+    def authenticate_user(self, refresh_token: TokenT) -> UserT | None:
         """Authenticate the user related to this credential. Developers MUST
         implement this method in subclass::
 
@@ -173,7 +186,7 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
         """
         raise NotImplementedError()
 
-    def revoke_old_credential(self, refresh_token):
+    def revoke_old_credential(self, refresh_token: TokenT) -> None:
         """The authorization server MAY revoke the old refresh token after
         issuing a new refresh token to the client. Developers MUST implement
         this method in subclass::
@@ -196,7 +209,7 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
         """
         raise NotImplementedError()
 
-    def revoke_refresh_token_tokens(self, refresh_token, client):
+    def revoke_refresh_token_tokens(self, refresh_token: str, client: ClientT) -> None:
         """Revoke the tokens of the grant of a refresh token that is used again.
 
         The grant calls this method when :meth:`authenticate_refresh_token`

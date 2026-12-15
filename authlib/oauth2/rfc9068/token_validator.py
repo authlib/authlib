@@ -123,7 +123,7 @@ class JWTBearerTokenValidator(TokenValidator):
 
     def validate_token(
         self,
-        token: JWTAccessTokenClaims,
+        token: JWTAccessTokenClaims | None,
         scopes,
         request,
         groups=None,
@@ -132,6 +132,7 @@ class JWTBearerTokenValidator(TokenValidator):
     ):
         """"""
         # empty docstring avoids to display the irrelevant parent docstring
+        assert token is not None
         try:
             token.validate()
         except JoseError as exc:

@@ -5,13 +5,14 @@ from django.http import JsonResponse
 from authlib.oauth2 import OAuth2Error
 from authlib.oauth2 import ResourceProtector as _ResourceProtector
 from authlib.oauth2.rfc6749 import MissingAuthorizationError
+from authlib.oauth2.rfc6749._typevars import AccessTokenT
 from authlib.oauth2.rfc6750 import BearerTokenValidator as _BearerTokenValidator
 
 from .requests import DjangoJsonRequest
 from .signals import token_authenticated
 
 
-class ResourceProtector(_ResourceProtector):
+class ResourceProtector(_ResourceProtector[AccessTokenT]):
     def acquire_token(self, request, scopes=None, **kwargs):
         """A method to acquire current valid token with the given scope.
 

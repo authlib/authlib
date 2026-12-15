@@ -1,3 +1,7 @@
+from collections.abc import Iterable
+from collections.abc import Iterator
+from typing import Any
+
 from authlib.common.urls import add_params_to_uri
 from authlib.consts import default_json_headers
 from authlib.deprecate import deprecate
@@ -15,26 +19,31 @@ class OAuth2Response:
     :param headers: a list of ``(name, value)`` pairs
     """
 
-    def __init__(self, status_code, body="", headers=None):
+    def __init__(
+        self,
+        status_code: int | None,
+        body: dict[str, Any] | str | None = "",
+        headers: Iterable[tuple[str, str]] | None = None,
+    ):
         self.status_code = status_code
         self.body = body
         self.headers = list(headers or [])
         self._tuple_deprecated = False
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[Any]:
         return iter(self._as_tuple())
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int) -> Any:
         return self._as_tuple()[index]
 
-    def _as_tuple(self):
+    def _as_tuple(self) -> tuple[Any, ...]:
         if not self._tuple_deprecated:
             self._tuple_deprecated = True
             _deprecate_tuple()
 
         return self._legacy_tuple()
 
-    def _legacy_tuple(self):
+    def _legacy_tuple(self) -> tuple[Any, ...]:
         return self.status_code, self.body, self.headers
 
 
@@ -46,7 +55,12 @@ class JsonResponse(OAuth2Response):
     :param headers: a list of ``(name, value)`` pairs
     """
 
-    def __init__(self, data, status_code=200, headers=None):
+    def __init__(
+        self,
+        data: dict[str, Any],
+        status_code: int = 200,
+        headers: Iterable[tuple[str, str]] | None = None,
+    ):
         if headers is None:
             headers = default_json_headers
         super().__init__(status_code, data, headers)
@@ -60,7 +74,7 @@ class RedirectResponse(OAuth2Response):
     :param location: the URI to redirect to
     """
 
-    def __init__(self, location):
+    def __init__(self, location: str):
         super().__init__(303, "", [("Location", location)])
 
 
@@ -76,17 +90,22 @@ class AuthorizationResponse(OAuth2Response):
     :param response_mode: ``query`` or ``fragment``
     """
 
-    def __init__(self, redirect_uri, params, response_mode="query"):
+    def __init__(
+        self,
+        redirect_uri: str,
+        params: list[tuple[str, Any]],
+        response_mode: str = "query",
+    ):
         super().__init__(None, None)
         self.redirect_uri = redirect_uri
         self.params = params
         self.response_mode = response_mode
 
-    def _legacy_tuple(self):
+    def _legacy_tuple(self) -> tuple[Any, ...]:
         return _encode_redirect(self)._legacy_tuple()
 
 
-def _encode_redirect(response):
+def _encode_redirect(response: AuthorizationResponse) -> RedirectResponse:
     """Encode an authorization response as a redirection to the client."""
     if response.response_mode not in ("query", "fragment"):
         raise ValueError(f"Unsupported response mode: {response.response_mode!r}")
@@ -101,7 +120,7 @@ def _encode_redirect(response):
     return redirect
 
 
-def _deprecate_tuple():
+def _deprecate_tuple() -> None:
     deprecate(
         "Grants and endpoints return an 'OAuth2Response'. "
         "Using it as a '(status_code, body, headers)' tuple is deprecated. "

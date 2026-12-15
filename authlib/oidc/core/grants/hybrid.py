@@ -67,6 +67,7 @@ class OpenIDHybridGrant(OpenIDImplicitGrant):
         # Per OpenID Connect Core §3.3.2.1, nonce is REQUIRED if the Response
         # Type of the request is code id_token or code id_token token and
         # OPTIONAL when the Response Type of the request is code token.
+        assert self.request.payload.response_type is not None
         response_types = self.request.payload.response_type.split()
         try:
             validate_request_object_support(self.request)
@@ -96,6 +97,7 @@ class OpenIDHybridGrant(OpenIDImplicitGrant):
             include_refresh_token=False,
         )
 
+        assert self.request.payload.response_type is not None
         response_types = self.request.payload.response_type.split()
         if "token" in response_types:
             log.debug("Grant token %r to %r", token, client)

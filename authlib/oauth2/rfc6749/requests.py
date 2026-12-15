@@ -1,23 +1,41 @@
+from collections.abc import Callable
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from typing import Any
+from typing import Generic
+from typing import Protocol
 
+from ._typevars import ClientT
+from ._typevars import UserT
 from .errors import InsecureTransportError
 from .models import AuthorizationCodeMixin
-from .models import ClientMixin
 from .models import TokenMixin
 from .util import normalize_response_type
+
+if TYPE_CHECKING:
+    from .token_endpoint import TokenFormat
+
+
+class Headers(Protocol):
+    """The HTTP headers of a request, such as a ``dict`` or the headers of
+    a web framework."""
+
+    def get(self, key: str, /) -> str | None: ...
+
+    def __contains__(self, key: str, /) -> bool: ...
 
 
 class OAuth2Payload:
     @property
-    def data(self):
+    def data(self) -> Mapping[str, Any]:
         raise NotImplementedError()
 
     @property
-    def datalist(self) -> dict[str, list]:
+    def datalist(self) -> Mapping[str, list[Any]]:
         raise NotImplementedError()
 
     @property
-    def client_id(self) -> str:
+    def client_id(self) -> str | None:
         """The authorization server issues the registered client a client
         identifier -- a unique string representing the registration
         information provided by the client. The value is extracted from
@@ -28,71 +46,76 @@ class OAuth2Payload:
         return self.data.get("client_id")
 
     @property
-    def response_type(self) -> str:
+    def response_type(self) -> str | None:
         return normalize_response_type(self.data.get("response_type"))
 
     @property
-    def grant_type(self) -> str:
+    def grant_type(self) -> str | None:
         return self.data.get("grant_type")
 
     @property
-    def redirect_uri(self):
+    def redirect_uri(self) -> str | None:
         return self.data.get("redirect_uri")
 
     @property
-    def scope(self) -> str:
+    def scope(self) -> str | None:
         return self.data.get("scope")
 
     @property
-    def state(self):
+    def state(self) -> str | None:
         return self.data.get("state")
 
 
 class BasicOAuth2Payload(OAuth2Payload):
-    def __init__(self, payload):
+    def __init__(self, payload: Mapping[str, Any]):
         self._data = payload
         self._datalist = {key: [value] for key, value in payload.items()}
 
     @property
-    def data(self):
+    def data(self) -> Mapping[str, Any]:
         return self._data
 
     @property
-    def datalist(self) -> dict[str, list]:
+    def datalist(self) -> Mapping[str, list[Any]]:
         return self._datalist
 
 
-class OAuth2Request:
+class OAuth2Request(Generic[ClientT, UserT]):
+    """An OAuth 2.0 request. Its type arguments are the client and user
+    models, such as ``OAuth2Request[Client, User]``."""
+
     #: The request parameters. Each framework integration sets it.
     payload: OAuth2Payload
 
-    def __init__(self, method: str, uri: str, *, headers=None):
+    def __init__(self, method: str, uri: str, *, headers: Headers | None = None):
         InsecureTransportError.check(uri)
         #: HTTP method
         self.method = method
         self.uri = uri
         #: HTTP headers
-        self.headers = headers or {}
+        self.headers: Headers = headers or {}
 
         #: A hash of the authorization request parameters. It is the same for
         #: all the HTTP requests of one authorization request.
-        self.authorization_key = None
+        self.authorization_key: str | None = None
 
-        self._request_time = None
-        self._request_time_loader = None
+        self._request_time: float | None = None
+        self._request_time_loader: (
+            Callable[[OAuth2Request[ClientT, UserT]], float | None] | None
+        ) = None
 
-        self.client: ClientMixin | None = None
+        self.client: ClientT | None = None
         self.auth_method: str | None = None
-        self.user: Any = None
+        self.user: UserT | None = None
         self.authorization_code: AuthorizationCodeMixin | None = None
         self.refresh_token: TokenMixin | None = None
         #: The registered token format of the token sent to a token endpoint
-        self.token_format: str | None = None
+        self.token_format: TokenFormat | None = None
         self.credential: Any = None
-        self._scope = None
+        self._scope: str | None = None
 
     @property
-    def request_time(self):
+    def request_time(self) -> float | None:
         """The time the authorization request started, or ``None``. The
         authorization session gives it on first use."""
         if self._request_time_loader is not None:
@@ -102,32 +125,32 @@ class OAuth2Request:
         return self._request_time
 
     @request_time.setter
-    def request_time(self, value):
+    def request_time(self, value: float | None) -> None:
         self._request_time_loader = None
         self._request_time = value
 
     @property
-    def args(self):
+    def args(self) -> Mapping[str, str]:
         raise NotImplementedError()
 
     @property
-    def form(self):
+    def form(self) -> Mapping[str, str]:
         raise NotImplementedError()
 
     @property
-    def scope(self) -> str:
+    def scope(self) -> str | None:
         if self._scope is not None:
             return self._scope
         return self.payload.scope
 
     @scope.setter
-    def scope(self, value: str):
+    def scope(self, value: str | None) -> None:
         self._scope = value
 
 
 class JsonPayload:
     @property
-    def data(self):
+    def data(self) -> Any:
         """The decoded JSON body, or ``None`` if the body is not valid JSON."""
         raise NotImplementedError()
 
@@ -136,7 +159,7 @@ class JsonRequest:
     #: The JSON body. Each framework integration sets it.
     payload: JsonPayload
 
-    def __init__(self, method, uri, headers=None):
+    def __init__(self, method: str, uri: str, headers: Headers | None = None):
         self.method = method
         self.uri = uri
-        self.headers = headers or {}
+        self.headers: Headers = headers or {}

@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import Any
 
 from flask import Response
 from flask import json
@@ -7,6 +8,9 @@ from werkzeug.utils import import_string
 
 from authlib.common.security import generate_token
 from authlib.oauth2 import AuthorizationServer as _AuthorizationServer
+from authlib.oauth2.rfc6749 import OAuth2Request
+from authlib.oauth2.rfc6749._typevars import ClientT
+from authlib.oauth2.rfc6749._typevars import UserT
 from authlib.oauth2.rfc6750 import BearerTokenGenerator
 
 from .requests import FlaskJsonRequest
@@ -15,7 +19,7 @@ from .signals import client_authenticated
 from .signals import token_revoked
 
 
-class AuthorizationServer(_AuthorizationServer):
+class AuthorizationServer(_AuthorizationServer[ClientT, UserT]):
     """Flask implementation of :class:`authlib.oauth2.rfc6749.AuthorizationServer`.
     Initialize it with ``query_client``, ``save_token`` methods and Flask
     app instance::
@@ -51,10 +55,17 @@ class AuthorizationServer(_AuthorizationServer):
         server = AuthorizationServer(app, query_client, save_token, resolve_jwks)
     """
 
-    _query_client: Callable
-    _save_token: Callable
+    _query_client: Callable[[str], ClientT | None]
+    _save_token: Callable[[dict[str, Any], OAuth2Request[ClientT, UserT]], object]
 
-    def __init__(self, app=None, query_client=None, save_token=None, resolve_jwks=None):
+    def __init__(
+        self,
+        app: Any = None,
+        query_client: Callable[[str], ClientT | None] | None = None,
+        save_token: Callable[[dict[str, Any], OAuth2Request[ClientT, UserT]], object]
+        | None = None,
+        resolve_jwks: Callable[[], Any] | None = None,
+    ):
         super().__init__()
         if query_client is not None:
             self._query_client = query_client
@@ -67,7 +78,14 @@ class AuthorizationServer(_AuthorizationServer):
         if app is not None:
             self.init_app(app)
 
-    def init_app(self, app, query_client=None, save_token=None, resolve_jwks=None):
+    def init_app(
+        self,
+        app: Any,
+        query_client: Callable[[str], ClientT | None] | None = None,
+        save_token: Callable[[dict[str, Any], OAuth2Request[ClientT, UserT]], object]
+        | None = None,
+        resolve_jwks: Callable[[], Any] | None = None,
+    ) -> None:
         """Initialize later with Flask app instance."""
         if query_client is not None:
             self._query_client = query_client
@@ -101,7 +119,9 @@ class AuthorizationServer(_AuthorizationServer):
             uris = dict(self._error_uris)
             return uris.get(error.error)
 
-    def create_oauth2_request(self, request):
+    def create_oauth2_request(
+        self, request: Any
+    ) -> "FlaskOAuth2Request[ClientT, UserT]":
         if request is None:
             request = flask_req
         return FlaskOAuth2Request(request)

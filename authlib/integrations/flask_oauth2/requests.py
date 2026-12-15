@@ -7,6 +7,8 @@ from authlib.oauth2.rfc6749 import JsonPayload
 from authlib.oauth2.rfc6749 import JsonRequest
 from authlib.oauth2.rfc6749 import OAuth2Payload
 from authlib.oauth2.rfc6749 import OAuth2Request
+from authlib.oauth2.rfc6749._typevars import ClientT
+from authlib.oauth2.rfc6749._typevars import UserT
 
 
 class FlaskOAuth2Payload(OAuth2Payload):
@@ -25,7 +27,7 @@ class FlaskOAuth2Payload(OAuth2Payload):
         return values
 
 
-class FlaskOAuth2Request(OAuth2Request):
+class FlaskOAuth2Request(OAuth2Request[ClientT, UserT]):
     def __init__(self, request: Request):
         super().__init__(
             method=request.method, uri=request.url, headers=request.headers

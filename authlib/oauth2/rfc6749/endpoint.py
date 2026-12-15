@@ -10,6 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Generic
+
+from ._typevars import ClientT
+from ._typevars import UserT
 
 if TYPE_CHECKING:
     from .authorization_server import AuthorizationServer
@@ -18,7 +22,7 @@ if TYPE_CHECKING:
 
 
 @dataclass
-class EndpointRequest:
+class EndpointRequest(Generic[ClientT, UserT]):
     """Base class for validated endpoint requests.
 
     This object is returned by :meth:`Endpoint.validate_request` and contains
@@ -26,11 +30,11 @@ class EndpointRequest:
     endpoint-specific fields.
     """
 
-    request: OAuth2Request
-    client: Any = None
+    request: OAuth2Request[ClientT, UserT]
+    client: ClientT | None = None
 
 
-class Endpoint:
+class Endpoint(Generic[ClientT, UserT]):
     """Base class for OAuth2 endpoints.
 
     Supports two modes of operation:
@@ -51,17 +55,19 @@ class Endpoint:
     ENDPOINT_NAME: str | None = None
 
     #: The authorization server, set when the endpoint is registered.
-    server: AuthorizationServer
+    server: AuthorizationServer[ClientT, UserT]
 
-    def __init__(self, server: AuthorizationServer | None = None):
+    def __init__(self, server: AuthorizationServer[ClientT, UserT] | None = None):
         if server is not None:
             self.server = server
 
-    def create_endpoint_request(self, request):
+    def create_endpoint_request(self, request: Any) -> OAuth2Request[ClientT, UserT]:
         """Convert framework request to OAuth2Request."""
         return self.server.create_oauth2_request(request)
 
-    def validate_request(self, request: OAuth2Request) -> EndpointRequest:
+    def validate_request(
+        self, request: OAuth2Request[ClientT, UserT]
+    ) -> EndpointRequest[ClientT, UserT]:
         """Validate the request and return a validated request object.
 
         :param request: The OAuth2Request to validate
@@ -71,7 +77,7 @@ class Endpoint:
         raise NotImplementedError()
 
     def create_response(
-        self, validated_request: EndpointRequest
+        self, validated_request: EndpointRequest[ClientT, UserT]
     ) -> OAuth2Response | None:
         """Create the HTTP response from a validated request.
 
@@ -81,7 +87,9 @@ class Endpoint:
         """
         raise NotImplementedError()
 
-    def create_endpoint_response(self, request: OAuth2Request) -> OAuth2Response | None:
+    def create_endpoint_response(
+        self, request: OAuth2Request[ClientT, UserT]
+    ) -> OAuth2Response | None:
         """Validate and respond in one step (non-interactive mode).
 
         :param request: The OAuth2Request to process
@@ -90,5 +98,5 @@ class Endpoint:
         validated = self.validate_request(request)
         return self.create_response(validated)
 
-    def __call__(self, request: OAuth2Request) -> OAuth2Response | None:
+    def __call__(self, request: OAuth2Request[ClientT, UserT]) -> OAuth2Response | None:
         return self.create_endpoint_response(request)

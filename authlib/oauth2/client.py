@@ -262,7 +262,7 @@ class OAuth2Client:
 
         uri = prepare_grant_uri(
             url,
-            client_id=self.client_id,
+            client_id=self.client_id,  # ty: ignore[invalid-argument-type]
             response_type=response_type,
             state=state,
             **kwargs,

@@ -1,18 +1,44 @@
 import base64
 import binascii
+from typing import TYPE_CHECKING
+from typing import Any
+from typing import overload
 from urllib.parse import unquote
 
 from authlib.common.encoding import to_unicode
 
+if TYPE_CHECKING:
+    from .authorization_server import AuthorizationServer
+    from .requests import Headers
 
-def bind_server(obj, server):
+
+def bind_server(obj: Any, server: "AuthorizationServer[Any, Any] | None") -> None:
     """Give the authorization server to an object registered on it, when the
     object has a ``server`` attribute that is not set."""
     if server is not None and getattr(obj, "server", False) is None:
         obj.server = server
 
 
-def list_to_scope(scope):
+_Scopes = (
+    list[str]
+    | list[bytes]
+    | list[str | bytes]
+    | tuple[str | bytes, ...]
+    | set[str]
+    | set[bytes]
+    | set[str | bytes]
+)
+
+
+@overload
+def list_to_scope(scope: None) -> None: ...
+
+
+@overload
+def list_to_scope(scope: str | bytes | _Scopes) -> str: ...
+
+
+def list_to_scope(scope: str | bytes | _Scopes | None) -> str | None:
     """Convert a list of scopes to a space separated string."""
     if isinstance(scope, (set, tuple, list)):
         return " ".join([to_unicode(s) for s in scope])
@@ -21,7 +47,15 @@ def list_to_scope(scope):
     return to_unicode(scope)
 
 
-def scope_to_list(scope):
+@overload
+def scope_to_list(scope: None) -> None: ...
+
+
+@overload
+def scope_to_list(scope: str | _Scopes) -> list[str]: ...
+
+
+def scope_to_list(scope: str | _Scopes | None) -> list[str] | None:
     """Convert a space separated string to a list of scopes."""
     if isinstance(scope, (tuple, list, set)):
         return [to_unicode(s) for s in scope]
@@ -30,7 +64,15 @@ def scope_to_list(scope):
     return scope.strip().split()
 
 
-def normalize_response_type(response_type):
+@overload
+def normalize_response_type(response_type: None) -> None: ...
+
+
+@overload
+def normalize_response_type(response_type: str) -> str: ...
+
+
+def normalize_response_type(response_type: str | None) -> str | None:
     """Sort the values of a response type, so it can be compared as a string.
 
     Per RFC 6749 §3.1.1, the values are separated by spaces and their order
@@ -45,7 +87,9 @@ def normalize_response_type(response_type):
     return " ".join(sorted(value for value in response_type.split(" ") if value))
 
 
-def extract_basic_authorization(headers):
+def extract_basic_authorization(
+    headers: "Headers",
+) -> tuple[str | None, str | None]:
     auth = headers.get("Authorization")
     if not auth or " " not in auth:
         return None, None

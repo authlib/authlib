@@ -72,7 +72,7 @@ class AuthlibHTTPError(AuthlibBaseError):
 
     def __call__(
         self, uri: str | None = None
-    ) -> tuple[int, dict[str, Any], list[tuple[str, str]]]:
+    ) -> tuple[int, dict[str, Any] | str, list[tuple[str, str]]]:
         self.uri = uri
         body = dict(self.get_body())
         headers = self.get_headers()

@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from typing import Any
+
 from django.conf import settings
 from django.http import HttpResponse
 from django.utils.module_loading import import_string
@@ -5,6 +8,8 @@ from django.utils.module_loading import import_string
 from authlib.common.encoding import json_dumps
 from authlib.common.security import generate_token as _generate_token
 from authlib.oauth2 import AuthorizationServer as _AuthorizationServer
+from authlib.oauth2.rfc6749._typevars import ClientT
+from authlib.oauth2.rfc6749._typevars import UserT
 from authlib.oauth2.rfc6750 import BearerTokenGenerator
 
 from .requests import DjangoJsonRequest
@@ -13,7 +18,7 @@ from .signals import client_authenticated
 from .signals import token_revoked
 
 
-class AuthorizationServer(_AuthorizationServer):
+class AuthorizationServer(_AuthorizationServer[ClientT, UserT]):
     """Django implementation of :class:`authlib.oauth2.rfc6749.AuthorizationServer`.
     Initialize it with client model and token model::
 
@@ -38,9 +43,14 @@ class AuthorizationServer(_AuthorizationServer):
     the JWTs of the clients.
     """
 
-    def __init__(self, client_model, token_model, resolve_jwks=None):
+    def __init__(
+        self,
+        client_model: type[ClientT],
+        token_model: type[Any],
+        resolve_jwks: Callable[[], Any] | None = None,
+    ):
         super().__init__()
-        self.client_model = client_model
+        self.client_model: Any = client_model
         self.token_model = token_model
         self._resolve_jwks = resolve_jwks
         self.load_config(getattr(settings, "AUTHLIB_OAUTH2_PROVIDER", {}))
@@ -80,7 +90,9 @@ class AuthorizationServer(_AuthorizationServer):
         item.save()
         return item
 
-    def create_oauth2_request(self, request):
+    def create_oauth2_request(
+        self, request: Any
+    ) -> "DjangoOAuth2Request[ClientT, UserT]":
         return DjangoOAuth2Request(request)
 
     def create_json_request(self, request):

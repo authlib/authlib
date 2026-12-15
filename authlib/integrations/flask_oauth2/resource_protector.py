@@ -9,13 +9,14 @@ from werkzeug.local import LocalProxy
 from authlib.oauth2 import OAuth2Error
 from authlib.oauth2 import ResourceProtector as _ResourceProtector
 from authlib.oauth2.rfc6749 import MissingAuthorizationError
+from authlib.oauth2.rfc6749._typevars import AccessTokenT
 
 from .errors import raise_http_exception
 from .requests import FlaskJsonRequest
 from .signals import token_authenticated
 
 
-class ResourceProtector(_ResourceProtector):
+class ResourceProtector(_ResourceProtector[AccessTokenT]):
     """A protecting method for resource servers. Creating a ``require_oauth``
     decorator easily with ResourceProtector::
 

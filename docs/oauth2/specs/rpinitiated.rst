@@ -100,6 +100,8 @@ Then create a logout route. You have two options:
 
 .. code-block:: python
 
+    from authlib.oidc.rpinitiated import EndSessionRequest
+
     @app.route('/logout', methods=['GET', 'POST'])
     def logout():
         try:
@@ -107,6 +109,7 @@ Then create a logout route. You have two options:
         except OAuth2Error as error:
             return server.handle_error_response(None, error)
 
+        assert isinstance(req, EndSessionRequest)
         # Show confirmation page on GET when no id_token_hint was provided
         # User confirms by submitting the form (POST)
         if req.needs_confirmation and request.method == 'GET':

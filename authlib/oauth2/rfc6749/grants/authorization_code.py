@@ -1,12 +1,20 @@
 import logging
+from typing import Any
+from typing import ClassVar
+from typing import Generic
+from typing import cast
 
 from authlib.common.security import generate_token
 
+from .._typevars import ClientT
+from .._typevars import CodeT
+from .._typevars import UserT
 from ..errors import AccessDeniedError
 from ..errors import InvalidGrantError
 from ..errors import InvalidRequestError
 from ..errors import OAuth2Error
 from ..errors import UnauthorizedClientError
+from ..requests import OAuth2Request
 from ..responses import AuthorizationResponse
 from ..responses import JsonResponse
 from .base import AuthorizationEndpointMixin
@@ -16,7 +24,12 @@ from .base import TokenEndpointMixin
 log = logging.getLogger(__name__)
 
 
-class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpointMixin):
+class AuthorizationCodeGrant(
+    BaseGrant[ClientT, UserT],
+    AuthorizationEndpointMixin[ClientT, UserT],
+    TokenEndpointMixin[ClientT, UserT],
+    Generic[ClientT, UserT, CodeT],
+):
     """The authorization code grant type is used to obtain both access
     tokens and refresh tokens and is optimized for confidential clients.
     Since this is a redirection-based flow, the client must be capable of
@@ -52,15 +65,18 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
     """
 
     #: Allowed client auth methods for token endpoint
-    TOKEN_ENDPOINT_AUTH_METHODS = ["client_secret_basic", "client_secret_post"]
+    TOKEN_ENDPOINT_AUTH_METHODS: ClassVar[list[str]] = [
+        "client_secret_basic",
+        "client_secret_post",
+    ]
 
     #: Generated "code" length
-    AUTHORIZATION_CODE_LENGTH = 48
+    AUTHORIZATION_CODE_LENGTH: ClassVar[int] = 48
 
-    RESPONSE_TYPES = {"code"}
-    GRANT_TYPE = "authorization_code"
+    RESPONSE_TYPES: ClassVar[set[str]] = {"code"}
+    GRANT_TYPE: ClassVar[str | None] = "authorization_code"
 
-    def validate_authorization_request(self):
+    def validate_authorization_request(self) -> str:
         """The client constructs the request URI by adding the following
         parameters to the query component of the authorization endpoint URI
         using the "application/x-www-form-urlencoded" format.
@@ -108,7 +124,9 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         """
         return validate_code_authorization_request(self)
 
-    def create_authorization_response(self, redirect_uri: str, grant_user):
+    def create_authorization_response(
+        self, redirect_uri: str, grant_user: UserT | None
+    ) -> AuthorizationResponse:
         """If the resource owner grants the access request, the authorization
         server issues an authorization code and delivers it to the client by
         adding the following parameters to the query component of the
@@ -161,7 +179,7 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
             redirect_uri, params, self.response_mode or self.RESPONSE_MODE
         )
 
-    def validate_token_request(self):
+    def validate_token_request(self) -> None:
         """The client makes a request to the token endpoint by sending the
         following parameters using the "application/x-www-form-urlencoded"
         format per :rfc:`6749#section-4.1.3`:
@@ -206,6 +224,7 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         client = self.authenticate_token_endpoint_client()
 
         log.debug("Validate token request of %r", client)
+        assert self.GRANT_TYPE is not None
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"
@@ -234,7 +253,7 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         self.request.client = client
         self.request.authorization_code = authorization_code
 
-    def create_token_response(self):
+    def create_token_response(self) -> JsonResponse:
         """If the access token request is valid and authorized, the
         authorization server issues an access token and optional refresh
         token as described in Section 5.1.  If the request client
@@ -261,7 +280,7 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         :returns: an :class:`~authlib.oauth2.rfc6749.OAuth2Response`
         """
         client = self.request.client
-        authorization_code = self.request.authorization_code
+        authorization_code = cast(CodeT, self.request.authorization_code)
         assert client is not None
         assert authorization_code is not None
 
@@ -289,7 +308,7 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
 
         return JsonResponse(token, headers=self.TOKEN_RESPONSE_HEADER)
 
-    def generate_authorization_code(self):
+    def generate_authorization_code(self) -> str:
         """ "The method to generate "code" value for authorization code data.
         Developers may rewrite this method, or customize the code length with::
 
@@ -298,7 +317,9 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         """
         return generate_token(self.AUTHORIZATION_CODE_LENGTH)
 
-    def save_authorization_code(self, code, request):
+    def save_authorization_code(
+        self, code: str, request: OAuth2Request[ClientT, UserT]
+    ) -> None:
         """Save authorization_code for later use. Developers MUST implement
         it in subclass. Here is an example::
 
@@ -320,7 +341,9 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         """
         raise NotImplementedError()
 
-    def query_authorization_code(self, code, client):  # pragma: no cover
+    def query_authorization_code(  # pragma: no cover
+        self, code: str, client: ClientT
+    ) -> CodeT | None:
         """Get authorization_code from previously savings. Developers MUST
         implement it in subclass::
 
@@ -333,7 +356,7 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         """
         raise NotImplementedError()
 
-    def delete_authorization_code(self, authorization_code):
+    def delete_authorization_code(self, authorization_code: CodeT) -> None:
         """Delete authorization code from database or cache. Developers MUST
         implement it in subclass, e.g.::
 
@@ -355,7 +378,7 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         """
         raise NotImplementedError()
 
-    def revoke_authorization_code_tokens(self, code, client):
+    def revoke_authorization_code_tokens(self, code: str, client: ClientT) -> None:
         """Revoke the tokens issued with an authorization code that is used again.
 
         The grant calls this method when :meth:`query_authorization_code`
@@ -379,7 +402,7 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         :param client: the authenticated client.
         """
 
-    def authenticate_user(self, authorization_code):
+    def authenticate_user(self, authorization_code: CodeT) -> UserT | None:
         """Authenticate the user related to this authorization_code. Developers
         MUST implement this method in subclass, e.g.::
 
@@ -391,7 +414,9 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         """
         raise NotImplementedError()
 
-    def should_issue_refresh_token(self, client, authorization_code):
+    def should_issue_refresh_token(
+        self, client: ClientT, authorization_code: CodeT
+    ) -> bool:
         """Tell whether the token response includes a refresh token.
 
         By default, a refresh token is issued when the client may use the
@@ -411,12 +436,15 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         return client.check_grant_type("refresh_token")
 
 
-def validate_code_authorization_request(grant):
+def validate_code_authorization_request(
+    grant: AuthorizationEndpointMixin[Any, Any],
+) -> str:
     request = grant.request
     log.debug("Validate authorization request of %r", request.payload.client_id)
     client = grant.query_authorization_client()
     redirect_uri = grant.validate_authorization_redirect_uri(request, client)
     response_type = request.payload.response_type
+    assert response_type is not None
     if not client.check_response_type(response_type):
         raise UnauthorizedClientError(
             f"The client is not authorized to use 'response_type={response_type}'",

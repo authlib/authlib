@@ -1,5 +1,18 @@
+from typing import TYPE_CHECKING
+from typing import Any
+from typing import Generic
+from typing import cast
+
+from ._typevars import ClientT
+from ._typevars import TokenT
+from ._typevars import UserT
 from .endpoint import Endpoint
+from .requests import OAuth2Request
+from .responses import OAuth2Response
 from .util import bind_server
+
+if TYPE_CHECKING:
+    from .authorization_server import AuthorizationServer
 
 
 class TokenFormat:
@@ -16,7 +29,7 @@ class TokenFormat:
     #: The ``token_type_hint`` value of the tokens of this format
     TOKEN_TYPE = "access_token"
 
-    def query_token(self, token_string):
+    def query_token(self, token_string: str) -> Any:
         """Return the token if it has this format, and ``None`` otherwise.
 
         :param token_string: The token sent in the request.
@@ -24,7 +37,7 @@ class TokenFormat:
         raise NotImplementedError()
 
 
-class TokenEndpoint(Endpoint):
+class TokenEndpoint(Endpoint[ClientT, UserT], Generic[ClientT, UserT, TokenT]):
     """Base class for token-based endpoints (revocation, introspection).
 
     Subclasses must implement :meth:`authenticate_token` and
@@ -32,15 +45,15 @@ class TokenEndpoint(Endpoint):
     """
 
     #: Token types that :meth:`query_token` can find
-    SUPPORTED_TOKEN_TYPES = ("access_token", "refresh_token")
+    SUPPORTED_TOKEN_TYPES: tuple[str, ...] = ("access_token", "refresh_token")
     #: Allowed client authenticate methods
-    CLIENT_AUTH_METHODS = ["client_secret_basic"]
+    CLIENT_AUTH_METHODS: list[str] = ["client_secret_basic"]
 
-    def __init__(self, server=None):
+    def __init__(self, server: "AuthorizationServer[ClientT, UserT] | None" = None):
         super().__init__(server)
-        self.token_formats = []
+        self.token_formats: list[TokenFormat] = []
 
-    def register_token_format(self, token_format: TokenFormat):
+    def register_token_format(self, token_format: TokenFormat) -> None:
         """Handle the tokens of another format at this endpoint. The same
         format can be registered on several endpoints::
 
@@ -54,15 +67,17 @@ class TokenEndpoint(Endpoint):
         bind_server(token_format, getattr(self, "server", None))
         self.token_formats.append(token_format)
 
-    def authenticate_endpoint_client(self, request):
+    def authenticate_endpoint_client(
+        self, request: OAuth2Request[ClientT, UserT]
+    ) -> ClientT:
         """Authenticate client for endpoint with ``CLIENT_AUTH_METHODS``."""
         client = self.server.authenticate_client(
-            request, self.CLIENT_AUTH_METHODS, self.ENDPOINT_NAME
+            request, self.CLIENT_AUTH_METHODS, cast(str, self.ENDPOINT_NAME)
         )
         request.client = client
         return client
 
-    def search_token(self, request):
+    def search_token(self, request: OAuth2Request[ClientT, UserT]) -> Any:
         """Find the token of the request among all the supported token types.
 
         The type of the ``token_type_hint`` comes first, then the other types
@@ -88,7 +103,7 @@ class TokenEndpoint(Endpoint):
 
         return None
 
-    def _get_search_order(self, hint):
+    def _get_search_order(self, hint: str | None) -> list[str]:
         """Return the token types to search, the type of the hint first."""
         token_types = list(self.SUPPORTED_TOKEN_TYPES)
         for token_format in self._get_token_formats():
@@ -101,7 +116,9 @@ class TokenEndpoint(Endpoint):
 
         return token_types
 
-    def _query_token_type(self, token_string, token_type):
+    def _query_token_type(
+        self, token_string: str, token_type: str
+    ) -> tuple[Any, TokenFormat | None]:
         """Find a token of the given type, and the format that found it."""
         for token_format in self._get_token_formats():
             if token_format.TOKEN_TYPE != token_type:
@@ -117,18 +134,22 @@ class TokenEndpoint(Endpoint):
 
         return None, None
 
-    def _get_token_formats(self):
+    def _get_token_formats(self) -> list[TokenFormat]:
         """Return the registered formats that this endpoint searches."""
         return self.token_formats
 
-    def query_token(self, token_string, token_type_hint):
+    def query_token(self, token_string: str, token_type_hint: str) -> TokenT | None:
         """Find a token of the given type. Subclasses must implement this."""
         raise NotImplementedError()
 
-    def authenticate_token(self, request, client):
+    def authenticate_token(
+        self, request: OAuth2Request[ClientT, UserT], client: ClientT
+    ) -> TokenT | None:
         """Authenticate and return the token. Subclasses must implement this."""
         raise NotImplementedError()
 
-    def create_endpoint_response(self, request):
+    def create_endpoint_response(
+        self, request: OAuth2Request[ClientT, UserT]
+    ) -> OAuth2Response | None:
         """Process the request and return response. Subclasses must implement this."""
         raise NotImplementedError()

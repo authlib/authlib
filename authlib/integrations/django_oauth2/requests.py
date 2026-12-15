@@ -10,6 +10,8 @@ from authlib.oauth2.rfc6749 import JsonPayload
 from authlib.oauth2.rfc6749 import JsonRequest
 from authlib.oauth2.rfc6749 import OAuth2Payload
 from authlib.oauth2.rfc6749 import OAuth2Request
+from authlib.oauth2.rfc6749._typevars import ClientT
+from authlib.oauth2.rfc6749._typevars import UserT
 
 from ..django_helpers import get_form
 
@@ -45,7 +47,7 @@ class DjangoOAuth2Payload(OAuth2Payload):
         return values
 
 
-class DjangoOAuth2Request(OAuth2Request):
+class DjangoOAuth2Request(OAuth2Request[ClientT, UserT]):
     def __init__(self, request: HttpRequest):
         super().__init__(
             method=request.method,  # ty: ignore[invalid-argument-type]
@@ -83,7 +85,11 @@ class DjangoJsonPayload(JsonPayload):
 
 class DjangoJsonRequest(JsonRequest):
     def __init__(self, request: HttpRequest):
-        super().__init__(request.method, request.build_absolute_uri(), request.headers)
+        super().__init__(
+            request.method,  # ty: ignore[invalid-argument-type]
+            request.build_absolute_uri(),
+            request.headers,
+        )
         self._request = request
         self.payload = DjangoJsonPayload(request)
 

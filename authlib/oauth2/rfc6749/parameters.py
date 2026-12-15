@@ -1,3 +1,5 @@
+from typing import Any
+
 from authlib.common.encoding import to_unicode
 from authlib.common.urls import add_params_to_qs
 from authlib.common.urls import add_params_to_uri
@@ -7,12 +9,19 @@ from .errors import MismatchingStateException
 from .errors import MissingCodeException
 from .errors import MissingTokenException
 from .errors import MissingTokenTypeException
+from .util import _Scopes
 from .util import list_to_scope
 
 
 def prepare_grant_uri(
-    uri, client_id, response_type, redirect_uri=None, scope=None, state=None, **kwargs
-):
+    uri: str,
+    client_id: str,
+    response_type: str,
+    redirect_uri: str | None = None,
+    scope: str | _Scopes | None = None,
+    state: str | None = None,
+    **kwargs: Any,
+) -> str:
     """Prepare the authorization grant request URI.
 
     The client constructs the request URI by adding the following
@@ -41,7 +50,10 @@ def prepare_grant_uri(
         &redirect_uri=https%3A%2F%2Fclient%2Eexample%2Ecom%2Fcb
 
     """
-    params = [("response_type", response_type), ("client_id", client_id)]
+    params: list[tuple[str, Any]] = [
+        ("response_type", response_type),
+        ("client_id", client_id),
+    ]
 
     if redirect_uri:
         params.append(("redirect_uri", redirect_uri))
@@ -60,7 +72,9 @@ def prepare_grant_uri(
     return add_params_to_uri(uri, params)
 
 
-def prepare_token_request(grant_type, body="", redirect_uri=None, **kwargs):
+def prepare_token_request(
+    grant_type: str, body: str = "", redirect_uri: str | None = None, **kwargs: Any
+) -> str:
     """Prepare the access token request. Per :rfc:`6749#section-4.1.3`.
 
     The client makes a request to the token endpoint by adding the
@@ -81,7 +95,7 @@ def prepare_token_request(grant_type, body="", redirect_uri=None, **kwargs):
         grant_type=authorization_code&code=SplxlOBeZQQYbYS6WxSbIA
         &redirect_uri=https%3A%2F%2Fclient%2Eexample%2Ecom%2Fcb
     """
-    params = [("grant_type", grant_type)]
+    params: list[tuple[str, Any]] = [("grant_type", grant_type)]
 
     if redirect_uri:
         params.append(("redirect_uri", redirect_uri))
@@ -104,7 +118,9 @@ def prepare_token_request(grant_type, body="", redirect_uri=None, **kwargs):
     return add_params_to_qs(body, params)
 
 
-def parse_authorization_code_response(uri, state=None):
+def parse_authorization_code_response(
+    uri: str, state: str | None = None
+) -> dict[str, str]:
     """Parse authorization grant response URI into a dict.
 
     If the resource owner grants the access request, the authorization
@@ -155,7 +171,7 @@ def parse_authorization_code_response(uri, state=None):
     return params
 
 
-def parse_implicit_response(uri, state=None):
+def parse_implicit_response(uri: str, state: str | None = None) -> dict[str, str]:
     """Parse the implicit token response URI into a dict.
 
     If the resource owner grants the access request, the authorization

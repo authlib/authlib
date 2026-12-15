@@ -4,7 +4,18 @@
 This module defines how to construct Client, AuthorizationCode and Token.
 """
 
+from typing import TYPE_CHECKING
+from typing import Any
+
 from authlib.common.hooks import Hookable
+
+if TYPE_CHECKING:
+    from joserfc.jwk import Key
+    from joserfc.jwk import KeySet
+
+    from authlib.oauth2.base import OAuth2Error
+
+    from .requests import OAuth2Request
 
 
 class ClientMixin:
@@ -17,7 +28,7 @@ class ClientMixin:
                                   endpoint.
     """
 
-    def get_client_id(self):
+    def get_client_id(self) -> str:
         """A method to return client_id of the client. For instance, the value
         in database is saved in a column called ``client_id``::
 
@@ -28,7 +39,7 @@ class ClientMixin:
         """
         raise NotImplementedError()
 
-    def get_default_redirect_uri(self):
+    def get_default_redirect_uri(self) -> str | None:
         """A method to get client default redirect_uri. For instance, the
         database table for client has a column called ``default_redirect_uri``::
 
@@ -39,7 +50,7 @@ class ClientMixin:
         """
         raise NotImplementedError()
 
-    def get_allowed_scope(self, scope):
+    def get_allowed_scope(self, scope: str | None) -> str | None:
         """A method to return a list of requested scopes which are supported by
         this client. For instance, there is a ``scope`` column::
 
@@ -54,7 +65,7 @@ class ClientMixin:
         """
         raise NotImplementedError()
 
-    def check_redirect_uri(self, redirect_uri):
+    def check_redirect_uri(self, redirect_uri: str) -> bool:
         """Validate redirect_uri parameter in Authorization Endpoints. For
         instance, in the client table, there is an ``allowed_redirect_uris``
         column::
@@ -67,7 +78,7 @@ class ClientMixin:
         """
         raise NotImplementedError()
 
-    def check_client_secret(self, client_secret):
+    def check_client_secret(self, client_secret: str) -> bool:
         """Check client_secret matching with the client. For instance, in
         the client table, the column is called ``client_secret``::
 
@@ -89,7 +100,7 @@ class ClientMixin:
         """
         raise NotImplementedError()
 
-    def get_jwks(self):
+    def get_jwks(self) -> "Key | KeySet | None":
         """Return the public keys of the client, from its ``jwks`` or
         ``jwks_uri`` metadata (:rfc:`7591#section-2`). They verify the JWTs
         that the client signs with an asymmetric algorithm, like client
@@ -112,7 +123,7 @@ class ClientMixin:
         """
         return None
 
-    def get_client_secret(self):
+    def get_client_secret(self) -> str | bytes | None:
         """Return the secret of the client, in plain text. Per OpenID Connect
         Core §10.1, it is the key of the JWTs signed with ``HS256``,
         ``HS384`` or ``HS512``, by the client or by the server::
@@ -128,7 +139,7 @@ class ClientMixin:
         """
         return None
 
-    def check_endpoint_auth_method(self, method, endpoint):
+    def check_endpoint_auth_method(self, method: str, endpoint: str) -> bool:
         """Check if client support the given method for the given endpoint.
         There is a ``token_endpoint_auth_method`` defined via :rfc:`7591`.
         Developers MAY re-implement this method with::
@@ -152,7 +163,7 @@ class ClientMixin:
         """
         raise NotImplementedError()
 
-    def check_response_type(self, response_type):
+    def check_response_type(self, response_type: str) -> bool:
         """Validate if the client can handle the given response_type. There
         are two response types defined by RFC6749: code and token. Other
         specifications combine several values, such as ``code id_token``.
@@ -174,7 +185,7 @@ class ClientMixin:
         """
         raise NotImplementedError()
 
-    def check_grant_type(self, grant_type):
+    def check_grant_type(self, grant_type: str) -> bool:
         """Validate if the client can handle the given grant_type. There are
         four grant types defined by RFC6749:
 
@@ -195,7 +206,7 @@ class ClientMixin:
 
 
 class AuthorizationCodeMixin:
-    def get_redirect_uri(self):
+    def get_redirect_uri(self) -> str | None:
         """A method to get authorization code's ``redirect_uri``.
         For instance, the database table for authorization code has a
         column called ``redirect_uri``::
@@ -207,7 +218,7 @@ class AuthorizationCodeMixin:
         """
         raise NotImplementedError()
 
-    def get_scope(self):
+    def get_scope(self) -> str | None:
         """A method to get scope of the authorization code. For instance,
         the column is called ``scope``::
 
@@ -220,7 +231,7 @@ class AuthorizationCodeMixin:
 
 
 class TokenMixin:
-    def check_client(self, client):
+    def check_client(self, client: Any) -> bool:
         """A method to check if this token is issued to the given client.
         For instance, ``client_id`` is saved on token table::
 
@@ -231,7 +242,7 @@ class TokenMixin:
         """
         raise NotImplementedError()
 
-    def get_scope(self):
+    def get_scope(self) -> str | None:
         """A method to get scope of the authorization code. For instance,
         the column is called ``scope``::
 
@@ -242,7 +253,7 @@ class TokenMixin:
         """
         raise NotImplementedError()
 
-    def get_expires_in(self):
+    def get_expires_in(self) -> int:
         """A method to get the ``expires_in`` value of the token. e.g.
         the column is called ``expires_in``::
 
@@ -253,7 +264,7 @@ class TokenMixin:
         """
         raise NotImplementedError()
 
-    def is_expired(self):
+    def is_expired(self) -> bool:
         """A method to define if this token is expired. For instance,
         there is a column ``expired_at`` in the table::
 
@@ -264,7 +275,7 @@ class TokenMixin:
         """
         raise NotImplementedError()
 
-    def is_revoked(self):
+    def is_revoked(self) -> bool:
         """A method to define if this token is revoked. For instance,
         there is a boolean column ``revoked`` in the table::
 
@@ -275,7 +286,7 @@ class TokenMixin:
         """
         raise NotImplementedError()
 
-    def is_refresh_token_active(self):
+    def is_refresh_token_active(self) -> bool:
         """A method to define if the refresh token of this token is active:
         not expired and not revoked. It does not depend on the access token.
         For instance, there are columns ``refresh_token_expires_at`` and
@@ -294,7 +305,7 @@ class TokenMixin:
         """
         raise NotImplementedError()
 
-    def get_user(self):
+    def get_user(self) -> Any:
         """A method to get the user object associated with this token:
 
         .. code-block::
@@ -341,13 +352,13 @@ class AuthorizationSessionMixin(Hookable):
     of the web framework.
     """
 
-    def get_user(self):
+    def get_user(self) -> Any:
         """Return the user of the session, or ``None`` if they are not logged
         in.
         """
         raise NotImplementedError()
 
-    def get_request_time(self, request):
+    def get_request_time(self, request: "OAuth2Request[Any, Any]") -> float | None:
         """Return the time the authorization request started, as a Unix
         timestamp, or ``None`` if it is unknown. Return the same time for all
         the HTTP requests of one authorization request, for instance before
@@ -374,7 +385,9 @@ class AuthorizationSessionMixin(Hookable):
         """
         return None
 
-    def get_interaction_time(self, request, interaction):
+    def get_interaction_time(
+        self, request: "OAuth2Request[Any, Any]", interaction: str
+    ) -> float | None:
         """Return the last time the user went through an interaction, as a
         Unix timestamp, or ``None`` if it never happened or is unknown.
 
@@ -392,7 +405,7 @@ class AuthorizationSessionMixin(Hookable):
         """
         return None
 
-    def is_consent_needed(self, request):
+    def is_consent_needed(self, request: "OAuth2Request[Any, Any]") -> bool:
         """Tell if the user must give their consent to the request, according
         to the consents stored by the application. For instance, there is no
         consent yet, it was revoked, or it does not cover the requested scope.
@@ -402,7 +415,9 @@ class AuthorizationSessionMixin(Hookable):
         """
         return False
 
-    def can_redirect_error(self, request, error):
+    def can_redirect_error(
+        self, request: "OAuth2Request[Any, Any]", error: "OAuth2Error"
+    ) -> bool:
         """Tell if an error can be sent to the redirect URI of the client.
 
         Per RFC 9700 §4.11.2, the server should only redirect the user to a
@@ -415,7 +430,7 @@ class AuthorizationSessionMixin(Hookable):
         """
         return True
 
-    def end_request(self, request):
+    def end_request(self, request: "OAuth2Request[Any, Any]") -> None:
         """Called when the authorization request ends: after
         ``create_authorization_response``, and when ``get_consent_grant``
         raises an error. Remove the start time of the request here.
@@ -425,7 +440,9 @@ class AuthorizationSessionMixin(Hookable):
         :param request: the authorization request
         """
 
-    def is_interaction_done(self, request, interaction):
+    def is_interaction_done(
+        self, request: "OAuth2Request[Any, Any]", interaction: str
+    ) -> bool:
         """Tell if the user went through an interaction after the
         authorization request started.
 
