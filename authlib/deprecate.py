@@ -1,5 +1,12 @@
 import inspect
 import warnings
+from collections.abc import Callable
+from collections.abc import Container
+from collections.abc import Iterable
+from typing import Any
+from typing import TypeVar
+
+_T = TypeVar("_T")
 
 
 class AuthlibDeprecationWarning(DeprecationWarning):
@@ -9,14 +16,14 @@ class AuthlibDeprecationWarning(DeprecationWarning):
 warnings.simplefilter("always", AuthlibDeprecationWarning)
 
 
-def deprecate(message, version=None, stacklevel=3):
+def deprecate(message: str, version: str | None = None, stacklevel: int = 3) -> None:
     if version:
         message += f"\nIt will be compatible before version {version}."
 
     warnings.warn(AuthlibDeprecationWarning(message), stacklevel=stacklevel)
 
 
-def accepts_argument(func, name):
+def accepts_argument(func: Callable[..., Any], name: str) -> bool:
     """Tell whether a function accepts a keyword argument."""
     try:
         parameters = inspect.signature(func).parameters.values()
@@ -29,7 +36,12 @@ def accepts_argument(func, name):
     )
 
 
-def deprecate_missing_arguments(description, func, names, stacklevel=4):
+def deprecate_missing_arguments(
+    description: str,
+    func: Callable[..., Any] | None,
+    names: Iterable[str],
+    stacklevel: int = 4,
+) -> None:
     """Warn when a function does not accept some keyword arguments."""
     if func is None:
         return
@@ -47,7 +59,9 @@ def deprecate_missing_arguments(description, func, names, stacklevel=4):
     )
 
 
-def call_with_accepted_arguments(func, optional, /, **kwargs):
+def call_with_accepted_arguments(
+    func: Callable[..., _T], optional: Container[str], /, **kwargs: Any
+) -> _T:
     """Call a function with keyword arguments. Leave out the ``optional``
     arguments that the function does not accept."""
     kwargs = {
@@ -58,7 +72,7 @@ def call_with_accepted_arguments(func, optional, /, **kwargs):
     return func(**kwargs)
 
 
-def overrides(obj, name, base):
+def overrides(obj: object, name: str, base: type) -> bool:
     """Tell whether an object or a class overrides a method of a base class.
     For an object, a method set on the object itself counts."""
     if isinstance(obj, type):

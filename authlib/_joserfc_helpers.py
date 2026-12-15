@@ -3,6 +3,7 @@ from typing import Any
 
 from joserfc.errors import JoseError
 from joserfc.errors import MissingKeyError
+from joserfc.jwk import KeyFlexible
 from joserfc.jwk import KeySet
 from joserfc.jwk import OctKey
 from joserfc.jwk import import_key
@@ -12,7 +13,7 @@ from authlib.common.encoding import json_loads
 from authlib.deprecate import deprecate
 
 
-def import_any_key(data: Any):
+def import_any_key(data: Any) -> KeyFlexible:
     if "authlib.jose" in sys.modules:
         from authlib.jose.rfc7518 import ECKey
         from authlib.jose.rfc7518 import OctKey
@@ -115,7 +116,7 @@ def select_signing_key(keys: Any, alg: str) -> Any:
     return candidates[0]
 
 
-def _can_sign(key, alg: str) -> bool:
+def _can_sign(key: Any, alg: str) -> bool:
     """Tell whether a private key can sign with an algorithm."""
     algorithm = JWSRegistry.algorithms.get(alg)
     if algorithm is None or not key.is_private:

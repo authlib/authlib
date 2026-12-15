@@ -45,13 +45,13 @@ class OAuth2ClientMixin(ClientMixin):
         if "client_metadata" in self.__dict__:
             return self.__dict__["client_metadata"]
         if self._client_metadata:
-            data = json_loads(self._client_metadata)
+            data = json_loads(self._client_metadata)  # ty: ignore[invalid-argument-type]
             self.__dict__["client_metadata"] = data
             return data
         return {}
 
     def set_client_metadata(self, value):
-        self._client_metadata = json_dumps(value)
+        self._client_metadata = json_dumps(value)  # ty: ignore[invalid-assignment]
         if "client_metadata" in self.__dict__:
             del self.__dict__["client_metadata"]
 
@@ -147,7 +147,8 @@ class OAuth2ClientMixin(ClientMixin):
             return False
 
         return secrets.compare_digest(
-            to_bytes(self.client_secret), to_bytes(client_secret)
+            to_bytes(self.client_secret),  # ty: ignore[no-matching-overload]
+            to_bytes(client_secret),
         )
 
     def get_jwks(self):

@@ -113,6 +113,7 @@ entry_title_template = "Version {{ version }} — {{ date.strftime('%Y-%m-%d') }
 
 [tool.ruff.lint]
 select = [
+    "ANN", # flake8-annotations
     "B", # flake8-bugbear
     "E", # pycodestyle
     "F", # pyflakes
@@ -120,9 +121,23 @@ select = [
     "UP", # pyupgrade
 ]
 ignore = [
+    "ANN401", # any-type
     "E501", # line-too-long
     "E722", # bare-except
 ]
+
+[tool.ruff.lint.flake8-annotations]
+mypy-init-return = true
+
+[tool.ruff.lint.per-file-ignores]
+# authlib.jose is deprecated. The other modules are not annotated yet.
+"authlib/integrations/**" = ["ANN"]
+"authlib/jose/**" = ["ANN"]
+"authlib/oauth1/**" = ["ANN"]
+"authlib/oauth2/**" = ["ANN"]
+"authlib/oidc/**" = ["ANN"]
+"docs/**" = ["ANN"]
+"tests/**" = ["ANN"]
 
 [tool.ruff.lint.isort]
 force-single-line = true

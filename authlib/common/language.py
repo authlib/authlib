@@ -8,6 +8,6 @@ _LANGUAGE_TAG_RE = re.compile(
 )
 
 
-def is_valid_language_tag(tag):
+def is_valid_language_tag(tag: object) -> bool:
     """Return True if tag is a structurally valid BCP 47 language tag."""
     return isinstance(tag, str) and bool(_LANGUAGE_TAG_RE.match(tag))

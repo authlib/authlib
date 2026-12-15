@@ -1,3 +1,5 @@
+from typing import Any
+
 from authlib.common.encoding import to_unicode
 from authlib.common.security import generate_token
 from authlib.common.urls import url_decode
@@ -57,7 +59,7 @@ def _form_data(body):
     Repeatable parameters keep all their values. For other parameters, the
     last value wins.
     """
-    data = {}
+    data: dict[str, Any] = {}
     for key, value in url_decode(body):
         if key in _REPEATABLE_PARAMETERS:
             data.setdefault(key, []).append(value)

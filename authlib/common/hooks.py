@@ -3,8 +3,12 @@ import inspect
 import types
 import weakref
 from collections import defaultdict
+from collections.abc import Callable
+from typing import Any
 
-_HOOKED_FUNCTIONS = weakref.WeakKeyDictionary()
+_HOOKED_FUNCTIONS: weakref.WeakKeyDictionary[Callable[..., Any], str] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 class Hookable:
@@ -15,12 +19,12 @@ class Hookable:
     unless it overrides a method of a Hookable class.
     """
 
-    _hooks = None
+    _hooks: defaultdict[str, dict[Callable[..., Any], None]] | None = None
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._hooks = defaultdict(dict)
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         for name in dir(cls):
             if name.startswith("__") and name.endswith("__"):
@@ -34,8 +38,15 @@ class Hookable:
                 setattr(cls, name, _hook_method(method, name))
 
     def register_hook(
-        self, hook_or_name, hook=None, /, *, before=None, after=None, replace=None
-    ):
+        self,
+        hook_or_name: str | Callable[..., Any],
+        hook: Callable[..., Any] | None = None,
+        /,
+        *,
+        before: Callable[..., Any] | None = None,
+        after: Callable[..., Any] | None = None,
+        replace: Callable[..., Any] | None = None,
+    ) -> None:
         """Register a hook on a method.
 
         Pass the hook, and the method in ``before``, ``after`` or ``replace``::
@@ -106,12 +117,12 @@ class Hookable:
 
         self._hooks[f"{phase}_{name}"][hook_or_name] = None
 
-    def execute_hook(self, hook_type, *args, **kwargs):
+    def execute_hook(self, hook_type: str, *args: Any, **kwargs: Any) -> None:
         for hook in list((self._hooks or {}).get(hook_type, ())):
             hook(self, *args, **kwargs)
 
 
-def _hook_method(func, name):
+def _hook_method(func: types.FunctionType, name: str) -> Callable[..., Any]:
     """Wrap a method so that its hooks run before, after, or instead of it.
 
     The hooks only run in the most derived wrapper of the method.
@@ -124,7 +135,7 @@ def _hook_method(func, name):
     replace_name = f"replace_{name}"
 
     @functools.wraps(func)
-    def wrapper(self, *args, **kwargs):
+    def wrapper(self: Hookable, *args: Any, **kwargs: Any) -> Any:
         hooks = getattr(self, "_hooks", None) or {}
         has_hooks = before_name in hooks or after_name in hooks or replace_name in hooks
         if not has_hooks or _hooked_implementation(type(self), name) is not wrapper:
@@ -132,10 +143,12 @@ def _hook_method(func, name):
 
         self.execute_hook(before_name, *args, **kwargs)
 
-        effective_call = functools.partial(func, self)
+        effective_call: Callable[..., Any] = functools.partial(func, self)
 
-        def chain(hook, prev):
-            def call(*a, **kw):
+        def chain(
+            hook: Callable[..., Any], prev: Callable[..., Any]
+        ) -> Callable[..., Any]:
+            def call(*a: Any, **kw: Any) -> Any:
                 return hook(self, prev, *a, **kw)
 
             return call
@@ -151,7 +164,7 @@ def _hook_method(func, name):
     return wrapper
 
 
-def _hooked_name(method):
+def _hooked_name(method: object) -> str | None:
     """Return the attribute name of a method that runs hooks, or None."""
     func = getattr(method, "__func__", method)
     if not isinstance(func, types.FunctionType):
@@ -159,12 +172,12 @@ def _hooked_name(method):
     return _HOOKED_FUNCTIONS.get(func)
 
 
-def _is_hooked(method):
+def _is_hooked(method: object) -> bool:
     """Tell whether a function or a bound method runs hooks."""
     return _hooked_name(method) is not None
 
 
-def _hooked_implementation(cls, name):
+def _hooked_implementation(cls: type, name: str) -> Callable[..., Any] | None:
     """Return the most derived wrapper of a method in the class hierarchy."""
     for klass in cls.__mro__:
         method = vars(klass).get(name)

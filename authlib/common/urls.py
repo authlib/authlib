@@ -6,6 +6,8 @@ Wrapper functions for URL encoding and decoding.
 
 import re
 import urllib.parse as urlparse
+from collections.abc import Iterable
+from typing import Any
 from urllib.parse import quote as _quote
 from urllib.parse import unquote as _unquote
 from urllib.parse import urlencode as _urlencode
@@ -18,14 +20,14 @@ urlencoded = set(always_safe) | set("=&;:%+~,*@!()/?")
 INVALID_HEX_PATTERN = re.compile(r"%[^0-9A-Fa-f]|%[0-9A-Fa-f][^0-9A-Fa-f]")
 
 
-def url_encode(params):
+def url_encode(params: Iterable[tuple[Any, Any]]) -> str:
     encoded = []
     for k, v in params:
         encoded.append((to_bytes(k), to_bytes(v)))
     return to_unicode(_urlencode(encoded))
 
 
-def url_decode(query):
+def url_decode(query: str) -> list[tuple[str, str]]:
     """Decode a query string in x-www-form-urlencoded format into a sequence
     of two-element tuples.
 
@@ -78,15 +80,21 @@ def url_decode(query):
     return decoded
 
 
-def add_params_to_qs(query, params):
+def add_params_to_qs(
+    query: str, params: dict[str, Any] | Iterable[tuple[str, Any]]
+) -> str:
     """Extend a query with a list of two-tuples."""
     items = params.items() if isinstance(params, dict) else params
-    qs = urlparse.parse_qsl(query, keep_blank_values=True)
+    qs: list[tuple[Any, Any]] = urlparse.parse_qsl(query, keep_blank_values=True)
     qs.extend(items)
     return url_encode(qs)
 
 
-def add_params_to_uri(uri, params, fragment=False):
+def add_params_to_uri(
+    uri: str,
+    params: dict[str, Any] | Iterable[tuple[str, Any]],
+    fragment: bool = False,
+) -> str:
     """Add a list of two-tuples to the uri query components."""
     sch, net, path, par, query, fra = urlparse.urlparse(uri)
     if fragment:
@@ -96,19 +104,19 @@ def add_params_to_uri(uri, params, fragment=False):
     return urlparse.urlunparse((sch, net, path, par, query, fra))
 
 
-def quote(s, safe=b"/"):
+def quote(s: str | bytes, safe: str | bytes = b"/") -> str:
     return to_unicode(_quote(to_bytes(s), safe))
 
 
-def unquote(s):
+def unquote(s: str) -> str:
     return to_unicode(_unquote(s))
 
 
-def quote_url(s):
+def quote_url(s: str | bytes) -> str:
     return quote(s, b"~@#$&()*!+=:;,.?/'")
 
 
-def extract_params(raw):
+def extract_params(raw: object) -> list[tuple[str, str]] | None:
     """Extract parameters and return them as a list of 2-tuples.
 
     Will successfully extract parameters from urlencoded query strings,
@@ -136,7 +144,9 @@ def extract_params(raw):
         return None
 
 
-def is_valid_url(url: str, fragments_allowed=True, host_required=True):
+def is_valid_url(
+    url: str, fragments_allowed: bool = True, host_required: bool = True
+) -> bool:
     """Check that the URL is absolute and has no userinfo component.
 
     :param url: The URL to check.
