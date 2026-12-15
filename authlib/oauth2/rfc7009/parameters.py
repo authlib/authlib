@@ -1,7 +1,14 @@
+from collections.abc import MutableMapping
+
 from authlib.common.urls import add_params_to_qs
 
 
-def prepare_revoke_token_request(token, token_type_hint=None, body=None, headers=None):
+def prepare_revoke_token_request(
+    token: str,
+    token_type_hint: str | None = None,
+    body: str | None = None,
+    headers: MutableMapping[str, str] | None = None,
+) -> tuple[str, MutableMapping[str, str]]:
     """Construct request body and headers for revocation endpoint.
 
     :param token: access_token or refresh_token string.

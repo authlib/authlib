@@ -1,12 +1,22 @@
+from collections.abc import Callable
+from typing import Any
+from typing import Generic
+
 from authlib.deprecate import call_with_accepted_arguments
 from authlib.deprecate import deprecate_missing_arguments
 
+from ..rfc6749._typevars import ClientT
+from ..rfc6749._typevars import UserT
 from ..rfc6749.errors import InvalidScopeError
+from ..rfc6749.models import ClientMixin
+from ..rfc6749.requests import OAuth2Request
 from ..rfc6749.util import list_to_scope
 from ..rfc6749.util import scope_to_list
 
+_ExpiresGenerator = Callable[[Any, str], int] | int
 
-class BearerTokenGenerator:
+
+class BearerTokenGenerator(Generic[ClientT, UserT]):
     """Bearer token generator which can create the payload for token response
     by OAuth 2 server. A typical token response would be:
 
@@ -36,9 +46,9 @@ class BearerTokenGenerator:
     """
 
     #: default expires_in value
-    DEFAULT_EXPIRES_IN = 3600
+    DEFAULT_EXPIRES_IN: int = 3600
     #: default expires_in value differentiate by grant_type
-    GRANT_TYPES_EXPIRES_IN = {
+    GRANT_TYPES_EXPIRES_IN: dict[str, int] = {
         "authorization_code": 864000,
         "implicit": 3600,
         "password": 864000,
@@ -47,9 +57,9 @@ class BearerTokenGenerator:
 
     def __init__(
         self,
-        access_token_generator,
-        refresh_token_generator=None,
-        expires_generator=None,
+        access_token_generator: Callable[..., str],
+        refresh_token_generator: Callable[..., str] | None = None,
+        expires_generator: _ExpiresGenerator | None = None,
     ):
         self.access_token_generator = access_token_generator
         self.refresh_token_generator = refresh_token_generator
@@ -62,7 +72,7 @@ class BearerTokenGenerator:
         )
         deprecate_missing_arguments("method", self.generate, ["request"])
 
-    def _get_expires_in(self, client, grant_type):
+    def _get_expires_in(self, client: ClientT, grant_type: str) -> int:
         if self.expires_generator is None:
             expires_in = self.GRANT_TYPES_EXPIRES_IN.get(
                 grant_type, self.DEFAULT_EXPIRES_IN
@@ -76,7 +86,7 @@ class BearerTokenGenerator:
         return expires_in
 
     @staticmethod
-    def get_allowed_scope(client, scope):
+    def get_allowed_scope(client: ClientMixin, scope: str | None) -> str | None:
         """Remove the scopes that the client may not use.
 
         The scopes that ``client.get_allowed_scope()`` does not return are
@@ -105,14 +115,14 @@ class BearerTokenGenerator:
 
     def generate(
         self,
-        grant_type,
-        client,
-        user=None,
-        scope=None,
-        expires_in=None,
-        include_refresh_token=True,
-        request=None,
-    ):
+        grant_type: str,
+        client: ClientT,
+        user: UserT | None = None,
+        scope: str | None = None,
+        expires_in: int | None = None,
+        include_refresh_token: bool = True,
+        request: OAuth2Request[ClientT, UserT] | None = None,
+    ) -> dict[str, Any]:
         """Generate a bearer token for OAuth 2.0 authorization token endpoint.
 
         :param client: the client that making the request.
@@ -138,7 +148,7 @@ class BearerTokenGenerator:
             expires_in=expires_in,
             request=request,
         )
-        token = {
+        token: dict[str, Any] = {
             "token_type": "Bearer",
             "access_token": access_token,
         }
@@ -160,14 +170,14 @@ class BearerTokenGenerator:
 
     def __call__(
         self,
-        grant_type,
-        client,
-        user=None,
-        scope=None,
-        expires_in=None,
-        include_refresh_token=True,
-        request=None,
-    ):
+        grant_type: str,
+        client: ClientT,
+        user: UserT | None = None,
+        scope: str | None = None,
+        expires_in: int | None = None,
+        include_refresh_token: bool = True,
+        request: OAuth2Request[ClientT, UserT] | None = None,
+    ) -> dict[str, Any]:
         """Generate a bearer token. See :meth:`generate`."""
         return call_with_accepted_arguments(
             self.generate,

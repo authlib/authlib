@@ -4,15 +4,20 @@
 Validate Bearer Token for in request, scope and token.
 """
 
+from collections.abc import Collection
+from typing import Generic
+
 from ..rfc6749 import TokenValidator
+from ..rfc6749._typevars import TokenT
+from ..rfc6749.resource_protector import _ResourceRequest
 from .errors import InsufficientScopeError
 from .errors import InvalidTokenError
 
 
-class BearerTokenValidator(TokenValidator):
-    TOKEN_TYPE = "bearer"
+class BearerTokenValidator(TokenValidator[TokenT], Generic[TokenT]):
+    TOKEN_TYPE: str = "bearer"
 
-    def authenticate_token(self, token_string):
+    def authenticate_token(self, token_string: str) -> TokenT | None:
         """A method to query token from database with the given token string.
         Developers MUST re-implement this method. For instance::
 
@@ -24,7 +29,12 @@ class BearerTokenValidator(TokenValidator):
         """
         raise NotImplementedError()
 
-    def validate_token(self, token, scopes, request):
+    def validate_token(
+        self,
+        token: TokenT | None,
+        scopes: Collection[str] | None,
+        request: _ResourceRequest,
+    ) -> None:
         """Check if token is active and matches the requested scopes."""
         if not token:
             raise InvalidTokenError(

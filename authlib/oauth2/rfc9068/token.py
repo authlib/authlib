@@ -1,5 +1,11 @@
 import inspect
 import time
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+from typing import Any
+from typing import Generic
+from typing import Protocol
+from typing import cast
 
 from joserfc import jwt
 
@@ -9,12 +15,25 @@ from authlib.common.security import generate_token
 from authlib.deprecate import accepts_argument
 from authlib.deprecate import deprecate
 from authlib.deprecate import overrides
+from authlib.oauth2.rfc6749._typevars import ClientT
+from authlib.oauth2.rfc6749._typevars import UserT
 from authlib.oauth2.rfc6749.keys import ServerKeysMixin
+from authlib.oauth2.rfc6749.requests import OAuth2Request
 from authlib.oauth2.rfc6749.util import list_to_scope
 from authlib.oauth2.rfc6750.token import BearerTokenGenerator
+from authlib.oauth2.rfc6750.token import _ExpiresGenerator
+
+if TYPE_CHECKING:
+    from authlib.oauth2.rfc6749.authorization_server import AuthorizationServer
 
 
-class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
+class _UserWithID(Protocol):
+    def get_user_id(self) -> object: ...
+
+
+class JWTBearerTokenGenerator(
+    ServerKeysMixin, BearerTokenGenerator[ClientT, UserT], Generic[ClientT, UserT]
+):
     r"""A JWT formatted access token generator.
 
     :param issuer: The issuer identifier. Will appear in the JWT ``iss`` claim.
@@ -49,11 +68,11 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
 
     def __init__(
         self,
-        issuer,
-        alg="RS256",
-        refresh_token_generator=None,
-        expires_generator=None,
-        server=None,
+        issuer: str,
+        alg: str = "RS256",
+        refresh_token_generator: Callable[..., str] | None = None,
+        expires_generator: _ExpiresGenerator | None = None,
+        server: "AuthorizationServer[ClientT, UserT] | None" = None,
     ):
         super().__init__(
             self.access_token_generator, refresh_token_generator, expires_generator
@@ -62,9 +81,9 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         self.alg = alg
         self.server = server
         self._client_id_audience_warned = False
-        self._hooks_warned = set()
+        self._hooks_warned: set[str] = set()
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if overrides(cls, "get_jwks", JWTBearerTokenGenerator):
             deprecate(
@@ -74,14 +93,21 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
                 version="1.11",
             )
 
-    def get_jwks(self):
+    def get_jwks(self) -> Any:
         """Deprecated: implement
         :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks` instead,
         or override :meth:`resolve_jwks`. This method will be removed in 1.11.
         """
         raise NotImplementedError()
 
-    def get_extra_claims(self, client, grant_type, user, scope, request=None):
+    def get_extra_claims(
+        self,
+        client: ClientT,
+        grant_type: str,
+        user: UserT | None,
+        scope: str | None,
+        request: OAuth2Request[ClientT, UserT] | None = None,
+    ) -> dict[str, Any]:
         """Return extra claims to add in the JWT access token. Developers MAY
         re-implement this method to add identity claims like the ones in
         :ref:`specs/oidc` ID Token, or any other arbitrary claims::
@@ -97,7 +123,13 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         """
         return {}
 
-    def get_audiences(self, client, user, scope, request=None) -> str | list[str]:
+    def get_audiences(
+        self,
+        client: ClientT,
+        user: UserT | None,
+        scope: str | None,
+        request: OAuth2Request[ClientT, UserT] | None = None,
+    ) -> str | list[str]:
         """Return the identifier of the resource, or the list of identifiers,
         that receives the token. Developers MUST re-implement this method. The
         result can depend on the client, the user, the scope or the request::
@@ -126,7 +158,7 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
 
         return client.get_client_id()
 
-    def get_acr(self, request) -> str | None:
+    def get_acr(self, request: OAuth2Request[ClientT, UserT] | None) -> str | None:
         """Authentication Context Class Reference.
         Return a case sensitive string that tells the class of authentication
         that the user performed. The token audience may refuse some resources
@@ -147,7 +179,9 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         """
         return None
 
-    def get_auth_time(self, request) -> int | None:
+    def get_auth_time(
+        self, request: OAuth2Request[ClientT, UserT] | None
+    ) -> int | None:
         """User authentication time.
         Return the time when the user authenticated, as a number of seconds
         since 1970-01-01T00:00:00Z UTC. Developers MAY re-implement this method.
@@ -178,7 +212,9 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         """
         return None
 
-    def get_amr(self, request) -> list[str] | None:
+    def get_amr(
+        self, request: OAuth2Request[ClientT, UserT] | None
+    ) -> list[str] | None:
         """Authentication Methods References.
         Return the list of case sensitive strings that tell which
         authentication methods the user used, as defined by :ref:`specs/oidc`.
@@ -194,7 +230,14 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         """
         return None
 
-    def get_jti(self, client, grant_type, user, scope, request=None) -> str:
+    def get_jti(
+        self,
+        client: ClientT,
+        grant_type: str,
+        user: UserT | None,
+        scope: str | None,
+        request: OAuth2Request[ClientT, UserT] | None = None,
+    ) -> str:
         """JWT ID.
         Create an unique identifier for the token. Developers MAY re-implement
         this method::
@@ -211,8 +254,14 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         return generate_token(16)
 
     def access_token_generator(
-        self, client, grant_type, user, scope, expires_in=None, request=None
-    ):
+        self,
+        client: ClientT,
+        grant_type: str,
+        user: UserT | None,
+        scope: str | None,
+        expires_in: int | None = None,
+        request: OAuth2Request[ClientT, UserT] | None = None,
+    ) -> str:
         """Generate a JWT access token.
 
         :param client: the client that makes the request.
@@ -227,7 +276,7 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
             expires_in = self._get_expires_in(client, grant_type)
 
         now = int(time.time())
-        token_data = {
+        token_data: dict[str, Any] = {
             "iss": self.issuer,
             "exp": now + expires_in,
             "client_id": client.get_client_id(),
@@ -249,7 +298,7 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         # correspond to the subject identifier of the resource owner.
 
         if user:
-            token_data["sub"] = str(user.get_user_id())
+            token_data["sub"] = str(cast(_UserWithID, user).get_user_id())
 
         # In cases of access tokens obtained through grants where no resource owner is
         # involved, such as the client credentials grant, the value of 'sub' SHOULD
@@ -333,7 +382,12 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         )
         return access_token
 
-    def _call_user_hook(self, hook, user, request):
+    def _call_user_hook(
+        self,
+        hook: str,
+        user: UserT | None,
+        request: OAuth2Request[ClientT, UserT] | None,
+    ) -> Any:
         """Call a hook with the request. A hook whose first parameter is not
         ``request`` gets the user, with a deprecation warning."""
         method = getattr(self, hook)
@@ -347,7 +401,9 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         )
         return method(user)
 
-    def _call_hook(self, hook, *args, request):
+    def _call_hook(
+        self, hook: str, *args: Any, request: OAuth2Request[ClientT, UserT] | None
+    ) -> Any:
         """Call a hook with the request as a keyword argument. A hook without a
         ``request`` parameter is called without it, with a deprecation
         warning."""
@@ -361,7 +417,7 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         )
         return method(*args)
 
-    def _warn_hook(self, hook, message):
+    def _warn_hook(self, hook: str, message: str) -> None:
         """Warn once per hook that its signature is deprecated."""
         if hook in self._hooks_warned:
             return
@@ -370,7 +426,7 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         deprecate(f"'{type(self).__name__}.{hook}' {message}", stacklevel=5)
 
 
-def _takes_request(method):
+def _takes_request(method: Callable[..., Any]) -> bool:
     """Tell whether the first parameter of a method is ``request``."""
     try:
         parameters = list(inspect.signature(method).parameters.values())

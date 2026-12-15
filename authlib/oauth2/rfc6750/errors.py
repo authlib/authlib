@@ -11,6 +11,8 @@ in the response.
 :copyright: (c) 2017 by Hsiaoming Yang.
 """
 
+from typing import Any
+
 from ..base import OAuth2Error
 from ..base import invalid_error_characters
 from ..base import quoted_string
@@ -24,18 +26,18 @@ class _BearerError(OAuth2Error):
 
     def __init__(
         self,
-        description=None,
-        uri=None,
-        status_code=None,
-        state=None,
-        realm=None,
-        extra_attributes=None,
+        description: str | None = None,
+        uri: str | None = None,
+        status_code: int | None = None,
+        state: str | None = None,
+        realm: str | None = None,
+        extra_attributes: dict[str, Any] | None = None,
     ):
         super().__init__(description, uri, status_code, state)
         self.realm = realm
         self.extra_attributes = extra_attributes or {}
 
-    def get_headers(self):
+    def get_headers(self) -> list[tuple[str, str]]:
         """If the protected resource request does not include authentication
         credentials or does not contain an access token that enables access
         to the protected resource, the resource server MUST include the HTTP

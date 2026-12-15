@@ -163,3 +163,9 @@ class JsonRequest:
         self.method = method
         self.uri = uri
         self.headers: Headers = headers or {}
+
+    if TYPE_CHECKING:
+
+        @property
+        def form(self) -> Mapping[str, str]:
+            """The form-encoded body. Framework integrations may provide it."""

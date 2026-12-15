@@ -589,7 +589,10 @@ class OAuth2Client:
             body = ""
 
         body, headers = prepare_revoke_token_request(
-            token, token_type_hint, body, headers
+            token,
+            token_type_hint,
+            body,
+            headers,
         )
 
         for compliance_hook in self.compliance_hook[hook]:

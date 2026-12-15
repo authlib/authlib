@@ -1,8 +1,10 @@
+from collections.abc import MutableMapping
+
 from authlib.common.urls import add_params_to_qs
 from authlib.common.urls import add_params_to_uri
 
 
-def add_to_uri(token, uri):
+def add_to_uri(token: str, uri: str) -> str:
     """Add a Bearer Token to the request URI.
     Not recommended, use only if client can't use authorization header or body.
 
@@ -11,7 +13,9 @@ def add_to_uri(token, uri):
     return add_params_to_uri(uri, [("access_token", token)])
 
 
-def add_to_headers(token, headers=None):
+def add_to_headers(
+    token: str, headers: MutableMapping[str, str] | None = None
+) -> MutableMapping[str, str]:
     """Add a Bearer Token to the request URI.
     Recommended method of passing bearer tokens.
 
@@ -22,7 +26,7 @@ def add_to_headers(token, headers=None):
     return headers
 
 
-def add_to_body(token, body=None):
+def add_to_body(token: str, body: str | None = None) -> str:
     """Add a Bearer Token to the request body.
 
     access_token=h480djs93hd8
@@ -32,7 +36,13 @@ def add_to_body(token, body=None):
     return add_params_to_qs(body, [("access_token", token)])
 
 
-def add_bearer_token(token, uri, headers, body, placement="header"):
+def add_bearer_token(
+    token: str,
+    uri: str,
+    headers: MutableMapping[str, str] | None,
+    body: str | None,
+    placement: str = "header",
+) -> tuple[str, MutableMapping[str, str] | None, str | None]:
     if placement in ("uri", "url", "query"):
         uri = add_to_uri(token, uri)
     elif placement in ("header", "headers"):

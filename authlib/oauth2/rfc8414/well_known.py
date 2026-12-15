@@ -1,7 +1,9 @@
 from authlib.common.urls import urlparse
 
 
-def get_well_known_url(issuer, external=False, suffix="oauth-authorization-server"):
+def get_well_known_url(
+    issuer: str, external: bool = False, suffix: str = "oauth-authorization-server"
+) -> str:
     """Get well-known URI with issuer via :rfc:`8414#section-3.1`.
 
     :param issuer: URL of the issuer
