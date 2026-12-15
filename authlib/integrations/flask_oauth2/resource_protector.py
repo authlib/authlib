@@ -75,6 +75,16 @@ class ResourceProtector(_ResourceProtector):
         g.authlib_server_oauth2_token = token
         return token
 
+    def acquire_request_token(self, request, scopes=None):
+        """Acquire the token of the current Flask request with
+        :meth:`acquire_token`.
+
+        :param request: OAuth2Request instance
+        :param scopes: a list of scope values
+        :return: token object
+        """
+        return self.acquire_token(scopes)
+
     @contextmanager
     def acquire(self, scopes=None):
         """The with statement of ``require_oauth``. Instead of using a

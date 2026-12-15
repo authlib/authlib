@@ -73,7 +73,7 @@ class UserInfoEndpoint:
         return self.server.create_oauth2_request(request)
 
     def __call__(self, request: OAuth2Request):
-        token = self.resource_protector.validate_request(["openid"], request)
+        token = self.resource_protector.acquire_request_token(request, ["openid"])
         client = self.get_token_client(token)
         if client is None:
             raise InvalidTokenError()
