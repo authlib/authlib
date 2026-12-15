@@ -113,9 +113,9 @@ class ResourceProtector(_ResourceProtector):
                 except MissingAuthorizationError as error:
                     if optional:
                         return f(*args, **kwargs)
-                    self.raise_error_response(error)
+                    return self.raise_error_response(error)
                 except OAuth2Error as error:
-                    self.raise_error_response(error)
+                    return self.raise_error_response(error)
                 return f(*args, **kwargs)
 
             return decorated

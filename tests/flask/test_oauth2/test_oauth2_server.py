@@ -7,6 +7,7 @@ from authlib.integrations.flask_oauth2 import current_token
 from authlib.integrations.sqla_oauth2 import create_bearer_token_validator
 
 from .models import Token
+from .models import db
 from .oauth2_server import create_bearer_header
 
 
@@ -206,3 +207,30 @@ def test_authorization_header_without_token(test_client):
     resp = json.loads(rv.data)
     assert "error" not in resp
     assert rv.headers["WWW-Authenticate"] == "Bearer"
+
+
+@pytest.mark.parametrize("headers", [{}, create_bearer_header("invalid")])
+def test_returned_error_response(app, test_client, headers):
+    """When raise_error_response returns a response, the client gets it and
+    the view does not run."""
+
+    class CustomResourceProtector(ResourceProtector):
+        def raise_error_response(self, error):
+            return jsonify(custom=error.error), 401
+
+    require_oauth = CustomResourceProtector()
+    require_oauth.register_token_validator(
+        create_bearer_token_validator(db.session, Token)()
+    )
+    calls = []
+
+    @app.route("/custom-error")
+    @require_oauth("profile")
+    def custom_error():
+        calls.append("view")
+        return jsonify(status="ok")
+
+    rv = test_client.get("/custom-error", headers=headers)
+    assert rv.status_code == 401
+    assert "custom" in rv.json
+    assert not calls
