@@ -132,7 +132,14 @@ mypy-init-return = true
 
 [tool.ruff.lint.per-file-ignores]
 # authlib.jose is deprecated. The other modules are not annotated yet.
-"authlib/integrations/**" = ["ANN"]
+"authlib/integrations/base_client/**" = ["ANN"]
+"authlib/integrations/django_client/**" = ["ANN"]
+"authlib/integrations/django_oauth1/**" = ["ANN"]
+"authlib/integrations/flask_client/**" = ["ANN"]
+"authlib/integrations/flask_oauth1/**" = ["ANN"]
+"authlib/integrations/httpx_client/**" = ["ANN"]
+"authlib/integrations/requests_client/**" = ["ANN"]
+"authlib/integrations/starlette_client/**" = ["ANN"]
 "authlib/jose/**" = ["ANN"]
 "authlib/oauth1/**" = ["ANN"]
 "authlib/oauth2/rfc7521/**" = ["ANN"]

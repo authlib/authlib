@@ -108,7 +108,7 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
 
     def save_token(
         self, token: dict[str, Any], request: OAuth2Request[ClientT, UserT]
-    ) -> None:
+    ) -> object:
         """Define function to save the generated token into database."""
         raise NotImplementedError()
 

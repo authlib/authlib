@@ -139,7 +139,7 @@ class BaseGrant(Hookable, Generic[ClientT, UserT]):
         self.server.send_signal("after_authenticate_client", client=client, grant=self)
         return client
 
-    def save_token(self, token: dict[str, Any]) -> None:
+    def save_token(self, token: dict[str, Any]) -> object:
         """A method to save token into database."""
         return self.server.save_token(token, self.request)
 
