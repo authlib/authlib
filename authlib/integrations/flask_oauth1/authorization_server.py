@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 
 from flask import Response
 from flask import request as flask_req
@@ -28,6 +29,9 @@ class AuthorizationServer(_AuthorizationServer):
     :param token_generator: A function to generate token
     """
 
+    query_client: Callable
+    token_generator: Callable
+
     def __init__(self, app=None, query_client=None, token_generator=None):
         self.app = app
         if query_client is not None:
@@ -50,6 +54,7 @@ class AuthorizationServer(_AuthorizationServer):
     def init_app(self, app, query_client=None, token_generator=None):
         if query_client is not None:
             self.query_client = query_client
+
         if token_generator is not None:
             self.token_generator = token_generator
         elif not hasattr(self, "token_generator"):

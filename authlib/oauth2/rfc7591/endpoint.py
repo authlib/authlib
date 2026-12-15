@@ -11,6 +11,7 @@ from authlib.common.security import generate_token
 from authlib.deprecate import accepts_argument
 from authlib.deprecate import deprecate_missing_arguments
 
+from ..rfc6749 import AuthorizationServer
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import JsonResponse
 from ..rfc6749 import MissingAuthorizationError
@@ -36,7 +37,10 @@ class ClientRegistrationEndpoint:
     #: ``iat`` claims of a software statement.
     software_statement_leeway = 60
 
-    def __init__(self, server=None, claims_classes=None):
+    #: The authorization server, set when the endpoint is registered.
+    server: AuthorizationServer
+
+    def __init__(self, server: AuthorizationServer | None = None, claims_classes=None):
         if server is not None:
             self.server = server
 

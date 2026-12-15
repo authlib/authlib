@@ -3,6 +3,8 @@
 https://openid.net/specs/openid-connect-backchannel-1_0.html
 """
 
+from typing import cast
+
 from authlib._joserfc_helpers import import_any_key
 from authlib.deprecate import deprecate
 from authlib.deprecate import overrides
@@ -269,7 +271,7 @@ class BackchannelLogoutSender(
         # Logout Tokens."
         alg = super().get_client_algorithm(client)
         if alg is None or alg == "none":
-            return self.DEFAULT_ALGORITHM
+            return cast(str, self.DEFAULT_ALGORITHM)
 
         return alg
 

@@ -24,6 +24,7 @@ from joserfc import jwk
 from joserfc import jws
 from joserfc import jwt
 from joserfc.errors import JoseError
+from joserfc.jwt import ClaimsOption
 from joserfc.util import to_bytes
 
 from authlib._joserfc_helpers import import_any_key
@@ -76,7 +77,7 @@ class IDJAGGrant(BaseGrant, TokenEndpointMixin):
     REQUIRED_TYP = "oauth-id-jag+jwt"
 
     #: Essential claims required by the ID-JAG draft.
-    CLAIMS_OPTIONS = {
+    CLAIMS_OPTIONS: dict[str, ClaimsOption] = {
         "iss": {"essential": True},
         "sub": {"essential": True},
         "aud": {"essential": True},
@@ -194,7 +195,7 @@ class IDJAGGrant(BaseGrant, TokenEndpointMixin):
             raise InvalidRequestError("Missing 'assertion' in request")
 
         claims = self._process_assertion_claims(assertion)
-        self.request.id_jag_claims = claims
+        self.request.id_jag_claims = claims  # ty: ignore[missing-attribute]
 
         client_id_claim = claims["client_id"]
         if client.get_client_id() != client_id_claim:
@@ -225,7 +226,7 @@ class IDJAGGrant(BaseGrant, TokenEndpointMixin):
 
         scopes = scope_to_list(self.request.scope) or []
         if self._legacy_check_id_jag_permission:
-            allowed = self.check_id_jag_permission(client, user, scopes)
+            allowed = self.check_id_jag_permission(client, user, scopes)  # ty: ignore[missing-argument]
         else:
             allowed = self.check_id_jag_permission(client, user, scopes, claims)
 

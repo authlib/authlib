@@ -48,7 +48,7 @@ class DjangoOAuth2Payload(OAuth2Payload):
 class DjangoOAuth2Request(OAuth2Request):
     def __init__(self, request: HttpRequest):
         super().__init__(
-            method=request.method,
+            method=request.method,  # ty: ignore[invalid-argument-type]
             uri=request.build_absolute_uri(),
             headers=request.headers,
         )

@@ -1,5 +1,6 @@
 from joserfc.errors import JoseError
 
+from ..rfc6749 import AuthorizationServer
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import JsonResponse
 from ..rfc6749 import MissingAuthorizationError
@@ -15,7 +16,10 @@ from ..rfc7591.endpoint import _needs_client_secret
 class ClientConfigurationEndpoint:
     ENDPOINT_NAME = "client_configuration"
 
-    def __init__(self, server=None, claims_classes=None):
+    #: The authorization server, set when the endpoint is registered.
+    server: AuthorizationServer
+
+    def __init__(self, server: AuthorizationServer | None = None, claims_classes=None):
         if server is not None:
             self.server = server
 

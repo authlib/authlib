@@ -74,6 +74,12 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
     CLIENT_ALGORITHM_METADATA = "userinfo_signed_response_alg"
     DEFAULT_ALGORITHM = None
 
+    #: The authorization server, set when the endpoint is registered.
+    server: AuthorizationServer
+
+    #: The resource protector that checks the access token.
+    resource_protector: ResourceProtector
+
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         if overrides(cls, "resolve_private_key", UserInfoEndpoint):

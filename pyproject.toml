@@ -60,6 +60,7 @@ dev = [
     "scriv[toml]>=1.8.0",
     "sybil>=10.1",
     "tox-uv >= 1.16.0",
+    "ty>=1.4.0",
 ]
 
 clients = [
@@ -128,6 +129,19 @@ force-single-line = true
 
 [tool.ruff.format]
 docstring-code-format = true
+
+[tool.ty.src]
+include = ["authlib"]
+# authlib.jose is deprecated. The client integrations are not checked yet.
+exclude = [
+    "authlib/jose",
+    "authlib/integrations/base_client",
+    "authlib/integrations/django_client",
+    "authlib/integrations/flask_client",
+    "authlib/integrations/httpx_client",
+    "authlib/integrations/requests_client",
+    "authlib/integrations/starlette_client",
+]
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"

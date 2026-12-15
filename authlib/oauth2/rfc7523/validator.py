@@ -3,6 +3,7 @@ import time
 
 from joserfc import jwt
 from joserfc.errors import JoseError
+from joserfc.jwt import ClaimsOption
 
 from authlib._joserfc_helpers import import_any_key
 from authlib.deprecate import deprecate
@@ -66,7 +67,7 @@ class JWTBearerTokenValidator(BearerTokenValidator):
         super().__init__(realm, **extra_attributes)
         self.public_key = import_any_key(public_key)
         self.leeway = leeway
-        claims_options = {
+        claims_options: dict[str, ClaimsOption] = {
             "exp": {"essential": True},
             "client_id": {"essential": True},
             "grant_type": {"essential": True},

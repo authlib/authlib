@@ -2,20 +2,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
-from typing import TypedDict
 
 from joserfc.errors import InvalidClaimError
 from joserfc.jwt import BaseClaimsRegistry
 from joserfc.jwt import Claims
+from joserfc.jwt import ClaimsOption as _ClaimsOption
 from joserfc.jwt import JWTClaimsRegistry
 from joserfc.registry import Header
 
 
-class ClaimsOption(TypedDict, total=False):
-    essential: bool
-    allow_blank: bool | None
-    value: str | int | bool
-    values: list[str | int | bool] | list[str] | list[int] | list[bool]
+class ClaimsOption(_ClaimsOption, total=False):
     validate: Callable[[BaseClaims, Any], bool]
 
 
@@ -46,12 +42,12 @@ class BaseClaims(dict):
         claims: Claims,
         header: Header,
         options: dict[str, ClaimsOption] | None = None,
-        params: dict[str, Any] = None,
+        params: dict[str, Any] | None = None,
     ):
         super().__init__(claims)
         self._validate_hooks = {}
         self.header = header
-        self.options = {key: dict(option) for key, option in (options or {}).items()}
+        self.options = {key: option.copy() for key, option in (options or {}).items()}
         self._extract_validate_hooks(self.options)
         self.params = params or {}
 

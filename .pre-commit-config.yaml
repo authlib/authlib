@@ -32,3 +32,12 @@ repos:
     rev: v1.33.1
     hooks:
       - id: zizmor
+  - repo: local
+    hooks:
+      - id: ty
+        name: ty
+        entry: uv run --all-groups ty check
+        language: system
+        types: [python]
+        pass_filenames: false
+        stages: [pre-commit]

@@ -1,0 +1,19 @@
+Changed
+~~~~~~~
+
+- ``OAuth2Request.payload``, ``JsonRequest.payload``, the ``server`` of the
+  endpoints and ``UserInfoEndpoint.resource_protector`` are no longer set to
+  ``None`` before they get a value. Reading them earlier raises
+  ``AttributeError``. The same goes for the callbacks of the Flask
+  ``AuthorizationServer`` and ``ResourceProtector`` before ``init_app``.
+- The parameters of ``handle_response`` in the Flask and Django authorization
+  servers are named ``status``, ``body`` and ``headers``, like in the base
+  class. The parameters of ``query_token`` in the Django and SQLAlchemy
+  revocation endpoints are named ``token_string`` and ``token_type_hint``.
+- OAuth 1 ``RSA-SHA1`` raises ``ValueError`` when the key is not an RSA key.
+
+Fixed
+~~~~~
+
+- ``JWTAccessTokenClaims.validate`` accepts ``now`` and ``leeway`` as
+  positional arguments, like ``JWTClaims.validate``.

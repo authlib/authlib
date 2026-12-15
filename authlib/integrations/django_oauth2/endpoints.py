@@ -24,7 +24,7 @@ class RevocationEndpoint(_RevocationEndpoint):
 
     def query_token(self, token_string, token_type_hint):
         """Query requested token from database."""
-        token_model = self.server.token_model
+        token_model = self.server.token_model  # ty: ignore[missing-attribute]
         if token_type_hint == "access_token":
             rv = _query_access_token(token_model, token_string)
         elif token_type_hint == "refresh_token":

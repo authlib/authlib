@@ -1,6 +1,9 @@
-from collections import defaultdict
+from typing import Any
 
 from .errors import InsecureTransportError
+from .models import AuthorizationCodeMixin
+from .models import ClientMixin
+from .models import TokenMixin
 from .util import normalize_response_type
 
 
@@ -10,7 +13,7 @@ class OAuth2Payload:
         raise NotImplementedError()
 
     @property
-    def datalist(self) -> defaultdict[str, list]:
+    def datalist(self) -> dict[str, list]:
         raise NotImplementedError()
 
     @property
@@ -55,11 +58,14 @@ class BasicOAuth2Payload(OAuth2Payload):
         return self._data
 
     @property
-    def datalist(self) -> defaultdict[str, list]:
+    def datalist(self) -> dict[str, list]:
         return self._datalist
 
 
 class OAuth2Request:
+    #: The request parameters. Each framework integration sets it.
+    payload: OAuth2Payload
+
     def __init__(self, method: str, uri: str, *, headers=None):
         InsecureTransportError.check(uri)
         #: HTTP method
@@ -75,14 +81,14 @@ class OAuth2Request:
         self._request_time = None
         self._request_time_loader = None
 
-        self.client = None
-        self.auth_method = None
-        self.user = None
-        self.authorization_code = None
-        self.refresh_token = None
+        self.client: ClientMixin | None = None
+        self.auth_method: str | None = None
+        self.user: Any = None
+        self.authorization_code: AuthorizationCodeMixin | None = None
+        self.refresh_token: TokenMixin | None = None
         #: The registered token format of the token sent to a token endpoint
-        self.token_format = None
-        self.credential = None
+        self.token_format: str | None = None
+        self.credential: Any = None
         self._scope = None
 
     @property
@@ -127,12 +133,10 @@ class JsonPayload:
 
 
 class JsonRequest:
+    #: The JSON body. Each framework integration sets it.
+    payload: JsonPayload
+
     def __init__(self, method, uri, headers=None):
         self.method = method
         self.uri = uri
         self.headers = headers or {}
-        #: The client of the request, once the endpoint has authenticated it.
-        self.client = None
-        #: The token that authenticated the request, such as an initial or
-        #: registration access token.
-        self.credential = None

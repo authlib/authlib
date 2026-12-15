@@ -8,6 +8,7 @@ per `Section 3.1`_.
 """
 
 import logging
+from typing import cast
 
 from joserfc import jwt
 
@@ -110,7 +111,9 @@ class OpenIDToken(LegacyMixin):
         if request.authorization_code:
             claims.pop("auth_time", None)
             claims.update(
-                self.get_authorization_code_claims(request.authorization_code)
+                self.get_authorization_code_claims(
+                    cast(AuthorizationCodeMixin, request.authorization_code)
+                )
             )
             get_claims_request = getattr(
                 request.authorization_code, "get_claims_request", None
@@ -137,7 +140,7 @@ class OpenIDToken(LegacyMixin):
             private_key = self._get_id_token_signing_key(request.client, alg)
             add_key_id(header, private_key)
 
-        return jwt.encode(header, claims, private_key, [alg])
+        return jwt.encode(header, claims, private_key, [alg])  # ty: ignore[invalid-argument-type]
 
     def process_token(self, grant, response):
         if isinstance(response, OAuth2Response):

@@ -1,3 +1,6 @@
+from typing import Any
+
+
 class SessionIDClaimMixin:
     """Add the ``sid`` claim to the ID tokens. Use it with
     :class:`~authlib.oidc.core.grants.OpenIDCode`,
@@ -23,12 +26,15 @@ class SessionIDClaimMixin:
     ``sid``.
     """
 
+    # Set by the grant this mixin is combined with.
+    authorization_session: Any
+
     def get_authorization_code_claims(self, authorization_code):
         """Add the ``sid`` of the authorization code to the claims.
 
         :param authorization_code: The authorization code.
         """
-        claims = super().get_authorization_code_claims(authorization_code)
+        claims = super().get_authorization_code_claims(authorization_code)  # ty: ignore[missing-attribute]
         # Per OpenID Connect Back-Channel Logout 1.0 §2.1, when
         # backchannel_logout_session_supported is true, the sid Claim is also
         # included in ID Tokens issued by the OP.
@@ -42,7 +48,7 @@ class SessionIDClaimMixin:
 
         :param request: The authorization request.
         """
-        claims = super().get_authorization_request_claims(request)
+        claims = super().get_authorization_request_claims(request)  # ty: ignore[missing-attribute]
         session = self.authorization_session
         # Per OpenID Connect Back-Channel Logout 1.0 §2.1, when
         # backchannel_logout_session_supported is true, the sid Claim is also

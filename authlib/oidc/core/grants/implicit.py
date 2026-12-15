@@ -285,8 +285,8 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
             ),
         )
         claims = {**user_info, **claims}
-        private_key = self._get_id_token_signing_key(client, alg)
-        header = add_key_id(self.get_encode_header(client), private_key)
-        id_token = jwt.encode(header, claims, private_key, [alg])
+        private_key = self._get_id_token_signing_key(self.request.client, alg)
+        header = add_key_id(self.get_encode_header(self.request.client), private_key)
+        id_token = jwt.encode(header, claims, private_key, [alg])  # ty: ignore[invalid-argument-type]
         token["id_token"] = id_token
         return token

@@ -365,7 +365,7 @@ def generate_id_token(
     else:
         private_key = import_any_key(key)
 
-    return jwt.encode(header, payload, private_key, [alg])
+    return jwt.encode(header, payload, private_key, [alg])  # ty: ignore[invalid-argument-type]
 
 
 def create_response_mode_response(redirect_uri, params, response_mode):

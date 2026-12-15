@@ -1,5 +1,6 @@
 import hashlib
 import json
+from typing import TYPE_CHECKING
 
 from authlib.common.hooks import Hookable
 from authlib.consts import default_json_headers
@@ -11,6 +12,10 @@ from ..errors import InvalidRequestError
 from ..errors import InvalidScopeError
 from ..requests import OAuth2Request
 from ..util import normalize_response_type
+
+if TYPE_CHECKING:
+    from ..authorization_server import AuthorizationServer
+    from ..models import AuthorizationSessionMixin
 
 _UNSET = object()
 
@@ -28,15 +33,15 @@ class BaseGrant(Hookable):
     # https://tools.ietf.org/html/rfc4627
     TOKEN_RESPONSE_HEADER = default_json_headers
 
-    def __init__(self, request: OAuth2Request, server):
+    def __init__(self, request: OAuth2Request, server: "AuthorizationServer"):
         super().__init__()
         #: The interactions the user must go through before the
         #: authorization response, in order, such as ``"login"`` or
         #: ``"consent"``. Extensions add theirs while the request is validated.
-        self.interactions = []
+        self.interactions: list[str] = []
         #: The :class:`~authlib.oauth2.rfc6749.AuthorizationSessionMixin`
         #: passed to ``get_consent_grant``, or ``None``.
-        self.authorization_session = None
+        self.authorization_session: AuthorizationSessionMixin | None = None
         #: Whether the request must be done without any user interaction,
         #: such as with the OpenID Connect ``prompt=none``. Its errors are
         #: then redirected even if the user is not logged in.
@@ -132,6 +137,7 @@ class BaseGrant(Hookable):
         returns ``None``, the request is rejected with
         :class:`InvalidScopeError`.
         """
+        assert self.request.client is not None
         allowed = self.request.client.get_allowed_scope(scope)
         if allowed is None:
             raise InvalidScopeError()
@@ -139,6 +145,10 @@ class BaseGrant(Hookable):
 
 
 class TokenEndpointMixin(Hookable):
+    # Set by BaseGrant, which is always combined with this mixin.
+    request: OAuth2Request
+    server: "AuthorizationServer"
+
     #: Allowed HTTP methods of this token endpoint
     TOKEN_ENDPOINT_HTTP_METHODS = ["POST"]
 
@@ -182,6 +192,19 @@ class AuthorizationEndpointMixin(Hookable):
     }
 
     _extension_authorization_parameters = {}
+
+    # Set by BaseGrant, which is always combined with this mixin.
+    request: OAuth2Request
+    server: "AuthorizationServer"
+    interactions: list[str]
+    silent: bool
+    authorization_session: "AuthorizationSessionMixin | None"
+
+    if TYPE_CHECKING:
+
+        def validate_requested_scope(self): ...
+
+        def resolve_scope(self, scope): ...
 
     @property
     def authorization_parameters(self):

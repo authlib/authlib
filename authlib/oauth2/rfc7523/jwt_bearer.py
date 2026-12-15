@@ -4,6 +4,7 @@ from joserfc import jwk
 from joserfc import jws
 from joserfc import jwt
 from joserfc.errors import JoseError
+from joserfc.jwt import ClaimsOption
 from joserfc.util import to_bytes
 
 from authlib._joserfc_helpers import import_any_key
@@ -38,7 +39,7 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
 
     #: Options for verifying JWT payload claims. Developers MAY
     #: overwrite this constant to create a more strict options.
-    CLAIMS_OPTIONS = {
+    CLAIMS_OPTIONS: dict[str, ClaimsOption] = {
         "iss": {"essential": True},
         "aud": {"essential": True},
         "exp": {"essential": True},

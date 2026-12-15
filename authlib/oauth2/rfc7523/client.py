@@ -6,6 +6,7 @@ from joserfc import jwk
 from joserfc import jws
 from joserfc import jwt
 from joserfc.errors import JoseError
+from joserfc.jwt import ClaimsOption
 from joserfc.util import to_bytes
 
 from authlib._joserfc_helpers import import_any_key
@@ -103,7 +104,7 @@ class JWTBearerClientAssertion(ClientKeysMixin):
             )
 
         # iss and sub MUST be the client_id
-        options = {
+        options: dict[str, ClaimsOption] = {
             "iss": {"essential": True},
             "sub": {"essential": True},
             "aud": {"essential": True, "values": audiences},

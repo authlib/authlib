@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from flask import Response
 from flask import json
 from flask import request as flask_req
@@ -48,6 +50,9 @@ class AuthorizationServer(_AuthorizationServer):
 
         server = AuthorizationServer(app, query_client, save_token, resolve_jwks)
     """
+
+    _query_client: Callable
+    _save_token: Callable
 
     def __init__(self, app=None, query_client=None, save_token=None, resolve_jwks=None):
         super().__init__()

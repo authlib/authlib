@@ -1,4 +1,8 @@
 import time
+from typing import Any
+
+from sqlalchemy.orm import Session
+from sqlalchemy.orm import scoped_session
 
 from authlib.oauth2.rfc7009 import RevocationEndpoint
 
@@ -18,6 +22,9 @@ class SQLAlchemyRevocationEndpoint(RevocationEndpoint):
     such as a model built on
     :class:`~authlib.integrations.sqla_oauth2.OAuth2TokenMixin`.
     """
+
+    session: Session | scoped_session[Any]
+    token_model: type[Any]
 
     def query_token(self, token_string, token_type_hint):
         return _query_token(

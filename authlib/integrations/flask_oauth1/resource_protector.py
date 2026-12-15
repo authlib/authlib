@@ -1,4 +1,5 @@
 import functools
+from collections.abc import Callable
 
 from flask import Response
 from flask import g
@@ -46,6 +47,9 @@ class ResourceProtector(_ResourceProtector):
             exists_nonce=exists_nonce,
         )
     """
+
+    query_client: Callable
+    query_token: Callable
 
     def __init__(
         self, app=None, query_client=None, query_token=None, exists_nonce=None

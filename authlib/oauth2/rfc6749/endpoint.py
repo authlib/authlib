@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 if TYPE_CHECKING:
+    from .authorization_server import AuthorizationServer
     from .requests import OAuth2Request
     from .responses import OAuth2Response
 
@@ -49,7 +50,10 @@ class Endpoint:
     #: Endpoint name used for registration
     ENDPOINT_NAME: str | None = None
 
-    def __init__(self, server=None):
+    #: The authorization server, set when the endpoint is registered.
+    server: AuthorizationServer
+
+    def __init__(self, server: AuthorizationServer | None = None):
         if server is not None:
             self.server = server
 

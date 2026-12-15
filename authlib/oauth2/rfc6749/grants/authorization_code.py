@@ -262,6 +262,8 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         """
         client = self.request.client
         authorization_code = self.request.authorization_code
+        assert client is not None
+        assert authorization_code is not None
 
         user = self.authenticate_user(authorization_code)
         if not user:

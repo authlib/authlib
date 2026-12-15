@@ -74,6 +74,7 @@ class LegacyMixin(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMixin):
 
     def get_compatible_claims(self, request: OAuth2Request):
         now = int(time.time())
+        assert request.client is not None
 
         claims = dict(self.get_client_claims(request.client))
         claims.setdefault("iat", now)

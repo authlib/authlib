@@ -9,10 +9,12 @@ from dataclasses import dataclass
 from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import cast
 
 from joserfc import jwt
 from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
+from joserfc.jwk import KeySetSerialization
 from joserfc.jws import JWSRegistry
 
 from authlib._joserfc_helpers import import_any_key
@@ -35,7 +37,7 @@ class _NonExpiringClaimsRegistry(jwt.JWTClaimsRegistry):
     # rpinitiated §2: "The OP SHOULD accept ID Tokens when the RP identified by the
     # ID Token's aud claim and/or sid claim has a current session or had a
     # recent session at the OP, even when the exp time has passed."
-    def validate_exp(self, value: int) -> None:
+    def validate_exp(self, value: object) -> None:
         pass
 
 
@@ -181,7 +183,7 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
         )
 
     def create_response(
-        self, validated_request: EndSessionRequest
+        self, validated_request: EndpointRequest
     ) -> RedirectResponse | None:
         """Create the end session HTTP response.
 
@@ -192,7 +194,7 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
         :param validated_request: The validated EndSessionRequest
         :returns: a :class:`~authlib.oauth2.rfc6749.RedirectResponse`, or None
         """
-        req: EndSessionRequest = validated_request  # type: ignore[assignment]
+        req = cast(EndSessionRequest, validated_request)
         self.end_session(req)
 
         if req.redirect_uri:
@@ -304,7 +306,7 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
         if overrides(self, "get_server_jwks", EndSessionEndpoint):
             jwks = self.get_server_jwks()
             if isinstance(jwks, dict):
-                return KeySet.import_key_set(jwks)
+                return KeySet.import_key_set(cast(KeySetSerialization, jwks))
 
             return jwks
 
