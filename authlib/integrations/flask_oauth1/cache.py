@@ -58,8 +58,12 @@ def create_exists_nonce_func(cache, key_prefix="nonce:", expires=86400):
     """Create an ``exists_nonce`` function that can be used in hooks and
     resource protector.
 
-    :param cache: Cache instance. Its ``add`` method must be atomic to reject
-        simultaneous requests with the same nonce.
+    .. warning::
+
+        The cache must define an atomic ``add`` method. With a custom cache class
+        that does not define it, replayed requests can be accepted.
+
+    :param cache: Cache instance
     :param key_prefix: key prefix for temporary credential
     :param expires: Expire time for nonce
     """
@@ -79,9 +83,13 @@ def register_nonce_hooks(
 ):
     """Register nonce related hooks to authorization server.
 
+    .. warning::
+
+        The cache must define an atomic ``add`` method. With a custom cache class
+        that does not define it, replayed requests can be accepted.
+
     :param authorization_server: AuthorizationServer instance
-    :param cache: Cache instance. Its ``add`` method must be atomic to reject
-        simultaneous requests with the same nonce.
+    :param cache: Cache instance
     :param key_prefix: key prefix for temporary credential
     :param expires: Expire time for nonce
     """
