@@ -359,16 +359,25 @@ def verify_hmac_sha1(request):
 
     base_string = generate_signature_base_string(request)
     sig = hmac_sha1_signature(base_string, client_secret, request.token_secret)
-    return hmac.compare_digest(sig, request.signature)
+    return hmac.compare_digest(to_bytes(sig), to_bytes(request.signature))
 
 
 def verify_rsa_sha1(request):
-    """Verify a RSASSA-PKCS #1 v1.5 base64 encoded signature."""
+    """Verify a RSASSA-PKCS #1 v1.5 base64 encoded signature. It fails
+    without an RSA public key."""
     from .rsa import verify_sha1
 
+    rsa_public_key = request.rsa_public_key
+    if not rsa_public_key:
+        return False
+
+    try:
+        sig = binascii.a2b_base64(to_bytes(request.signature))
+    except binascii.Error:
+        return False
+
     base_string = generate_signature_base_string(request)
-    sig = binascii.a2b_base64(to_bytes(request.signature))
-    return verify_sha1(sig, to_bytes(base_string), request.rsa_public_key)
+    return verify_sha1(sig, to_bytes(base_string), rsa_public_key)
 
 
 def verify_plaintext(request):
@@ -378,4 +387,4 @@ def verify_plaintext(request):
         return False
 
     sig = plaintext_signature(client_secret, request.token_secret)
-    return hmac.compare_digest(sig, request.signature)
+    return hmac.compare_digest(to_bytes(sig), to_bytes(request.signature))

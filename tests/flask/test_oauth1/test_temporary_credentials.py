@@ -385,3 +385,60 @@ def test_register_signature_method(app, test_client, use_cache):
 
     server.register_signature_method("foo", foo)
     assert server.SIGNATURE_METHODS["foo"] == foo
+
+
+@pytest.mark.parametrize(
+    "query, headers",
+    [
+        ("", {"Authorization": "OAuth foo"}),
+        ("", {"Authorization": "Basic Y2xpZW50OnNlY3JldA=="}),
+        ("?oauth_callback=%zz", {}),
+    ],
+)
+def test_malformed_request(app, test_client, query, headers):
+    """A request with parameters that cannot be read gets an OAuth error."""
+    create_authorization_server(app)
+    rv = test_client.post(f"/oauth/initiate{query}", headers=headers)
+    assert rv.status_code == 400
+    assert decode_response(rv.data)["error"] == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    "method, sig",
+    [
+        ("PLAINTEXT", "%C3%A9"),
+        ("HMAC-SHA1", "%C3%A9"),
+        ("RSA-SHA1", "a"),
+    ],
+)
+def test_malformed_signature(app, test_client, method, sig):
+    """A signature that cannot be compared or decoded is invalid."""
+    create_authorization_server(app)
+    auth_header = (
+        'OAuth oauth_consumer_key="client",'
+        f'oauth_signature_method="{method}",'
+        f'oauth_timestamp="{int(time.time())}",'
+        'oauth_nonce="malformed-signature",'
+        'oauth_callback="oob",'
+        f'oauth_signature="{sig}"'
+    )
+    rv = test_client.post("/oauth/initiate", headers={"Authorization": auth_header})
+    assert rv.status_code == 401
+    assert decode_response(rv.data)["error"] == "invalid_signature"
+
+
+def test_rsa_sha1_without_public_key(app, test_client, monkeypatch):
+    """A client without an RSA public key cannot use RSA-SHA1."""
+    monkeypatch.setattr(Client, "get_rsa_public_key", lambda self: None)
+    create_authorization_server(app)
+    auth_header = (
+        'OAuth oauth_consumer_key="client",'
+        'oauth_signature_method="RSA-SHA1",'
+        f'oauth_timestamp="{int(time.time())}",'
+        'oauth_nonce="no-public-key",'
+        'oauth_callback="oob",'
+        'oauth_signature="YQ%3D%3D"'
+    )
+    rv = test_client.post("/oauth/initiate", headers={"Authorization": auth_header})
+    assert rv.status_code == 401
+    assert decode_response(rv.data)["error"] == "invalid_signature"

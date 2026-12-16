@@ -190,3 +190,11 @@ def test_decorator_without_parentheses(app, test_client):
     rv = test_client.get("/user-no-parens", headers=headers)
     data = json.loads(rv.data)
     assert "username" in data
+
+
+def test_malformed_authorization_header(app, test_client):
+    """A malformed Authorization header gets an OAuth error."""
+    create_resource_server(app)
+    rv = test_client.get("/user", headers={"Authorization": "OAuth foo"})
+    assert rv.status_code == 400
+    assert rv.json["error"] == "invalid_request"
