@@ -135,15 +135,8 @@ mypy-init-return = true
 "authlib/integrations/base_client/**" = ["ANN"]
 "authlib/integrations/django_client/**" = ["ANN"]
 "authlib/integrations/flask_client/**" = ["ANN"]
-"authlib/integrations/httpx_client/**" = ["ANN"]
-"authlib/integrations/requests_client/**" = ["ANN"]
 "authlib/integrations/starlette_client/**" = ["ANN"]
 "authlib/jose/**" = ["ANN"]
-"authlib/oauth1/client.py" = ["ANN"]
-"authlib/oauth2/rfc7521/**" = ["ANN"]
-"authlib/oauth2/rfc7523/auth.py" = ["ANN"]
-"authlib/oauth2/auth.py" = ["ANN"]
-"authlib/oauth2/client.py" = ["ANN"]
 "docs/**" = ["ANN"]
 "tests/**" = ["ANN"]
 
@@ -161,8 +154,6 @@ exclude = [
     "authlib/integrations/base_client",
     "authlib/integrations/django_client",
     "authlib/integrations/flask_client",
-    "authlib/integrations/httpx_client",
-    "authlib/integrations/requests_client",
     "authlib/integrations/starlette_client",
 ]
 

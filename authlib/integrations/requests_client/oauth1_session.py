@@ -1,6 +1,13 @@
+from typing import Any
+from typing import NoReturn
+from typing import cast
+
+from requests import PreparedRequest
+from requests import Response
 from requests import Session
 from requests.auth import AuthBase
 
+from authlib.common._typing import URLObject
 from authlib.common.encoding import to_native
 from authlib.oauth1 import SIGNATURE_HMAC_SHA1
 from authlib.oauth1 import SIGNATURE_TYPE_HEADER
@@ -14,8 +21,10 @@ from .utils import update_session_configure
 class OAuth1Auth(AuthBase, ClientAuth):
     """Signs the request using OAuth 1 (RFC5849)."""
 
-    def __call__(self, r):
-        url, headers, body = self.prepare(r.method, r.url, r.headers, r.body)
+    def __call__(self, r: PreparedRequest) -> PreparedRequest:
+        url, headers, body = self.prepare(
+            cast(str, r.method), cast(str, r.url), cast(Any, r.headers), r.body
+        )
 
         r.url = to_native(url)
         r.prepare_headers(headers)
@@ -24,22 +33,22 @@ class OAuth1Auth(AuthBase, ClientAuth):
         return r
 
 
-class OAuth1Session(OAuth1Client, Session):
-    auth_class = OAuth1Auth
+class OAuth1Session(OAuth1Client[dict[str, Any]], Session):
+    auth_class: type[ClientAuth] = OAuth1Auth
 
     def __init__(
         self,
-        client_id,
-        client_secret=None,
-        token=None,
-        token_secret=None,
-        redirect_uri=None,
-        rsa_key=None,
-        verifier=None,
-        signature_method=SIGNATURE_HMAC_SHA1,
-        signature_type=SIGNATURE_TYPE_HEADER,
-        force_include_body=False,
-        **kwargs,
+        client_id: str,
+        client_secret: str | None = None,
+        token: str | None = None,
+        token_secret: str | None = None,
+        redirect_uri: str | URLObject | None = None,
+        rsa_key: str | bytes | None = None,
+        verifier: str | None = None,
+        signature_method: str = SIGNATURE_HMAC_SHA1,
+        signature_type: str = SIGNATURE_TYPE_HEADER,
+        force_include_body: bool = False,
+        **kwargs: Any,
     ):
         Session.__init__(self)
         update_session_configure(self, kwargs)
@@ -59,7 +68,9 @@ class OAuth1Session(OAuth1Client, Session):
             **kwargs,
         )
 
-    def rebuild_auth(self, prepared_request, response):
+    def rebuild_auth(
+        self, prepared_request: PreparedRequest, response: Response
+    ) -> None:
         """When being redirected we should always strip Authorization
         header, since nonce may not be reused as per OAuth spec.
         """
@@ -70,5 +81,5 @@ class OAuth1Session(OAuth1Client, Session):
             prepared_request.prepare_auth(self.auth)
 
     @staticmethod
-    def handle_error(error_type, error_description):
+    def handle_error(error_type: str, error_description: str) -> NoReturn:
         raise OAuthError(error_type, error_description)

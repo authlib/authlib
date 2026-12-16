@@ -1,9 +1,23 @@
+from collections.abc import Callable
+from collections.abc import Iterable
+from collections.abc import Mapping
+from typing import Any
+from typing import ClassVar
+from typing import cast
+
+from requests import PreparedRequest
+from requests import Response
 from requests import Session
 from requests.auth import AuthBase
 
+from authlib.common._typing import URLObject
+from authlib.common.errors import AuthlibBaseError
 from authlib.oauth2.auth import ClientAuth
 from authlib.oauth2.auth import TokenAuth
 from authlib.oauth2.client import OAuth2Client
+from authlib.oauth2.client import _AuthMethod
+from authlib.oauth2.client import _Scope
+from authlib.oauth2.rfc6749 import OAuth2Token
 
 from ..base_client import InvalidTokenError
 from ..base_client import MissingTokenError
@@ -17,14 +31,17 @@ __all__ = ["OAuth2Session", "OAuth2Auth"]
 class OAuth2Auth(AuthBase, TokenAuth):
     """Sign requests for OAuth 2.0, currently only bearer token is supported."""
 
-    def ensure_active_token(self):
+    def ensure_active_token(self) -> Any:
         if self.client and not self.client.ensure_active_token(self.token):
             raise InvalidTokenError()
 
-    def __call__(self, r):
+    def __call__(self, r: PreparedRequest) -> PreparedRequest:
         self.ensure_active_token()
+        request = cast(Any, r)
         try:
-            r.url, r.headers, r.body = self.prepare(r.url, r.headers, r.body)
+            request.url, request.headers, request.body = self.prepare(
+                request.url, request.headers, request.body
+            )
         except KeyError as error:
             description = f"Unsupported token_type: {str(error)}"
             raise UnsupportedTokenTypeError(description=description) from error
@@ -34,12 +51,15 @@ class OAuth2Auth(AuthBase, TokenAuth):
 class OAuth2ClientAuth(AuthBase, ClientAuth):
     """Attaches OAuth Client Authentication to the given Request object."""
 
-    def __call__(self, r):
-        r.url, r.headers, r.body = self.prepare(r.method, r.url, r.headers, r.body)
+    def __call__(self, r: PreparedRequest) -> PreparedRequest:
+        request = cast(Any, r)
+        request.url, request.headers, request.body = self.prepare(
+            request.method, request.url, request.headers, request.body
+        )
         return r
 
 
-class OAuth2Session(OAuth2Client, Session):
+class OAuth2Session(OAuth2Client[OAuth2Token, Response], Session):
     """Construct a new OAuth 2 client requests session.
 
     :param client_id: Client ID, which you get from client registration.
@@ -59,6 +79,7 @@ class OAuth2Session(OAuth2Client, Session):
     :param scope: Scope that you needed to access user resources.
     :param state: Shared secret to prevent CSRF attack.
     :param redirect_uri: Redirect URI you registered as callback.
+    :param code_challenge_method: PKCE method, ``S256`` or ``plain``.
     :param token: A dict of token attributes such as ``access_token``,
         ``token_type`` and ``expires_at``.
     :param token_placement: The place to put token in HTTP request. Available
@@ -75,10 +96,10 @@ class OAuth2Session(OAuth2Client, Session):
         automatically, but not when a token is refreshed with a refresh token.
     """
 
-    client_auth_class = OAuth2ClientAuth
-    token_auth_class = OAuth2Auth
-    oauth_error_class = OAuthError
-    SESSION_REQUEST_PARAMS = (
+    client_auth_class: ClassVar[type[ClientAuth]] = OAuth2ClientAuth
+    token_auth_class: ClassVar[type[TokenAuth]] = OAuth2Auth
+    oauth_error_class: ClassVar[type[AuthlibBaseError]] = OAuthError
+    SESSION_REQUEST_PARAMS: ClassVar[Iterable[str]] = (
         "allow_redirects",
         "timeout",
         "cookies",
@@ -93,19 +114,23 @@ class OAuth2Session(OAuth2Client, Session):
 
     def __init__(
         self,
-        client_id=None,
-        client_secret=None,
-        token_endpoint_auth_method=None,
-        revocation_endpoint_auth_method=None,
-        scope=None,
-        state=None,
-        redirect_uri=None,
-        token=None,
-        token_placement="header",
-        update_token=None,
-        leeway=60,
-        default_timeout=None,
-        **kwargs,
+        client_id: str | None = None,
+        client_secret: Any = None,
+        token_endpoint_auth_method: _AuthMethod | None = None,
+        revocation_endpoint_auth_method: _AuthMethod | None = None,
+        scope: _Scope | None = None,
+        state: str | None = None,
+        redirect_uri: str | URLObject | None = None,
+        token: Mapping[str, Any] | None = None,
+        token_placement: str = "header",
+        update_token: Callable[..., object] | None = None,
+        leeway: int = 60,
+        default_timeout: Any = None,
+        *,
+        code_challenge_method: str | None = None,
+        access_token_params: Mapping[str, Any] | None = None,
+        encode_client_credentials: bool = True,
+        **kwargs: Any,
     ):
         Session.__init__(self)
         self.default_timeout = default_timeout
@@ -125,14 +150,26 @@ class OAuth2Session(OAuth2Client, Session):
             token_placement=token_placement,
             update_token=update_token,
             leeway=leeway,
+            code_challenge_method=code_challenge_method,
+            access_token_params=access_token_params,
+            encode_client_credentials=encode_client_credentials,
             **kwargs,
         )
 
-    def fetch_access_token(self, url=None, **kwargs):
+    def fetch_access_token(
+        self, url: str | URLObject | None = None, **kwargs: Any
+    ) -> OAuth2Token:
         """Alias for fetch_token."""
         return self.fetch_token(url, **kwargs)
 
-    def request(self, method, url, withhold_token=False, auth=None, **kwargs):
+    def request(  # ty: ignore[incompatible-method-override]
+        self,
+        method: str,
+        url: str,
+        withhold_token: bool = False,
+        auth: Any = None,
+        **kwargs: Any,
+    ) -> Response:
         """Send request with auto refresh token feature (if available)."""
         if self.default_timeout:
             kwargs.setdefault("timeout", self.default_timeout)
@@ -147,5 +184,5 @@ class OAuth2Session(OAuth2Client, Session):
                     )
                 else:
                     raise MissingTokenError()
-            auth = self.token_auth
+            auth = cast(Any, self.token_auth)
         return super().request(method, url, auth=auth, **kwargs)

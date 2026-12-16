@@ -1,37 +1,49 @@
+from collections.abc import Callable
+from collections.abc import Mapping
+from typing import Any
+from typing import ClassVar
+from typing import Generic
+from typing import cast
+
+from authlib.common._typing import TokenResultT
 from authlib.common.encoding import to_native
+from authlib.common.errors import AuthlibBaseError
+from authlib.oauth2.auth import TokenAuth
 from authlib.oauth2.base import OAuth2Error
 from authlib.oauth2.client import _load_token_response
+from authlib.oauth2.rfc6749 import OAuth2Token
 
 
-class AssertionClient:
+class AssertionClient(Generic[TokenResultT]):
     """Constructs a new Assertion Framework for OAuth 2.0 Authorization Grants
-    per :rfc:`7521`.
+    per :rfc:`7521`. Its type argument is what :meth:`refresh_token` returns: a
+    token, or a coroutine of a token.
 
     :param access_token_params: Extra parameters for the token request, such as
         ``resource`` (:rfc:`8707`). A list is sent as a repeated parameter. The
         other arguments, such as ``scope``, take precedence.
     """
 
-    DEFAULT_GRANT_TYPE = None
-    ASSERTION_METHODS = {}
-    token_auth_class = None
-    oauth_error_class = OAuth2Error
+    DEFAULT_GRANT_TYPE: ClassVar[str | None] = None
+    ASSERTION_METHODS: ClassVar[dict[Any, Callable[..., str | bytes]]] = {}
+    token_auth_class: ClassVar[type[TokenAuth] | None] = None
+    oauth_error_class: ClassVar[type[AuthlibBaseError]] = OAuth2Error
 
     def __init__(
         self,
-        session,
-        token_endpoint,
-        issuer,
-        subject,
-        audience=None,
-        grant_type=None,
-        claims=None,
-        token_placement="header",
-        scope=None,
-        client_id=None,
-        leeway=60,
-        access_token_params=None,
-        **kwargs,
+        session: Any,
+        token_endpoint: str,
+        issuer: str,
+        subject: str | None,
+        audience: str | list[str] | None = None,
+        grant_type: str | None = None,
+        claims: dict[str, Any] | None = None,
+        token_placement: str = "header",
+        scope: str | None = None,
+        client_id: str | None = None,
+        leeway: int = 60,
+        access_token_params: Mapping[str, Any] | None = None,
+        **kwargs: Any,
     ):
         self.session = session
 
@@ -59,14 +71,14 @@ class AssertionClient:
         self.leeway = leeway
 
     @property
-    def token(self):
+    def token(self) -> OAuth2Token | None:
         return self.token_auth.token
 
     @token.setter
-    def token(self, token):
+    def token(self, token: Mapping[str, Any] | None) -> None:
         self.token_auth.set_token(token)
 
-    def refresh_token(self):
+    def refresh_token(self) -> TokenResultT:
         """Using Assertions as Authorization Grants to refresh token as
         described in :rfc:`7521#section-4.1`.
         """
@@ -91,7 +103,7 @@ class AssertionClient:
 
         return self._refresh_token(data)
 
-    def parse_response_token(self, resp):
+    def parse_response_token(self, resp: Any) -> OAuth2Token:
         token = _load_token_response(resp)
         if "error" in token:
             raise self.oauth_error_class(
@@ -99,15 +111,15 @@ class AssertionClient:
             )
 
         self.token = token
-        return self.token
+        return cast(OAuth2Token, self.token)
 
-    def _refresh_token(self, data):
+    def _refresh_token(self, data: dict[str, Any]) -> TokenResultT:
         resp = self.session.request(
             "POST", self.token_endpoint, data=data, withhold_token=True
         )
 
-        return self.parse_response_token(resp)
+        return cast(TokenResultT, self.parse_response_token(resp))
 
-    def __del__(self):
+    def __del__(self) -> None:
         if self.session:
             del self.session

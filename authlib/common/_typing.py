@@ -1,6 +1,31 @@
 """Types shared by the OAuth 1 and OAuth 2 modules."""
 
+import sys
+from typing import Any
 from typing import Protocol
+
+if sys.version_info >= (3, 13):
+    from typing import TypeVar
+else:
+    from typing_extensions import TypeVar
+
+#: What the methods of a client that fetch a token return: the token, or a
+#: coroutine of the token for an asynchronous client.
+TokenResultT = TypeVar("TokenResultT", default=Any)
+#: What the methods of a client that send a request return: the response, or a
+#: coroutine of the response for an asynchronous client.
+ResponseResultT = TypeVar("ResponseResultT", default=Any)
+
+
+class URLObject(Protocol):
+    """A URL object whose ``str()`` is the URL, such as ``httpx2.URL`` or the
+    URL of Starlette."""
+
+    @property
+    def scheme(self) -> str: ...
+
+    @property
+    def path(self) -> str: ...
 
 
 class Headers(Protocol):

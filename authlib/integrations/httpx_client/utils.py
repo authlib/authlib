@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+from typing import Any
+
 from ._compat import httpx2
 
 Request = httpx2.Request
@@ -23,7 +26,7 @@ HTTPX_CLIENT_KWARGS = [
 ]
 
 
-def extract_client_kwargs(kwargs):
+def extract_client_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
     client_kwargs = {}
     for k in HTTPX_CLIENT_KWARGS:
         if k in kwargs:
@@ -31,7 +34,9 @@ def extract_client_kwargs(kwargs):
     return client_kwargs
 
 
-def build_request(url, headers, body, initial_request: Request) -> Request:
+def build_request(
+    url: str, headers: Mapping[str, str], body: Any, initial_request: Request
+) -> Request:
     """Make sure that all the data from initial request is passed to the updated object."""
     updated_request = Request(
         method=initial_request.method,

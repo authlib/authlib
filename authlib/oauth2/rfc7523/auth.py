@@ -1,8 +1,13 @@
+from collections.abc import MutableMapping
+from typing import Any
+from typing import cast
+
 from joserfc.jwk import OctKey
 from joserfc.jwk import import_key
 from joserfc.jws import JWSRegistry
 
 from authlib.common.urls import add_params_to_qs
+from authlib.oauth2.auth import ClientAuth
 
 from .assertion import client_secret_jwt_sign
 from .assertion import private_key_jwt_sign
@@ -36,12 +41,17 @@ class ClientSecretJWT:
         rejects assertions that live longer than 5 minutes.
     """
 
-    name = "client_secret_jwt"
-    alg = "HS256"
-    expires_in = 3600
+    name: str = "client_secret_jwt"
+    alg: str = "HS256"
+    expires_in: int = 3600
 
     def __init__(
-        self, token_endpoint=None, claims=None, headers=None, alg=None, expires_in=None
+        self,
+        token_endpoint: str | None = None,
+        claims: dict[str, Any] | None = None,
+        headers: dict[str, Any] | None = None,
+        alg: str | None = None,
+        expires_in: int | None = None,
     ):
         self.token_endpoint = token_endpoint
         self.claims = claims
@@ -51,14 +61,14 @@ class ClientSecretJWT:
         if expires_in is not None:
             self.expires_in = expires_in
 
-    def sign(self, auth, token_endpoint):
+    def sign(self, auth: ClientAuth, token_endpoint: str) -> str:
         if isinstance(auth.client_secret, OctKey):
             key = auth.client_secret
         else:
             key = OctKey.import_key(auth.client_secret)
         return client_secret_jwt_sign(
             key,
-            client_id=auth.client_id,
+            client_id=cast(str, auth.client_id),
             token_endpoint=token_endpoint,
             claims=self.claims,
             header=self.headers,
@@ -66,7 +76,14 @@ class ClientSecretJWT:
             expires_in=self.expires_in,
         )
 
-    def __call__(self, auth, method, uri, headers, body):
+    def __call__(
+        self,
+        auth: ClientAuth,
+        method: str,
+        uri: str,
+        headers: MutableMapping[str, str],
+        body: Any,
+    ) -> tuple[str, MutableMapping[str, str], Any]:
         token_endpoint = self.token_endpoint
         if not token_endpoint:
             token_endpoint = uri
@@ -113,10 +130,10 @@ class PrivateKeyJWT(ClientSecretJWT):
     or a JWK dict. The type of the key must match ``alg``.
     """
 
-    name = "private_key_jwt"
+    name: str = "private_key_jwt"
     alg = "RS256"
 
-    def sign(self, auth, token_endpoint):
+    def sign(self, auth: ClientAuth, token_endpoint: str) -> str:
         key = auth.client_secret
         if isinstance(key, (str, bytes, dict)):
             algorithm = JWSRegistry.algorithms.get(self.alg)
@@ -128,7 +145,7 @@ class PrivateKeyJWT(ClientSecretJWT):
 
         return private_key_jwt_sign(
             key,
-            client_id=auth.client_id,
+            client_id=cast(str, auth.client_id),
             token_endpoint=token_endpoint,
             claims=self.claims,
             header=self.headers,

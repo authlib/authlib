@@ -1,3 +1,11 @@
+from collections.abc import Mapping
+from typing import Any
+from typing import Generic
+from typing import NoReturn
+from typing import cast
+
+from authlib.common._typing import TokenResultT
+from authlib.common._typing import URLObject
 from authlib.common.encoding import json_loads
 from authlib.common.encoding import to_unicode
 from authlib.common.urls import add_params_to_uri
@@ -9,30 +17,33 @@ from .rfc5849 import SIGNATURE_TYPE_HEADER
 from .rfc5849 import ClientAuth
 
 
-class OAuth1Client:
-    auth_class = ClientAuth
+class OAuth1Client(Generic[TokenResultT]):
+    """An OAuth 1 client. Its type argument is what the methods that fetch a
+    token return: a token, or a coroutine of a token."""
+
+    auth_class: type[ClientAuth] = ClientAuth
 
     def __init__(
         self,
-        session,
-        client_id,
-        client_secret=None,
-        token=None,
-        token_secret=None,
-        redirect_uri=None,
-        rsa_key=None,
-        verifier=None,
-        signature_method=SIGNATURE_HMAC_SHA1,
-        signature_type=SIGNATURE_TYPE_HEADER,
-        force_include_body=False,
-        realm=None,
-        **kwargs,
+        session: Any,
+        client_id: str,
+        client_secret: str | None = None,
+        token: str | None = None,
+        token_secret: str | None = None,
+        redirect_uri: str | URLObject | None = None,
+        rsa_key: str | bytes | None = None,
+        verifier: str | None = None,
+        signature_method: str = SIGNATURE_HMAC_SHA1,
+        signature_type: str = SIGNATURE_TYPE_HEADER,
+        force_include_body: bool = False,
+        realm: str | None = None,
+        **kwargs: Any,
     ):
         if not client_id:
             raise ValueError('Missing "client_id"')
 
         self.session = session
-        self.auth = self.auth_class(
+        self.auth: Any = self.auth_class(
             client_id,
             client_secret=client_secret,
             token=token,
@@ -48,15 +59,15 @@ class OAuth1Client:
         self._kwargs = kwargs
 
     @property
-    def redirect_uri(self):
+    def redirect_uri(self) -> str | None:
         return self.auth.redirect_uri
 
     @redirect_uri.setter
-    def redirect_uri(self, uri):
+    def redirect_uri(self, uri: str | URLObject | None) -> None:
         self.auth.redirect_uri = to_unicode(uri)
 
     @property
-    def token(self):
+    def token(self) -> dict[str, Any]:
         return dict(
             oauth_token=self.auth.token,
             oauth_token_secret=self.auth.token_secret,
@@ -64,7 +75,7 @@ class OAuth1Client:
         )
 
     @token.setter
-    def token(self, token):
+    def token(self, token: Mapping[str, Any] | None) -> None:
         """This token setter is designed for an easy integration for
         OAuthClient. Make sure both OAuth1Session and OAuth2Session
         have token setters.
@@ -83,7 +94,9 @@ class OAuth1Client:
             message = f"oauth_token is missing: {token!r}"
             self.handle_error("missing_token", message)
 
-    def create_authorization_url(self, url, request_token=None, **kwargs):
+    def create_authorization_url(
+        self, url: str | URLObject, request_token: str | None = None, **kwargs: Any
+    ) -> str:
         """Create an authorization URL by appending request_token and optional
         kwargs to url.
 
@@ -102,7 +115,7 @@ class OAuth1Client:
             kwargs["oauth_callback"] = self.auth.redirect_uri
         return add_params_to_uri(to_unicode(url), kwargs.items())
 
-    def fetch_request_token(self, url, **kwargs):
+    def fetch_request_token(self, url: str | URLObject, **kwargs: Any) -> TokenResultT:
         """Method for fetching an access token from the token endpoint.
 
         This is the first step in the OAuth 1 workflow. A request token is
@@ -116,7 +129,9 @@ class OAuth1Client:
         """
         return self._fetch_token(url, **kwargs)
 
-    def fetch_access_token(self, url, verifier=None, **kwargs):
+    def fetch_access_token(
+        self, url: str | URLObject, verifier: str | None = None, **kwargs: Any
+    ) -> TokenResultT:
         """Method for fetching an access token from the token endpoint.
 
         This is the final step in the OAuth 1 workflow. An access token is
@@ -134,7 +149,7 @@ class OAuth1Client:
             self.handle_error("missing_verifier", 'Missing "verifier" value')
         return self._fetch_token(url, **kwargs)
 
-    def parse_authorization_response(self, url):
+    def parse_authorization_response(self, url: str | URLObject) -> dict[str, str]:
         """Extract parameters from the post authorization redirect
         response URL.
 
@@ -146,14 +161,14 @@ class OAuth1Client:
         self.token = token
         return token
 
-    def _fetch_token(self, url, **kwargs):
+    def _fetch_token(self, url: str | URLObject, **kwargs: Any) -> TokenResultT:
         resp = self.session.post(to_unicode(url), auth=self.auth, **kwargs)
         token = self.parse_response_token(resp.status_code, resp.text)
         self.token = token
         self.auth.verifier = None
-        return token
+        return cast(TokenResultT, token)
 
-    def parse_response_token(self, status_code, text):
+    def parse_response_token(self, status_code: int, text: str) -> dict[str, Any]:
         if status_code >= 400:
             message = (
                 f"Token request failed with code {status_code}, response was '{text}'."
@@ -177,10 +192,10 @@ class OAuth1Client:
         return token
 
     @staticmethod
-    def handle_error(error_type, error_description):
+    def handle_error(error_type: str, error_description: str) -> NoReturn:
         raise ValueError(f"{error_type}: {error_description}")
 
-    def __del__(self):
+    def __del__(self) -> None:
         try:
             del self.session
         except AttributeError:

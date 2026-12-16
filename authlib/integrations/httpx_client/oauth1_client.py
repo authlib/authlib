@@ -1,5 +1,10 @@
+from collections.abc import Coroutine
 from collections.abc import Generator
+from typing import Any
+from typing import NoReturn
+from typing import cast
 
+from authlib.common._typing import URLObject
 from authlib.common.encoding import to_unicode
 from authlib.oauth1 import SIGNATURE_HMAC_SHA1
 from authlib.oauth1 import SIGNATURE_TYPE_HEADER
@@ -31,22 +36,24 @@ class OAuth1Auth(Auth, ClientAuth):
         )
 
 
-class AsyncOAuth1Client(_OAuth1Client, httpx2.AsyncClient):
-    auth_class = OAuth1Auth
+class AsyncOAuth1Client(
+    _OAuth1Client[Coroutine[Any, Any, dict[str, Any]]], httpx2.AsyncClient
+):
+    auth_class: type[ClientAuth] = OAuth1Auth
 
     def __init__(
         self,
-        client_id,
-        client_secret=None,
-        token=None,
-        token_secret=None,
-        redirect_uri=None,
-        rsa_key=None,
-        verifier=None,
-        signature_method=SIGNATURE_HMAC_SHA1,
-        signature_type=SIGNATURE_TYPE_HEADER,
-        force_include_body=False,
-        **kwargs,
+        client_id: str,
+        client_secret: str | None = None,
+        token: str | None = None,
+        token_secret: str | None = None,
+        redirect_uri: str | URLObject | None = None,
+        rsa_key: str | bytes | None = None,
+        verifier: str | None = None,
+        signature_method: str = SIGNATURE_HMAC_SHA1,
+        signature_type: str = SIGNATURE_TYPE_HEADER,
+        force_include_body: bool = False,
+        **kwargs: Any,
     ):
         _client_kwargs = extract_client_kwargs(kwargs)
         super(_OAuth1Client, self).__init__(**_client_kwargs)
@@ -67,7 +74,9 @@ class AsyncOAuth1Client(_OAuth1Client, httpx2.AsyncClient):
             **kwargs,
         )
 
-    async def fetch_access_token(self, url, verifier=None, **kwargs):
+    async def fetch_access_token(
+        self, url: str | URLObject, verifier: str | None = None, **kwargs: Any
+    ) -> dict[str, Any]:
         """Method for fetching an access token from the token endpoint.
 
         This is the final step in the OAuth 1 workflow. An access token is
@@ -79,15 +88,16 @@ class AsyncOAuth1Client(_OAuth1Client, httpx2.AsyncClient):
         :param kwargs: Extra parameters to include for fetching access token.
         :return: A token dict.
         """
+        auth = cast(Any, self.auth)
         if verifier:
-            self.auth.verifier = verifier
-        if not self.auth.verifier:
+            auth.verifier = verifier
+        if not auth.verifier:
             self.handle_error("missing_verifier", 'Missing "verifier" value')
         token = await self._fetch_token(url, **kwargs)
-        self.auth.verifier = None
+        auth.verifier = None
         return token
 
-    async def _fetch_token(self, url, **kwargs):
+    async def _fetch_token(self, url: str | URLObject, **kwargs: Any) -> dict[str, Any]:
         resp = await self.post(to_unicode(url), **kwargs)
         text = await resp.aread()
         token = self.parse_response_token(resp.status_code, to_unicode(text))
@@ -95,26 +105,26 @@ class AsyncOAuth1Client(_OAuth1Client, httpx2.AsyncClient):
         return token
 
     @staticmethod
-    def handle_error(error_type, error_description):
+    def handle_error(error_type: str, error_description: str) -> NoReturn:
         raise OAuthError(error_type, error_description)
 
 
-class OAuth1Client(_OAuth1Client, httpx2.Client):
-    auth_class = OAuth1Auth
+class OAuth1Client(_OAuth1Client[dict[str, Any]], httpx2.Client):
+    auth_class: type[ClientAuth] = OAuth1Auth
 
     def __init__(
         self,
-        client_id,
-        client_secret=None,
-        token=None,
-        token_secret=None,
-        redirect_uri=None,
-        rsa_key=None,
-        verifier=None,
-        signature_method=SIGNATURE_HMAC_SHA1,
-        signature_type=SIGNATURE_TYPE_HEADER,
-        force_include_body=False,
-        **kwargs,
+        client_id: str,
+        client_secret: str | None = None,
+        token: str | None = None,
+        token_secret: str | None = None,
+        redirect_uri: str | URLObject | None = None,
+        rsa_key: str | bytes | None = None,
+        verifier: str | None = None,
+        signature_method: str = SIGNATURE_HMAC_SHA1,
+        signature_type: str = SIGNATURE_TYPE_HEADER,
+        force_include_body: bool = False,
+        **kwargs: Any,
     ):
         _client_kwargs = extract_client_kwargs(kwargs)
         super(_OAuth1Client, self).__init__(**_client_kwargs)
@@ -136,5 +146,5 @@ class OAuth1Client(_OAuth1Client, httpx2.Client):
         )
 
     @staticmethod
-    def handle_error(error_type, error_description):
+    def handle_error(error_type: str, error_description: str) -> NoReturn:
         raise OAuthError(error_type, error_description)

@@ -1,5 +1,14 @@
+from collections.abc import Callable
+from collections.abc import Mapping
+from typing import Any
+from typing import ClassVar
+from typing import cast
+
+from requests import Response
 from requests import Session
 
+from authlib.oauth2.auth import TokenAuth
+from authlib.oauth2.rfc6749 import OAuth2Token
 from authlib.oauth2.rfc7521 import AssertionClient
 from authlib.oauth2.rfc7523 import JWTBearerGrant
 
@@ -8,14 +17,14 @@ from .utils import update_session_configure
 
 
 class AssertionAuth(OAuth2Auth):
-    def ensure_active_token(self):
+    def ensure_active_token(self) -> Any:
         if self.client and (
             not self.token or self.token.is_expired(self.client.leeway)
         ):
             return self.client.refresh_token()
 
 
-class AssertionSession(AssertionClient, Session):
+class AssertionSession(AssertionClient[OAuth2Token], Session):
     """Constructs a new Assertion Framework for OAuth 2.0 Authorization Grants
     per :rfc:`7521`.
 
@@ -25,28 +34,28 @@ class AssertionSession(AssertionClient, Session):
     :param headers: HTTP headers to send with every request of the session.
     """
 
-    token_auth_class = AssertionAuth
-    JWT_BEARER_GRANT_TYPE = JWTBearerGrant.GRANT_TYPE
-    ASSERTION_METHODS = {
+    token_auth_class: ClassVar[type[TokenAuth] | None] = AssertionAuth
+    JWT_BEARER_GRANT_TYPE: ClassVar[str | None] = JWTBearerGrant.GRANT_TYPE
+    ASSERTION_METHODS: ClassVar[dict[Any, Callable[..., str | bytes]]] = {
         JWT_BEARER_GRANT_TYPE: JWTBearerGrant.sign,
     }
-    DEFAULT_GRANT_TYPE = JWT_BEARER_GRANT_TYPE
+    DEFAULT_GRANT_TYPE: ClassVar[str | None] = JWT_BEARER_GRANT_TYPE
 
     def __init__(
         self,
-        token_endpoint,
-        issuer,
-        subject,
-        audience=None,
-        grant_type=None,
-        claims=None,
-        token_placement="header",
-        scope=None,
-        client_id=None,
-        default_timeout=None,
-        leeway=60,
-        access_token_params=None,
-        **kwargs,
+        token_endpoint: str,
+        issuer: str,
+        subject: str | None,
+        audience: str | list[str] | None = None,
+        grant_type: str | None = None,
+        claims: dict[str, Any] | None = None,
+        token_placement: str = "header",
+        scope: str | None = None,
+        client_id: str | None = None,
+        default_timeout: Any = None,
+        leeway: int = 60,
+        access_token_params: Mapping[str, Any] | None = None,
+        **kwargs: Any,
     ):
         Session.__init__(self)
         self.default_timeout = default_timeout
@@ -68,10 +77,17 @@ class AssertionSession(AssertionClient, Session):
             **kwargs,
         )
 
-    def request(self, method, url, withhold_token=False, auth=None, **kwargs):
+    def request(  # ty: ignore[incompatible-method-override]
+        self,
+        method: str,
+        url: str,
+        withhold_token: bool = False,
+        auth: Any = None,
+        **kwargs: Any,
+    ) -> Response:
         """Send request with auto refresh token feature."""
         if self.default_timeout:
             kwargs.setdefault("timeout", self.default_timeout)
         if not withhold_token and auth is None:
-            auth = self.token_auth
+            auth = cast(Any, self.token_auth)
         return super().request(method, url, auth=auth, **kwargs)
