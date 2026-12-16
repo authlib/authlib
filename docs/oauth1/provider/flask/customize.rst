@@ -23,15 +23,19 @@ create a **HMAC-SHA256** signature method:
     from authlib.oauth1.rfc5849.util import escape
 
     def verify_hmac_sha256(request):
+        # A signature made without a client secret can be forged.
+        if not request.client_secret:
+            return False
+
         text = signature.generate_signature_base_string(request)
 
-        key = escape(request.client_secret or '')
+        key = escape(request.client_secret)
         key += '&'
         key += escape(request.token_secret or '')
 
         sig = hmac.new(to_bytes(key), to_bytes(text), hashlib.sha256)
         expected = to_unicode(base64.b64encode(sig.digest()))
-        return hmac.compare_digest(expected, request.signature)
+        return hmac.compare_digest(to_bytes(expected), to_bytes(request.signature))
 
     AuthorizationServer.register_signature_method(
         'HMAC-SHA256', verify_hmac_sha256
@@ -66,4 +70,8 @@ method only. If you want to support more methods, add them to the list.
     request.signature = to_unicode(base64.b64encode(digest))
     assert verify_hmac_sha256(request)
     request.signature = "forged"
+    assert not verify_hmac_sha256(request)
+    request.client_secret = None
+    digest = hmac.new(b"&", to_bytes(base_string), hashlib.sha256).digest()
+    request.signature = to_unicode(base64.b64encode(digest))
     assert not verify_hmac_sha256(request)
