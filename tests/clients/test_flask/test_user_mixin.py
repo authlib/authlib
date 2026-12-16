@@ -14,6 +14,7 @@ from joserfc.jwk import OctKey
 
 from authlib.integrations.flask_client import OAuth
 from authlib.integrations.flask_client import OAuthError
+from authlib.oidc.core import CodeIDToken
 from authlib.oidc.core.grants.util import create_half_hash
 
 from ..util import get_bearer_token
@@ -213,7 +214,7 @@ def test_force_fetch_jwks_uri():
             assert user.sub == "123"
 
 
-def _create_id_token(alg, key, iss="https://provider.test"):
+def _create_id_token(alg, key, iss="https://provider.test", **extra_claims):
     now = int(time.time())
     claims = {
         "sub": "123",
@@ -222,6 +223,7 @@ def _create_id_token(alg, key, iss="https://provider.test"):
         "iat": now,
         "exp": now + 3600,
         "nonce": "n",
+        **extra_claims,
     }
     return jwt.encode({"alg": alg}, claims, key, algorithms=[alg])
 
@@ -239,6 +241,25 @@ def _register_client(**kwargs):
         **kwargs,
     )
     return app, client
+
+
+def test_parse_id_token_claims_cls_at_hash():
+    """The at_hash claim is checked with a custom claims class."""
+
+    class CustomIDToken(CodeIDToken):
+        pass
+
+    app, client = _register_client(id_token_signing_alg_values_supported=["HS256"])
+    token = get_bearer_token()
+    at_hash = create_half_hash(token["access_token"], "HS256").decode("utf-8")
+    with app.test_request_context():
+        token["id_token"] = _create_id_token("HS256", secret_key, at_hash=at_hash)
+        user = client.parse_id_token(token, nonce="n", claims_cls=CustomIDToken)
+        assert user.sub == "123"
+
+        token["id_token"] = _create_id_token("HS256", secret_key, at_hash="wrong")
+        with pytest.raises(InvalidClaimError, match="at_hash"):
+            client.parse_id_token(token, nonce="n", claims_cls=CustomIDToken)
 
 
 def test_parse_id_token_default_algorithm():

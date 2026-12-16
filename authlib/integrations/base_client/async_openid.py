@@ -101,12 +101,11 @@ class AsyncOpenIDMixin:
             nonce=nonce,
             client_id=self.client_id,
         )
+        if "access_token" in token:
+            claims_params["access_token"] = token["access_token"]
+
         if claims_cls is None:
-            if "access_token" in token:
-                claims_params["access_token"] = token["access_token"]
-                claims_cls = CodeIDToken
-            else:
-                claims_cls = ImplicitIDToken
+            claims_cls = CodeIDToken if "access_token" in token else ImplicitIDToken
 
         metadata = await self.load_server_metadata()
         claims_options = _get_claims_options(claims_options, metadata)
