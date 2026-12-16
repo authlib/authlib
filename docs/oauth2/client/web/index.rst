@@ -233,8 +233,8 @@ The two routes take part in this flow:
         App-->>User: 200 OK
 
 1. The user clicks a login button. The browser calls the ``login`` route.
-2. ``authorize_redirect()`` generates a ``state`` and saves it in the session,
-   with the ``redirect_uri``. It then redirects the browser to
+2. ``authorize_redirect()`` generates a ``state`` and saves it in the session
+   for one hour, with the ``redirect_uri``. It then redirects the browser to
    ``authorize_url``. With PKCE, it also saves a ``code_verifier``. With the
    ``openid`` scope, it also saves a ``nonce``.
 3. The browser opens the GitHub authorization page. The user logs in and
@@ -243,8 +243,9 @@ The two routes take part in this flow:
    ``state``.
 5. The browser calls the ``authorize`` route.
 6. ``authorize_access_token()`` checks the ``state`` against the session. It
-   raises ``MismatchingStateError`` if they do not match. It then sends the
-   ``code`` to ``access_token_url``, with the client credentials.
+   raises ``MismatchingStateError`` if they do not match, or if the ``state``
+   has expired. It then sends the ``code`` to ``access_token_url``, with the
+   client credentials.
 7. GitHub returns the access token. With the ``openid`` scope,
    ``authorize_access_token()`` also validates the ID Token.
 8. ``oauth.github.get('user', token=token)`` calls the API. The ``user`` path

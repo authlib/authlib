@@ -23,11 +23,15 @@ class StarletteIntegration(FrameworkIntegration):
         if self.cache:
             # require a session-bound marker to prove the callback originates
             # from the user-agent that started the flow (RFC 6749 §10.12)
-            if session is None or session.get(key) is None:
+            marker = session.get(key) if session is not None else None
+            if marker is None or self._is_state_expired(marker):
                 return None
+
             value = await self._get_cache_data(key)
         elif session is not None:
             value = session.get(key)
+            if value and self._is_state_expired(value):
+                return None
         else:
             value = None
 

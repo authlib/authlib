@@ -305,6 +305,32 @@ def test_oauth2_access_token_with_post(factory):
         assert token["access_token"] == "a"
 
 
+def test_oauth2_authorize_session_states(factory):
+    """Expired states are refused, and the oldest pending states are removed."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+    request = factory.get("/login")
+    request.session = factory.session
+    for i in range(12):
+        client.authorize_redirect(
+            request, "https://client.test/callback", state=f"s{i}"
+        )
+
+    assert set(request.session.keys()) == {f"_state_dev_s{i}" for i in range(2, 12)}
+
+    callback = factory.get("/authorize?code=a&state=s11")
+    callback.session = request.session
+    callback.session["_state_dev_s11"]["exp"] = time.time() - 1
+    with pytest.raises(OAuthError, match="mismatching_state"):
+        client.authorize_access_token(callback)
+
+
 def test_with_fetch_token_in_oauth(factory):
     def fetch_token(name, request):
         return {"access_token": name, "token_type": "bearer"}

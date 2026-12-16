@@ -346,6 +346,78 @@ class StrictCache(SimpleCache):
         raise ValueError(f"Invalid cache key: {key!r}")
 
 
+@pytest.mark.parametrize("cache", [None, SimpleCache()])
+def test_oauth2_authorize_expired_state(cache):
+    """A callback is refused once the state saved in the session has expired."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app, cache=cache)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+
+    with app.test_request_context():
+        client.authorize_redirect("https://client.test/callback", state="foo")
+        session_data = dict(session)
+
+    session_data["_state_dev_foo"]["exp"] = time.time() - 1
+    with app.test_request_context(path="/?code=a&state=foo"):
+        session.update(session_data)
+        with pytest.raises(OAuthError, match="mismatching_state"):
+            client.authorize_access_token()
+
+
+@pytest.mark.parametrize("cache", [None, SimpleCache()])
+def test_oauth2_authorize_limits_pending_states(cache):
+    """Abandoned logins do not make the session grow without limit."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app, cache=cache)
+    clients = [
+        oauth.register(
+            name,
+            client_id="dev",
+            client_secret="dev",
+            access_token_url="https://provider.test/token",
+            authorize_url="https://provider.test/authorize",
+        )
+        for name in ("dev", "dev_work")
+    ]
+
+    with app.test_request_context():
+        clients[1].authorize_redirect("https://client.test/callback", state="other")
+        for i in range(12):
+            clients[0].authorize_redirect("https://client.test/callback", state=f"s{i}")
+
+        assert set(session) == {"_state_dev_work_other"} | {
+            f"_state_dev_s{i}" for i in range(2, 12)
+        }
+
+
+def test_oauth2_authorize_removes_expired_states():
+    """A new login removes the expired states of the same client."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+
+    with app.test_request_context():
+        client.authorize_redirect("https://client.test/callback", state="old")
+        session["_state_dev_old"]["exp"] = time.time() - 1
+        client.authorize_redirect("https://client.test/callback", state="new")
+        assert set(session) == {"_state_dev_new"}
+
+
 def test_oauth2_authorize_unknown_state_with_cache():
     """An unknown state is refused, and never reaches the cache."""
     app = Flask(__name__)

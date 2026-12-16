@@ -1,4 +1,5 @@
 import json
+import time
 
 import httpx2
 import pytest
@@ -203,6 +204,36 @@ async def test_oauth2_authorize_csrf_with_cache():
 class _StrictAsyncCache(_FakeAsyncCache):
     async def delete(self, key):
         raise ValueError(f"Invalid cache key: {key!r}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_cache", [False, True])
+async def test_oauth2_authorize_expired_state(with_cache):
+    """A callback is refused once the state saved in the session has expired."""
+    oauth = OAuth(cache=AsyncDummyCache() if with_cache else None)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+    request = Request({"type": "http", "session": {}})
+    await client.authorize_redirect(
+        request, "https://client.test/callback", state="foo"
+    )
+    request.session["_state_dev_foo"]["exp"] = time.time() - 1
+
+    callback = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "query_string": b"code=a&state=foo",
+            "session": request.session,
+        }
+    )
+    with pytest.raises(OAuthError, match="mismatching_state"):
+        await client.authorize_access_token(callback)
 
 
 @pytest.mark.asyncio
