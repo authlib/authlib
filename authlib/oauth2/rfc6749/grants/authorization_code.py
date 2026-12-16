@@ -277,7 +277,12 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         log.debug("Issue token %r to %r", token, client)
 
         self.save_token(token)
-        self.delete_authorization_code(authorization_code)
+        try:
+            self.delete_authorization_code(authorization_code)
+        except InvalidGrantError:
+            self.revoke_authorization_code_tokens(self.request.form["code"], client)
+            raise
+
         return JsonResponse(token, headers=self.TOKEN_RESPONSE_HEADER)
 
     def generate_authorization_code(self):
@@ -350,7 +355,9 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         """Revoke the tokens issued with an authorization code that is used again.
 
         The grant calls this method when :meth:`query_authorization_code`
-        returns ``None``. The request is then denied with ``invalid_grant``.
+        returns ``None``, or when :meth:`delete_authorization_code` raises an
+        ``InvalidGrantError`` because another request used the code at the same
+        time. The request is then denied with ``invalid_grant``.
         Per :rfc:`6749#section-4.1.2`, if the code was already used, the server
         should revoke the tokens issued with it. By default, nothing is revoked.
 

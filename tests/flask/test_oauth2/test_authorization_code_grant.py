@@ -188,13 +188,25 @@ def test_reused_code(test_client, client, monkeypatch):
 
 
 def test_code_used_by_concurrent_request(test_client, monkeypatch):
-    """A code that another request exchanges in the meantime is refused."""
+    """A code that another request exchanges in the meantime is refused.
+
+    The tokens issued with it can be revoked.
+    """
+    revoked = []
 
     def authenticate_user(self, authorization_code):
         AuthorizationCode.query.delete(synchronize_session=False)
         return db.session.get(User, authorization_code.user_id)
 
+    def revoke_authorization_code_tokens(self, code, client):
+        revoked.append((code, client.client_id))
+
     monkeypatch.setattr(AuthorizationCodeGrant, "authenticate_user", authenticate_user)
+    monkeypatch.setattr(
+        AuthorizationCodeGrant,
+        "revoke_authorization_code_tokens",
+        revoke_authorization_code_tokens,
+    )
     rv = test_client.post(authorize_url, data={"user_id": "1"})
     params = dict(url_decode(urlparse.urlparse(rv.location).query))
     rv = test_client.post(
@@ -206,6 +218,7 @@ def test_code_used_by_concurrent_request(test_client, monkeypatch):
     resp = json.loads(rv.data)
     assert resp["error"] == "invalid_grant"
     assert "access_token" not in resp
+    assert revoked == [(params["code"], "client-id")]
 
 
 def test_invalid_redirect_uri(test_client):

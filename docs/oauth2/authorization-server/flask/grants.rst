@@ -148,8 +148,9 @@ A used code can be deleted, or kept with a ``used`` flag. If it is kept,
 Two requests can exchange the same code at the same time. Both find the code,
 but only one of them can delete it. In the previous example,
 ``delete_authorization_code`` raises an ``InvalidGrantError`` when the code is
-already deleted, so the second request does not get a token. A lock taken in
-``query_authorization_code`` is not enough if ``save_token`` commits the
+already deleted, so the second request does not get a token. The grant also
+calls ``revoke_authorization_code_tokens``, as for any reused code. A lock taken
+in ``query_authorization_code`` is not enough if ``save_token`` commits the
 transaction, because the commit releases the lock.
 
 Implicit Grant
