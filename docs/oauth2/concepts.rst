@@ -17,7 +17,7 @@ Concepts
 This section will help developers understand the concepts in OAuth 2.0, but not
 in deep of OAuth 2.0. Here is an overview of a very simple OAuth 2.0 flow:
 
-.. figure:: https://user-images.githubusercontent.com/290496/48670041-e5803e00-eb53-11e8-91a9-3776276d6bf6.png
+.. figure:: oauth2-flow.png
     :alt: OAuth 2.0 Flow
 
 
