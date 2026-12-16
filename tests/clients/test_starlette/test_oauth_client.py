@@ -1,11 +1,13 @@
 import json
 import time
+from itertools import cycle
 
 import httpx2
 import pytest
 from httpx2 import ASGITransport
 from starlette.config import Config
 from starlette.datastructures import URL
+from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
 
 from authlib.common.urls import url_decode
@@ -234,6 +236,173 @@ async def test_oauth2_authorize_expired_state(with_cache):
     )
     with pytest.raises(OAuthError, match="mismatching_state"):
         await client.authorize_access_token(callback)
+
+
+@pytest.mark.asyncio
+async def test_oauth2_authorize_limits_pending_states_with_cache():
+    """With a cache, the session keeps the 10 most recent logins of each client."""
+    oauth = OAuth(cache=AsyncDummyCache())
+    clients = [
+        oauth.register(
+            name,
+            client_id="dev",
+            client_secret="dev",
+            access_token_url="https://provider.test/token",
+            authorize_url="https://provider.test/authorize",
+        )
+        for name in ("dev", "dev_work")
+    ]
+    request = Request({"type": "http", "session": {}})
+    await clients[1].authorize_redirect(
+        request, "https://client.test/callback", state="other"
+    )
+    for i in range(12):
+        await clients[0].authorize_redirect(
+            request, "https://client.test/callback", state=f"s{i}"
+        )
+
+    assert set(request.session) == {"_state_dev_work_other"} | {
+        f"_state_dev_s{i}" for i in range(2, 12)
+    }
+
+
+@pytest.mark.asyncio
+async def test_oauth2_authorize_limits_pending_states_without_cache():
+    """Without a cache, the session keeps the 5 most recent logins of all the
+    clients, and the data of the application.
+    """
+    oauth = OAuth()
+    clients = [
+        oauth.register(
+            name,
+            client_id="dev",
+            client_secret="dev",
+            access_token_url="https://provider.test/token",
+            authorize_url="https://provider.test/authorize",
+        )
+        for name in ("dev", "other")
+    ]
+    request = Request({"type": "http", "session": {"_state_app": "data"}})
+    for i in range(12):
+        await clients[i % 2].authorize_redirect(
+            request, "https://client.test/callback", state=f"s{i}"
+        )
+
+    assert set(request.session) == {
+        "_state_app",
+        "_state_other_s7",
+        "_state_dev_s8",
+        "_state_other_s9",
+        "_state_dev_s10",
+        "_state_other_s11",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_cache", [False, True])
+async def test_oauth2_authorize_simultaneous_logins(with_cache):
+    """Logins started in several tabs can all finish, in any order."""
+    oauth = OAuth(cache=AsyncDummyCache() if with_cache else None)
+    transport = ASGITransport(
+        AsyncPathMapDispatch({"/token": {"body": get_bearer_token()}})
+    )
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        client_kwargs={"transport": transport},
+    )
+    session = {}
+    for state in ("first", "second"):
+        await client.authorize_redirect(
+            Request({"type": "http", "session": session}),
+            "https://client.test/callback",
+            state=state,
+        )
+
+    for state in ("first", "second"):
+        callback = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "query_string": f"code=a&state={state}".encode(),
+                "session": session,
+            }
+        )
+        token = await client.authorize_access_token(callback)
+        assert token["access_token"] == "a"
+
+    assert session == {}
+
+
+@pytest.mark.asyncio
+async def test_oauth2_authorize_removes_expired_states():
+    """A new login removes the expired states of the same client."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+    request = Request({"type": "http", "session": {}})
+    await client.authorize_redirect(
+        request, "https://client.test/callback", state="old"
+    )
+    request.session["_state_dev_old"]["exp"] = time.time() - 1
+    await client.authorize_redirect(
+        request, "https://client.test/callback", state="new"
+    )
+    assert set(request.session) == {"_state_dev_new"}
+
+
+@pytest.mark.asyncio
+async def test_oauth2_authorize_session_cookie_size():
+    """Abandoned logins fit in a session cookie, which browsers limit to 4096
+    bytes.
+    """
+    sent = []
+
+    async def login(scope, receive, send):
+        request = Request(scope, receive)
+        client = next(clients)
+        response = await client.authorize_redirect(
+            request, "https://www.client.test/auth/provider/callback"
+        )
+        await response(scope, receive, send)
+
+    async def send(message):
+        sent.append(message)
+
+    oauth = OAuth()
+    clients = cycle(
+        [
+            oauth.register(
+                name,
+                client_id="a" * 72,
+                client_secret="dev",
+                access_token_url="https://provider.test/token",
+                authorize_url="https://provider.test/authorize",
+                client_kwargs={
+                    "scope": "openid email profile",
+                    "code_challenge_method": "S256",
+                },
+            )
+            for name in ("provider1", "provider2", "provider3")
+        ]
+    )
+    app = SessionMiddleware(login, secret_key="secret")
+    cookie = b""
+    for _ in range(15):
+        headers = [(b"cookie", cookie)]
+        await app({"type": "http", "headers": headers}, None, send)
+        start = [m for m in sent if m["type"] == "http.response.start"][-1]
+        cookie = dict(start["headers"])[b"set-cookie"].split(b";")[0]
+
+    assert len(cookie) < 2500
 
 
 @pytest.mark.asyncio

@@ -7,6 +7,8 @@ from ..base_client import FrameworkIntegration
 
 
 class StarletteIntegration(FrameworkIntegration):
+    _max_cookie_states = 5
+
     async def _get_cache_data(self, key: Hashable):
         value = await self.cache.get(key)
         if not value:
@@ -15,6 +17,22 @@ class StarletteIntegration(FrameworkIntegration):
             return json.loads(value)
         except (TypeError, ValueError):
             return None
+
+    def _limit_cookie_state(self, session: dict[str, Any]):
+        """Make room for a new entry by removing the oldest ones of all the
+        clients, because they share the session cookie.
+        """
+        self._clear_session_state(session)
+        keys = [
+            key
+            for key, value in session.items()
+            if key.startswith("_state_")
+            and isinstance(value, dict)
+            and "client" in value
+        ]
+        keys.sort(key=lambda key: session[key]["exp"], reverse=True)
+        for key in keys[self._max_cookie_states - 1 :]:
+            session.pop(key)
 
     async def get_state_data(
         self, session: dict[str, Any] | None, state: str
@@ -42,23 +60,20 @@ class StarletteIntegration(FrameworkIntegration):
     async def set_state_data(
         self, session: dict[str, Any] | None, state: str, data: Any
     ):
-        key_prefix = f"_state_{self.name}_"
-        key = f"{key_prefix}{state}"
+        key = f"_state_{self.name}_{state}"
         now = time.time()
         if self.cache:
             await self.cache.set(key, json.dumps({"data": data}), self.expires_in)
             if session is not None:
-                # clear old state data to avoid session size growing
-                for old_key in list(session.keys()):
-                    if old_key.startswith(key_prefix):
-                        session.pop(old_key)
-                session[key] = {"exp": now + self.expires_in}
+                self._limit_session_state(session)
+                session[key] = {"exp": now + self.expires_in, "client": self.name}
         elif session is not None:
-            # clear old state data to avoid session size growing
-            for old_key in list(session.keys()):
-                if old_key.startswith(key_prefix):
-                    session.pop(old_key)
-            session[key] = {"data": data, "exp": now + self.expires_in}
+            self._limit_cookie_state(session)
+            session[key] = {
+                "data": data,
+                "exp": now + self.expires_in,
+                "client": self.name,
+            }
 
     async def clear_state_data(self, session: dict[str, Any] | None, state: str):
         key = f"_state_{self.name}_{state}"
