@@ -1,6 +1,12 @@
 import functools
 from collections.abc import Callable
+from typing import Any
+from typing import ParamSpec
+from typing import TypeVar
+from typing import cast
+from typing import overload
 
+from flask import Flask
 from flask import Response
 from flask import g
 from flask import json
@@ -8,8 +14,14 @@ from flask import request as _req
 from werkzeug.local import LocalProxy
 
 from authlib.consts import default_json_headers
+from authlib.oauth1 import ClientMixin
+from authlib.oauth1 import OAuth1Request
 from authlib.oauth1 import ResourceProtector as _ResourceProtector
+from authlib.oauth1 import TokenCredentialMixin
 from authlib.oauth1.errors import OAuth1Error
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 
 class ResourceProtector(_ResourceProtector):
@@ -48,11 +60,15 @@ class ResourceProtector(_ResourceProtector):
         )
     """
 
-    query_client: Callable
-    query_token: Callable
+    query_client: Callable[[str], Any]
+    query_token: Callable[[str, str], Any]
 
     def __init__(
-        self, app=None, query_client=None, query_token=None, exists_nonce=None
+        self,
+        app: Flask | None = None,
+        query_client: Callable[[str], Any] | None = None,
+        query_token: Callable[[str, str], Any] | None = None,
+        exists_nonce: Callable[..., Any] | None = None,
     ):
         if query_client is not None:
             self.query_client = query_client
@@ -66,7 +82,13 @@ class ResourceProtector(_ResourceProtector):
         if app:
             self.init_app(app)
 
-    def init_app(self, app, query_client=None, query_token=None, exists_nonce=None):
+    def init_app(
+        self,
+        app: Flask,
+        query_client: Callable[[str], Any] | None = None,
+        query_token: Callable[[str, str], Any] | None = None,
+        exists_nonce: Callable[..., Any] | None = None,
+    ) -> None:
         if query_client is not None:
             self.query_client = query_client
         if query_token is not None:
@@ -80,13 +102,15 @@ class ResourceProtector(_ResourceProtector):
 
         self.app = app
 
-    def get_client_by_id(self, client_id):
+    def get_client_by_id(self, client_id: str) -> ClientMixin | None:
         return self.query_client(client_id)
 
-    def get_token_credential(self, request):
-        return self.query_token(request.client_id, request.token)
+    def get_token_credential(
+        self, request: OAuth1Request
+    ) -> TokenCredentialMixin | None:
+        return self.query_token(cast(str, request.client_id), cast(str, request.token))
 
-    def exists_nonce(self, nonce, request):
+    def exists_nonce(self, nonce: str, request: OAuth1Request) -> bool:
         if not self._exists_nonce:
             raise RuntimeError('"exists_nonce" function is required.')
 
@@ -95,16 +119,24 @@ class ResourceProtector(_ResourceProtector):
         token = request.token
         return self._exists_nonce(nonce, timestamp, client_id, token)
 
-    def acquire_credential(self):
+    def acquire_credential(self) -> Any:
         body = list(_req.form.items(multi=True))
         req = self.validate_request(_req.method, _req.url, body, _req.headers)
         g.authlib_server_oauth1_credential = req.credential
         return req.credential
 
-    def __call__(self, scope=None):
-        def decorator(f):
+    @overload
+    def __call__(self, scope: Callable[_P, _R]) -> Callable[_P, _R | Response]: ...
+
+    @overload
+    def __call__(
+        self, scope: str | None = None
+    ) -> Callable[[Callable[_P, _R]], Callable[_P, _R | Response]]: ...
+
+    def __call__(self, scope: Any = None) -> Any:
+        def decorator(f: Callable[_P, _R]) -> Callable[_P, _R | Response]:
             @functools.wraps(f)
-            def decorated(*args, **kwargs):
+            def decorated(*args: _P.args, **kwargs: _P.kwargs) -> _R | Response:
                 try:
                     self.acquire_credential()
                 except OAuth1Error as error:
@@ -123,8 +155,8 @@ class ResourceProtector(_ResourceProtector):
         return decorator
 
 
-def _get_current_credential():
+def _get_current_credential() -> Any:
     return g.get("authlib_server_oauth1_credential")
 
 
-current_credential = LocalProxy(_get_current_credential)
+current_credential: Any = LocalProxy(_get_current_credential)

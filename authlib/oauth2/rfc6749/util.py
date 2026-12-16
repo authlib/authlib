@@ -8,8 +8,9 @@ from urllib.parse import unquote
 from authlib.common.encoding import to_unicode
 
 if TYPE_CHECKING:
+    from authlib.common._typing import Headers
+
     from .authorization_server import AuthorizationServer
-    from .requests import Headers
 
 
 def bind_server(obj: Any, server: "AuthorizationServer[Any, Any] | None") -> None:

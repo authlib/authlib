@@ -12,10 +12,15 @@ from authlib.common.security import is_secure_transport
 
 
 class OAuth1Error(AuthlibHTTPError):
-    def __init__(self, description=None, uri=None, status_code=None):
+    def __init__(
+        self,
+        description: str | None = None,
+        uri: str | None = None,
+        status_code: int | None = None,
+    ):
         super().__init__(None, description, uri, status_code)
 
-    def get_headers(self):
+    def get_headers(self) -> list[tuple[str, str]]:
         """Get a list of headers."""
         return [
             ("Content-Type", "application/x-www-form-urlencoded"),
@@ -29,7 +34,7 @@ class InsecureTransportError(OAuth1Error):
     description = "OAuth 1 MUST utilize https."
 
     @classmethod
-    def check(cls, uri):
+    def check(cls, uri: str) -> None:
         if not is_secure_transport(uri):
             raise cls()
 
@@ -49,7 +54,7 @@ class UnsupportedSignatureMethodError(OAuth1Error):
 class MissingRequiredParameterError(OAuth1Error):
     error = "missing_required_parameter"
 
-    def __init__(self, key):
+    def __init__(self, key: str):
         description = f'missing "{key}" in parameters'
         super().__init__(description=description)
 

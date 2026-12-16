@@ -4,15 +4,24 @@
 This module represents a direct implementation of :rfc:`5849#section-3.4`.
 """
 
+from __future__ import annotations
+
 import binascii
 import hashlib
 import hmac
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
+from typing import cast
 
 from authlib.common.encoding import to_bytes
 from authlib.common.encoding import to_unicode
 from authlib.common.urls import urlparse
 
 from .util import escape
+
+if TYPE_CHECKING:
+    from .client_auth import ClientAuth
+    from .wrapper import OAuth1Request
 
 SIGNATURE_HMAC_SHA1 = "HMAC-SHA1"
 SIGNATURE_RSA_SHA1 = "RSA-SHA1"
@@ -23,7 +32,9 @@ SIGNATURE_TYPE_QUERY = "QUERY"
 SIGNATURE_TYPE_BODY = "BODY"
 
 
-def construct_base_string(method, uri, params, host=None):
+def construct_base_string(
+    method: str, uri: str, params: Iterable[tuple[str, str]], host: str | None = None
+) -> str:
     """Generate signature base string from request, per :rfc:`5849#section-3.4.1`.
 
     For example, the HTTP request::
@@ -70,7 +81,7 @@ def construct_base_string(method, uri, params, host=None):
     )
 
 
-def normalize_base_string_uri(uri, host=None):
+def normalize_base_string_uri(uri: str, host: str | None = None) -> str:
     """Normalize Base String URI per :rfc:`5849#section-3.4.1.2`.
 
     For example, the HTTP request::
@@ -141,7 +152,7 @@ def normalize_base_string_uri(uri, host=None):
     return urlparse.urlunparse((scheme, netloc, path, params, "", ""))
 
 
-def normalize_parameters(params):
+def normalize_parameters(params: Iterable[tuple[str, str]]) -> str:
     """Normalize parameters per :rfc:`5849#section-3.4.1.3.2`.
 
     For example, the list of parameters from the previous section would
@@ -230,13 +241,15 @@ def normalize_parameters(params):
     return "&".join(parameter_parts)
 
 
-def generate_signature_base_string(request):
+def generate_signature_base_string(request: OAuth1Request) -> str:
     """Generate signature base string from request."""
     host = request.headers.get("Host")
     return construct_base_string(request.method, request.uri, request.params, host)
 
 
-def hmac_sha1_signature(base_string, client_secret, token_secret):
+def hmac_sha1_signature(
+    base_string: str, client_secret: str | None, token_secret: str | None
+) -> str:
     """Generate signature via HMAC-SHA1 method, per :rfc:`5849#section-3.4.2`.
 
     The "HMAC-SHA1" signature method uses the HMAC-SHA1 signature
@@ -278,7 +291,7 @@ def hmac_sha1_signature(base_string, client_secret, token_secret):
     return to_unicode(sig)
 
 
-def rsa_sha1_signature(base_string, rsa_private_key):
+def rsa_sha1_signature(base_string: str, rsa_private_key: str | bytes) -> str:
     """Generate signature via RSA-SHA1 method, per :rfc:`5849#section-3.4.3`.
 
     The "RSA-SHA1" signature method uses the RSASSA-PKCS1-v1_5 signature
@@ -295,7 +308,7 @@ def rsa_sha1_signature(base_string, rsa_private_key):
     return to_unicode(sig)
 
 
-def plaintext_signature(client_secret, token_secret):
+def plaintext_signature(client_secret: str | None, token_secret: str | None) -> str:
     """Generate signature via PLAINTEXT method, per :rfc:`5849#section-3.4.4`.
 
     The "PLAINTEXT" method does not employ a signature algorithm.  It
@@ -324,24 +337,24 @@ def plaintext_signature(client_secret, token_secret):
     return signature
 
 
-def sign_hmac_sha1(client, request):
+def sign_hmac_sha1(client: ClientAuth, request: OAuth1Request) -> str:
     """Sign a HMAC-SHA1 signature."""
     base_string = generate_signature_base_string(request)
     return hmac_sha1_signature(base_string, client.client_secret, client.token_secret)
 
 
-def sign_rsa_sha1(client, request):
+def sign_rsa_sha1(client: ClientAuth, request: OAuth1Request) -> str:
     """Sign a RSASSA-PKCS #1 v1.5 base64 encoded signature."""
     base_string = generate_signature_base_string(request)
-    return rsa_sha1_signature(base_string, client.rsa_key)
+    return rsa_sha1_signature(base_string, cast(str, client.rsa_key))
 
 
-def sign_plaintext(client, request):
+def sign_plaintext(client: ClientAuth, request: OAuth1Request) -> str:
     """Sign a PLAINTEXT signature."""
     return plaintext_signature(client.client_secret, client.token_secret)
 
 
-def verify_hmac_sha1(request):
+def verify_hmac_sha1(request: OAuth1Request) -> bool:
     """Verify a HMAC-SHA1 signature. It fails without a client secret."""
     client_secret = request.client_secret
     if not client_secret:
@@ -349,10 +362,10 @@ def verify_hmac_sha1(request):
 
     base_string = generate_signature_base_string(request)
     sig = hmac_sha1_signature(base_string, client_secret, request.token_secret)
-    return hmac.compare_digest(to_bytes(sig), to_bytes(request.signature))
+    return hmac.compare_digest(to_bytes(sig), to_bytes(cast(str, request.signature)))
 
 
-def verify_rsa_sha1(request):
+def verify_rsa_sha1(request: OAuth1Request) -> bool:
     """Verify a RSASSA-PKCS #1 v1.5 base64 encoded signature. It fails
     without an RSA public key."""
     from .rsa import verify_sha1
@@ -362,7 +375,7 @@ def verify_rsa_sha1(request):
         return False
 
     try:
-        sig = binascii.a2b_base64(to_bytes(request.signature))
+        sig = binascii.a2b_base64(to_bytes(cast(str, request.signature)))
     except binascii.Error:
         return False
 
@@ -370,11 +383,11 @@ def verify_rsa_sha1(request):
     return verify_sha1(sig, to_bytes(base_string), rsa_public_key)
 
 
-def verify_plaintext(request):
+def verify_plaintext(request: OAuth1Request) -> bool:
     """Verify a PLAINTEXT signature. It fails without a client secret."""
     client_secret = request.client_secret
     if not client_secret:
         return False
 
     sig = plaintext_signature(client_secret, request.token_secret)
-    return hmac.compare_digest(to_bytes(sig), to_bytes(request.signature))
+    return hmac.compare_digest(to_bytes(sig), to_bytes(cast(str, request.signature)))

@@ -3,7 +3,8 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
-from typing import Protocol
+
+from authlib.common._typing import Headers
 
 from ._typevars import ClientT
 from ._typevars import UserT
@@ -14,15 +15,6 @@ from .util import normalize_response_type
 
 if TYPE_CHECKING:
     from .token_endpoint import TokenFormat
-
-
-class Headers(Protocol):
-    """The HTTP headers of a request, such as a ``dict`` or the headers of
-    a web framework."""
-
-    def get(self, key: str, /) -> str | None: ...
-
-    def __contains__(self, key: str, /) -> bool: ...
 
 
 class OAuth2Payload:
