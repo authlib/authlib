@@ -4,6 +4,7 @@ import pytest
 from flask import json
 
 from authlib.common.urls import add_params_to_uri
+from authlib.oauth1 import ClientAuth
 from authlib.oauth1.rfc5849 import signature
 from tests.util import read_file_path
 
@@ -190,3 +191,74 @@ def test_decorator_without_parentheses(app, test_client):
     rv = test_client.get("/user-no-parens", headers=headers)
     data = json.loads(rv.data)
     assert "username" in data
+
+
+@pytest.mark.parametrize("use_cache", [True, False])
+def test_replay_with_an_encoded_nonce(app, test_client, use_cache):
+    """A signed request cannot be replayed with another encoding of its nonce."""
+    create_resource_server(app, use_cache, use_cache)
+    auth = ClientAuth("client", "secret", "valid-token", "valid-token-secret")
+    url, headers, _ = auth.prepare("GET", "http://localhost/user", {}, b"")
+
+    rv = test_client.get(url, headers=headers)
+    assert "username" in rv.json
+
+    rv = test_client.get(url, headers=headers)
+    assert rv.json["error"] == "invalid_nonce"
+
+    prefix = 'oauth_nonce="'
+    before, after = headers["Authorization"].split(prefix)
+    encoded = f"{before}{prefix}%25{ord(after[0]):02X}{after[1:]}"
+    rv = test_client.get(url, headers={"Authorization": encoded})
+    assert rv.json["error"] == "invalid_signature"
+
+
+@pytest.mark.parametrize(("sent", "valid"), [("realm=a", True), ("realm=b", False)])
+def test_realm_parameter_is_signed(app, test_client, sent, valid):
+    """Per RFC 5849 §3.4.1.3.1, only the realm of the header is not signed."""
+    create_resource_server(app)
+    auth = ClientAuth(
+        "client", "secret", "valid-token", "valid-token-secret", realm="Photos"
+    )
+    _, headers, _ = auth.prepare("GET", "http://localhost/user?realm=a", {}, b"")
+    rv = test_client.get(f"http://localhost/user?{sent}", headers=headers)
+    assert rv.json.get("error") == (None if valid else "invalid_signature")
+
+
+@pytest.mark.parametrize(
+    ("sent", "valid"),
+    [
+        ("tag=b&tag=a", True),
+        ("tag=b", False),
+        ("tag=a", False),
+        ("tag=b&tag=a&tag=c", False),
+        ("tag=c&tag=b&tag=a", False),
+    ],
+)
+def test_repeated_form_parameters_are_signed(app, test_client, sent, valid):
+    """All the values of a repeated form parameter are signed."""
+    create_resource_server(app)
+    auth = ClientAuth("client", "secret", "valid-token", "valid-token-secret")
+    _, headers, _ = auth.prepare(
+        "POST",
+        "http://localhost/user",
+        {"Content-Type": "application/x-www-form-urlencoded"},
+        "tag=b&tag=a",
+    )
+    rv = test_client.post("/user", data=sent, headers=headers)
+    assert rv.json.get("error") == (None if valid else "invalid_signature")
+
+
+@pytest.mark.parametrize("sent", ["tag=a&tag=b", "tag=b&tag=a"])
+def test_added_form_parameters_are_rejected(app, test_client, sent):
+    """A value cannot be added to a signed form parameter."""
+    create_resource_server(app)
+    auth = ClientAuth("client", "secret", "valid-token", "valid-token-secret")
+    _, headers, _ = auth.prepare(
+        "POST",
+        "http://localhost/user",
+        {"Content-Type": "application/x-www-form-urlencoded"},
+        "tag=a",
+    )
+    rv = test_client.post("/user", data=sent, headers=headers)
+    assert rv.json["error"] == "invalid_signature"

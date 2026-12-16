@@ -38,7 +38,9 @@ class OAuth1Request:
         params = []
         params.extend(self.query_params)
         params.extend(self.body_params)
-        params.extend(self.auth_params)
+        # Per RFC 5849 §3.4.1.3.1, the "realm" parameter of the "Authorization"
+        # header is excluded from the signature.
+        params.extend((k, v) for k, v in self.auth_params if k != "realm")
         self.params = params
 
     @property

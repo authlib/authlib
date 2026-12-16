@@ -8,6 +8,7 @@ from django.test import override_settings
 from authlib.common.encoding import to_unicode
 from authlib.common.urls import add_params_to_uri
 from authlib.integrations.django_oauth1 import ResourceProtector
+from authlib.oauth1 import ClientAuth
 from authlib.oauth1.rfc5849 import signature
 from tests.util import read_file_path
 
@@ -194,3 +195,29 @@ def test_decorator_without_parentheses(factory):
     resp = handle(request)
     data = json.loads(to_unicode(resp.content))
     assert "username" in data
+
+
+@pytest.mark.parametrize(
+    ("signed", "sent", "valid"),
+    [
+        ("tag=b&tag=a", "tag=b&tag=a", True),
+        ("tag=b&tag=a", "tag=a", False),
+        ("tag=a", "tag=a&tag=b", False),
+        ("tag=a", "tag=b&tag=a", False),
+    ],
+)
+def test_repeated_form_parameters_are_signed(factory, signed, sent, valid):
+    """All the values of a repeated form parameter are signed."""
+    content_type = "application/x-www-form-urlencoded"
+    auth = ClientAuth("client", "secret", "valid-token", "valid-token-secret")
+    _, headers, _ = auth.prepare(
+        "POST", "http://testserver/user", {"Content-Type": content_type}, signed
+    )
+    request = factory.post(
+        "/user",
+        sent,
+        content_type=content_type,
+        HTTP_AUTHORIZATION=headers["Authorization"],
+    )
+    data = json.loads(create_route()(request).content)
+    assert data.get("error") == (None if valid else "invalid_signature")

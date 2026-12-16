@@ -1,5 +1,6 @@
 import pytest
 
+from authlib.common.urls import extract_params
 from authlib.common.urls import is_valid_url
 
 
@@ -64,3 +65,19 @@ def test_fragments_not_allowed():
         is_valid_url("https://provider.test/cb#fragment", fragments_allowed=False)
         is False
     )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("a=1&a=2", [("a", "1"), ("a", "2")]),
+        ([("a", "1"), ("a", "2")], [("a", "1"), ("a", "2")]),
+        ({"a": "1"}, [("a", "1")]),
+        ([], []),
+        (["abc"], None),
+        ([1], None),
+        ("", None),
+    ],
+)
+def test_extract_params(raw, expected):
+    assert extract_params(raw) == expected

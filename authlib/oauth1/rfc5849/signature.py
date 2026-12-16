@@ -13,7 +13,6 @@ from authlib.common.encoding import to_unicode
 from authlib.common.urls import urlparse
 
 from .util import escape
-from .util import unescape
 
 SIGNATURE_HMAC_SHA1 = "HMAC-SHA1"
 SIGNATURE_RSA_SHA1 = "RSA-SHA1"
@@ -55,19 +54,11 @@ def construct_base_string(method, uri, params, host=None):
     base_string_uri = normalize_base_string_uri(uri, host)
 
     # Cleanup parameter sources per Section 3.4.1.3.1
-    unescaped_params = []
-    for k, v in params:
-        # The "oauth_signature" parameter MUST be excluded from the signature
-        if k in ("oauth_signature", "realm"):
-            continue
-
-        # ensure oauth params are unescaped
-        if k.startswith("oauth_"):
-            v = unescape(v)
-        unescaped_params.append((k, v))
+    # The "oauth_signature" parameter MUST be excluded from the signature
+    signed_params = [(k, v) for k, v in params if k != "oauth_signature"]
 
     # Normalize parameters per Section 3.4.1.3.2
-    normalized_params = normalize_parameters(unescaped_params)
+    normalized_params = normalize_parameters(signed_params)
 
     # construct base string
     return "&".join(
