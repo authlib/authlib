@@ -239,9 +239,12 @@ async def test_oauth2_authorize_expired_state(with_cache):
 
 
 @pytest.mark.asyncio
-async def test_oauth2_authorize_limits_pending_states_with_cache():
-    """With a cache, the session keeps the 10 most recent logins of each client."""
-    oauth = OAuth(cache=AsyncDummyCache())
+@pytest.mark.parametrize(("with_cache", "limit"), [(False, 5), (True, 10)])
+async def test_oauth2_authorize_limits_pending_states(with_cache, limit):
+    """The session keeps the most recent logins of all the clients, and the data
+    of the application.
+    """
+    oauth = OAuth(cache=AsyncDummyCache() if with_cache else None)
     clients = [
         oauth.register(
             name,
@@ -252,50 +255,17 @@ async def test_oauth2_authorize_limits_pending_states_with_cache():
         )
         for name in ("dev", "dev_work")
     ]
-    request = Request({"type": "http", "session": {}})
-    await clients[1].authorize_redirect(
-        request, "https://client.test/callback", state="other"
-    )
-    for i in range(12):
-        await clients[0].authorize_redirect(
-            request, "https://client.test/callback", state=f"s{i}"
-        )
+    app_data = {"_state_app": "data", "_state_user": {"client": "acme", "exp": 0}}
+    logins = [("dev", "dev_work")[i % 2] + f"_s{i}" for i in range(14)]
+    expected = {f"_state_{login}" for login in logins[-limit:]} | set(app_data)
 
-    assert set(request.session) == {"_state_dev_work_other"} | {
-        f"_state_dev_s{i}" for i in range(2, 12)
-    }
-
-
-@pytest.mark.asyncio
-async def test_oauth2_authorize_limits_pending_states_without_cache():
-    """Without a cache, the session keeps the 5 most recent logins of all the
-    clients, and the data of the application.
-    """
-    oauth = OAuth()
-    clients = [
-        oauth.register(
-            name,
-            client_id="dev",
-            client_secret="dev",
-            access_token_url="https://provider.test/token",
-            authorize_url="https://provider.test/authorize",
-        )
-        for name in ("dev", "other")
-    ]
-    request = Request({"type": "http", "session": {"_state_app": "data"}})
-    for i in range(12):
+    request = Request({"type": "http", "session": dict(app_data)})
+    for i in range(14):
         await clients[i % 2].authorize_redirect(
             request, "https://client.test/callback", state=f"s{i}"
         )
 
-    assert set(request.session) == {
-        "_state_app",
-        "_state_other_s7",
-        "_state_dev_s8",
-        "_state_other_s9",
-        "_state_dev_s10",
-        "_state_other_s11",
-    }
+    assert set(request.session) == expected
 
 
 @pytest.mark.asyncio

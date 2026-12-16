@@ -35,6 +35,7 @@ class FlaskAppMixin:
     def save_authorize_data(self, **kwargs):
         state = kwargs.pop("state", None)
         if state:
+            kwargs.pop("url", None)
             kwargs["flow"] = "authorize"
             self.framework.set_state_data(session, state, kwargs)
         else:

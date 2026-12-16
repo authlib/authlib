@@ -9,6 +9,8 @@ token_update = _signal.signal("token_update")
 
 
 class FlaskIntegration(FrameworkIntegration):
+    _session_in_cookie = True
+
     def update_token(self, token, refresh_token=None, access_token=None):
         token_update.send(
             current_app._get_current_object(),

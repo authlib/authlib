@@ -5,6 +5,8 @@ import time
 class FrameworkIntegration:
     expires_in = 3600
     _max_states = 10
+    _max_states_without_cache = 5
+    _session_in_cookie = False
 
     def __init__(self, name, cache=None):
         self.name = name
@@ -37,8 +39,14 @@ class FrameworkIntegration:
                     session.pop(key)
 
     def _limit_session_state(self, session):
-        """Make room for a new entry by removing the oldest ones of this client."""
+        """Make room for a new entry by removing the oldest ones of this client,
+        or of all the clients when they share a session cookie.
+        """
         self._clear_session_state(session)
+        if self._session_in_cookie:
+            self._limit_cookie_state(session)
+            return
+
         prefix = f"_state_{self.name}_"
         keys = [
             key
@@ -48,6 +56,23 @@ class FrameworkIntegration:
         ]
         keys.sort(key=lambda key: session[key]["exp"], reverse=True)
         for key in keys[self._max_states - 1 :]:
+            session.pop(key)
+
+    def _limit_cookie_state(self, session):
+        """Make room for a new entry by removing the oldest ones of all the
+        clients.
+        """
+        prefix = f"_state_{self.name}_"
+        keys = [
+            key
+            for key, value in session.items()
+            if isinstance(value, dict)
+            and "exp" in value
+            and key.startswith((prefix, f"_state_{value.get('client')}_"))
+        ]
+        keys.sort(key=lambda key: session[key]["exp"], reverse=True)
+        limit = self._max_states if self.cache else self._max_states_without_cache
+        for key in keys[limit - 1 :]:
             session.pop(key)
 
     def get_state_data(self, session, state):
