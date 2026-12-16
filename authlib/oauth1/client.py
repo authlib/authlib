@@ -43,7 +43,7 @@ class OAuth1Client(Generic[TokenResultT]):
             raise ValueError('Missing "client_id"')
 
         self.session = session
-        self.auth: Any = self.auth_class(
+        self.auth = self.auth_class(
             client_id,
             client_secret=client_secret,
             token=token,

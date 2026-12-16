@@ -8,15 +8,16 @@ per `Section 3.1`_.
 """
 
 import logging
-import sys
 from collections.abc import Callable
 from typing import Any
 from typing import Generic
+from typing import Protocol
 from typing import cast
 
 from joserfc import jwt
 
 from authlib._joserfc_helpers import add_key_id
+from authlib.common._typing import TypeVar
 from authlib.oauth2.rfc6749 import AuthorizationCodeGrant
 from authlib.oauth2.rfc6749 import OAuth2Request
 from authlib.oauth2.rfc6749 import OAuth2Response
@@ -28,7 +29,6 @@ from authlib.oauth2.rfc6749.util import list_to_scope
 from authlib.oauth2.rfc6749.util import scope_to_list
 
 from ..claims import UserInfo
-from ..models import AuthorizationCodeMixin
 from ._legacy import LegacyMixin
 from .util import OPENID_AUTHORIZATION_PARAMETERS
 from .util import _OpenIDRequest
@@ -49,13 +49,21 @@ from .util import validate_request_object_support
 from .util import validate_request_prompt
 from .util import validate_requested_sub
 
-if sys.version_info >= (3, 13):
-    from typing import TypeVar
-else:
-    from typing_extensions import TypeVar
+
+class _OpenIDAuthorizationCode(Protocol):
+    def get_scope(self) -> str | None: ...
+
+    def get_nonce(self) -> str | None: ...
+
+    def get_auth_time(self) -> int | None: ...
+
+    def get_acr(self) -> str | None: ...
+
+    def get_amr(self) -> list[str] | None: ...
+
 
 #: The authorization code model, with the OpenID Connect methods.
-CodeT = TypeVar("CodeT", bound=AuthorizationCodeMixin, default=Any)
+CodeT = TypeVar("CodeT", bound=_OpenIDAuthorizationCode, default=Any)
 
 log = logging.getLogger(__name__)
 

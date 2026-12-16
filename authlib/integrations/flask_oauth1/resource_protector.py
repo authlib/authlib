@@ -3,7 +3,6 @@ from collections.abc import Callable
 from typing import Any
 from typing import ParamSpec
 from typing import TypeVar
-from typing import cast
 from typing import overload
 
 from flask import Flask
@@ -108,7 +107,9 @@ class ResourceProtector(_ResourceProtector):
     def get_token_credential(
         self, request: OAuth1Request
     ) -> TokenCredentialMixin | None:
-        return self.query_token(cast(str, request.client_id), cast(str, request.token))
+        assert request.client_id is not None
+        assert request.token is not None
+        return self.query_token(request.client_id, request.token)
 
     def exists_nonce(self, nonce: str, request: OAuth1Request) -> bool:
         if not self._exists_nonce:

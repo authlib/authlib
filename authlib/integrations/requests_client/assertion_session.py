@@ -1,8 +1,6 @@
 from collections.abc import Callable
 from collections.abc import Mapping
 from typing import Any
-from typing import ClassVar
-from typing import cast
 
 from requests import Response
 from requests import Session
@@ -34,12 +32,13 @@ class AssertionSession(AssertionClient[OAuth2Token], Session):
     :param headers: HTTP headers to send with every request of the session.
     """
 
-    token_auth_class: ClassVar[type[TokenAuth] | None] = AssertionAuth
-    JWT_BEARER_GRANT_TYPE: ClassVar[str | None] = JWTBearerGrant.GRANT_TYPE
-    ASSERTION_METHODS: ClassVar[dict[Any, Callable[..., str | bytes]]] = {
+    token_auth_class: type[TokenAuth] | None = AssertionAuth
+    token_auth: AssertionAuth
+    JWT_BEARER_GRANT_TYPE: str = JWTBearerGrant.GRANT_TYPE
+    ASSERTION_METHODS: dict[Any, Callable[..., str | bytes]] = {
         JWT_BEARER_GRANT_TYPE: JWTBearerGrant.sign,
     }
-    DEFAULT_GRANT_TYPE: ClassVar[str | None] = JWT_BEARER_GRANT_TYPE
+    DEFAULT_GRANT_TYPE: str = JWT_BEARER_GRANT_TYPE
 
     def __init__(
         self,
@@ -89,5 +88,5 @@ class AssertionSession(AssertionClient[OAuth2Token], Session):
         if self.default_timeout:
             kwargs.setdefault("timeout", self.default_timeout)
         if not withhold_token and auth is None:
-            auth = cast(Any, self.token_auth)
+            auth = self.token_auth
         return super().request(method, url, auth=auth, **kwargs)

@@ -1,7 +1,6 @@
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
-from typing import cast
 
 from ._typevars import ClientT
 from ._typevars import TokenT
@@ -71,8 +70,9 @@ class TokenEndpoint(Endpoint[ClientT, UserT], Generic[ClientT, UserT, TokenT]):
         self, request: OAuth2Request[ClientT, UserT]
     ) -> ClientT:
         """Authenticate client for endpoint with ``CLIENT_AUTH_METHODS``."""
+        assert self.ENDPOINT_NAME is not None
         client = self.server.authenticate_client(
-            request, self.CLIENT_AUTH_METHODS, cast(str, self.ENDPOINT_NAME)
+            request, self.CLIENT_AUTH_METHODS, self.ENDPOINT_NAME
         )
         request.client = client
         return client

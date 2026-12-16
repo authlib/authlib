@@ -210,7 +210,8 @@ def check_framework_responses(
     django_server: DjangoAuthorizationServer[Client, User],
 ) -> None:
     assert_type(flask_server.create_token_response(), Response)
-    assert_type(flask_server.create_endpoint_response("revocation"), Response | None)
+    assert_type(flask_server.create_endpoint_response("revocation"), Response)
+    assert_type(flask_server.create_endpoint_response("end_session"), Response | None)
     assert_type(django_server.create_authorization_response(), HttpResponse)
     register_endpoints(flask_server)
 
@@ -222,3 +223,8 @@ def check_request_attributes(request: OAuth2Request[Client, User]) -> None:
     # A wrong attribute of the application models is still an error.
     _ = request.client.unknown  # ty: ignore[missing-union-attribute]
     _ = request.user.unknown  # ty: ignore[missing-union-attribute]
+
+
+def check_grant_types() -> None:
+    assert_type(AuthorizationCodeGrant.GRANT_TYPE, str)
+    assert_type(grants.ClientCredentialsGrant.GRANT_TYPE, str)

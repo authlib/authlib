@@ -88,7 +88,7 @@ class AsyncOAuth1Client(
         :param kwargs: Extra parameters to include for fetching access token.
         :return: A token dict.
         """
-        auth = cast(Any, self.auth)
+        auth = cast(OAuth1Auth, self.auth)
         if verifier:
             auth.verifier = verifier
         if not auth.verifier:

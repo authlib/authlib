@@ -1,19 +1,14 @@
 import functools
-import sys
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
 from typing import Any
-from typing import ClassVar
 from typing import Generic
 from typing import overload
 
-from .framework_integration import FrameworkIntegration
+from authlib.common._typing import TypeVar
 
-if sys.version_info >= (3, 13):
-    from typing import TypeVar
-else:
-    from typing_extensions import TypeVar
+from .framework_integration import FrameworkIntegration
 
 __all__ = ["BaseOAuth"]
 
@@ -57,9 +52,7 @@ class BaseOAuth(Generic[AppT, OAuth1AppT]):
 
     oauth1_client_cls: type[Any]
     oauth2_client_cls: type[Any]
-    framework_integration_cls: ClassVar[type[FrameworkIntegration]] = (
-        FrameworkIntegration
-    )
+    framework_integration_cls: type[FrameworkIntegration] = FrameworkIntegration
 
     def __init__(
         self,

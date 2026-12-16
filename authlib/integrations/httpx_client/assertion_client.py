@@ -2,8 +2,6 @@ from collections.abc import Callable
 from collections.abc import Coroutine
 from collections.abc import Mapping
 from typing import Any
-from typing import ClassVar
-from typing import cast
 
 from authlib.common.errors import AuthlibBaseError
 from authlib.oauth2.auth import TokenAuth
@@ -25,13 +23,14 @@ __all__ = ["AsyncAssertionClient"]
 class AsyncAssertionClient(
     _AssertionClient[Coroutine[Any, Any, OAuth2Token]], httpx2.AsyncClient
 ):
-    token_auth_class: ClassVar[type[TokenAuth] | None] = OAuth2Auth
-    oauth_error_class: ClassVar[type[AuthlibBaseError]] = OAuthError
-    JWT_BEARER_GRANT_TYPE: ClassVar[str | None] = JWTBearerGrant.GRANT_TYPE
-    ASSERTION_METHODS: ClassVar[dict[Any, Callable[..., str | bytes]]] = {
+    token_auth_class: type[TokenAuth] | None = OAuth2Auth
+    token_auth: OAuth2Auth
+    oauth_error_class: type[AuthlibBaseError] = OAuthError
+    JWT_BEARER_GRANT_TYPE: str = JWTBearerGrant.GRANT_TYPE
+    ASSERTION_METHODS: dict[Any, Callable[..., str | bytes]] = {
         JWT_BEARER_GRANT_TYPE: JWTBearerGrant.sign,
     }
-    DEFAULT_GRANT_TYPE: ClassVar[str | None] = JWT_BEARER_GRANT_TYPE
+    DEFAULT_GRANT_TYPE: str = JWT_BEARER_GRANT_TYPE
 
     def __init__(
         self,
@@ -79,7 +78,7 @@ class AsyncAssertionClient(
             if not self.token or self.token.is_expired():
                 await self.refresh_token()
 
-            auth = cast(Any, self.token_auth)
+            auth = self.token_auth
         return await super().request(method, url, auth=auth, **kwargs)
 
     async def _refresh_token(self, data: dict[str, Any]) -> OAuth2Token:
@@ -91,13 +90,14 @@ class AsyncAssertionClient(
 
 
 class AssertionClient(_AssertionClient[OAuth2Token], httpx2.Client):
-    token_auth_class: ClassVar[type[TokenAuth] | None] = OAuth2Auth
-    oauth_error_class: ClassVar[type[AuthlibBaseError]] = OAuthError
-    JWT_BEARER_GRANT_TYPE: ClassVar[str | None] = JWTBearerGrant.GRANT_TYPE
-    ASSERTION_METHODS: ClassVar[dict[Any, Callable[..., str | bytes]]] = {
+    token_auth_class: type[TokenAuth] | None = OAuth2Auth
+    token_auth: OAuth2Auth
+    oauth_error_class: type[AuthlibBaseError] = OAuthError
+    JWT_BEARER_GRANT_TYPE: str = JWTBearerGrant.GRANT_TYPE
+    ASSERTION_METHODS: dict[Any, Callable[..., str | bytes]] = {
         JWT_BEARER_GRANT_TYPE: JWTBearerGrant.sign,
     }
-    DEFAULT_GRANT_TYPE: ClassVar[str | None] = JWT_BEARER_GRANT_TYPE
+    DEFAULT_GRANT_TYPE: str = JWT_BEARER_GRANT_TYPE
 
     def __init__(
         self,
@@ -145,5 +145,5 @@ class AssertionClient(_AssertionClient[OAuth2Token], httpx2.Client):
             if not self.token or self.token.is_expired():
                 self.refresh_token()
 
-            auth = cast(Any, self.token_auth)
+            auth = self.token_auth
         return super().request(method, url, auth=auth, **kwargs)

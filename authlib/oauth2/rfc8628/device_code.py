@@ -69,8 +69,8 @@ class DeviceCodeGrant(
         indication that the client should continue to poll.
     """
 
-    GRANT_TYPE: ClassVar[str | None] = DEVICE_CODE_GRANT_TYPE
-    TOKEN_ENDPOINT_AUTH_METHODS: ClassVar[list[str]] = [
+    GRANT_TYPE: ClassVar[str] = DEVICE_CODE_GRANT_TYPE
+    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = [
         "client_secret_basic",
         "client_secret_post",
         "none",
@@ -109,7 +109,6 @@ class DeviceCodeGrant(
             raise InvalidRequestError("Missing 'device_code' in payload")
 
         client = self.authenticate_token_endpoint_client()
-        assert self.GRANT_TYPE is not None
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'",

@@ -36,16 +36,19 @@ class BaseGrant(Hookable, Generic[ClientT, UserT]):
     user models, such as ``AuthorizationCodeGrant[Client, User, AuthCode]``."""
 
     #: Allowed client auth methods for token endpoint
-    TOKEN_ENDPOINT_AUTH_METHODS: ClassVar[list[str]] = ["client_secret_basic"]
+    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = ["client_secret_basic"]
 
-    #: Designed for which "grant_type"
-    GRANT_TYPE: ClassVar[str | None] = None
+    if TYPE_CHECKING:
+        #: Designed for which "grant_type"
+        GRANT_TYPE: ClassVar[str]
+    else:
+        GRANT_TYPE = None
 
     # NOTE: there is no charset for application/json, since
     # application/json should always in UTF-8.
     # The example on RFC is incorrect.
     # https://tools.ietf.org/html/rfc4627
-    TOKEN_RESPONSE_HEADER: ClassVar[list[tuple[str, str]]] = default_json_headers
+    TOKEN_RESPONSE_HEADER: list[tuple[str, str]] = default_json_headers
 
     def __init__(
         self,
@@ -177,8 +180,11 @@ class TokenEndpointMixin(Hookable, Generic[ClientT, UserT]):
     #: Allowed HTTP methods of this token endpoint
     TOKEN_ENDPOINT_HTTP_METHODS: ClassVar[list[str]] = ["POST"]
 
-    #: Designed for which "grant_type"
-    GRANT_TYPE: ClassVar[str | None] = None
+    if TYPE_CHECKING:
+        #: Designed for which "grant_type"
+        GRANT_TYPE: ClassVar[str]
+    else:
+        GRANT_TYPE = None
 
     @classmethod
     def check_token_endpoint(cls, request: OAuth2Request[Any, Any]) -> bool:

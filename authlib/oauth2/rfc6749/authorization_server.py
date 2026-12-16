@@ -4,9 +4,11 @@ from collections.abc import Sequence
 from functools import partial
 from typing import Any
 from typing import Generic
+from typing import Literal
 from typing import TypeVar
 from typing import cast
 from typing import get_origin
+from typing import overload
 
 from joserfc.errors import MissingKeyError
 from joserfc.jwk import Key
@@ -611,6 +613,14 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
         endpoint = cast(Endpoint[ClientT, UserT], self._endpoints[name][0])
         request = endpoint.create_endpoint_request(request)
         return endpoint.validate_request(request)
+
+    @overload
+    def create_endpoint_response(
+        self, name: Literal["end_session"], request: Any = None
+    ) -> ResponseT | None: ...
+
+    @overload
+    def create_endpoint_response(self, name: str, request: Any = None) -> ResponseT: ...
 
     def create_endpoint_response(
         self, name: str, request: Any = None

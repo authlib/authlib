@@ -1,11 +1,11 @@
 import logging
-import sys
 from collections.abc import Callable
 from collections.abc import Mapping
 from typing import Any
 from typing import Generic
 from typing import Protocol
 
+from authlib.common._typing import TypeVar
 from authlib.common._typing import URLObject
 from authlib.common.urls import urlparse
 from authlib.oauth2.rfc6749 import OAuth2Token
@@ -14,11 +14,6 @@ from .errors import MissingRequestTokenError
 from .errors import MissingTokenError
 from .sync_app import OAuth1Base
 from .sync_app import OAuth2Base
-
-if sys.version_info >= (3, 13):
-    from typing import TypeVar
-else:
-    from typing_extensions import TypeVar
 
 log = logging.getLogger(__name__)
 

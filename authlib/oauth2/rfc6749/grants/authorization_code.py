@@ -64,16 +64,16 @@ class AuthorizationCodeGrant(
     """
 
     #: Allowed client auth methods for token endpoint
-    TOKEN_ENDPOINT_AUTH_METHODS: ClassVar[list[str]] = [
+    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = [
         "client_secret_basic",
         "client_secret_post",
     ]
 
     #: Generated "code" length
-    AUTHORIZATION_CODE_LENGTH: ClassVar[int] = 48
+    AUTHORIZATION_CODE_LENGTH: int = 48
 
     RESPONSE_TYPES: ClassVar[set[str]] = {"code"}
-    GRANT_TYPE: ClassVar[str | None] = "authorization_code"
+    GRANT_TYPE: ClassVar[str] = "authorization_code"
 
     def validate_authorization_request(self) -> str:
         """The client constructs the request URI by adding the following
@@ -223,7 +223,6 @@ class AuthorizationCodeGrant(
         client = self.authenticate_token_endpoint_client()
 
         log.debug("Validate token request of %r", client)
-        assert self.GRANT_TYPE is not None
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"

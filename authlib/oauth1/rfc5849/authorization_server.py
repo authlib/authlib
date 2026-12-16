@@ -28,7 +28,8 @@ class AuthorizationServer(BaseServer):
     TEMPORARY_CREDENTIALS_METHOD = "POST"
 
     def _get_client(self, request: OAuth1Request) -> ClientMixin | None:
-        client = self.get_client_by_id(cast(str, request.client_id))
+        assert request.client_id is not None
+        client = self.get_client_by_id(request.client_id)
         request.client = client
         return client
 

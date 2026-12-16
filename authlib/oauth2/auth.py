@@ -3,7 +3,6 @@ from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import MutableMapping
 from typing import Any
-from typing import ClassVar
 from typing import cast
 from urllib.parse import quote
 
@@ -98,7 +97,7 @@ class ClientAuth:
 
     encode_client_credentials = True
 
-    DEFAULT_AUTH_METHODS: ClassVar[dict[str, Callable[..., _RequestParts]]] = {
+    DEFAULT_AUTH_METHODS: dict[str, Callable[..., _RequestParts]] = {
         "client_secret_basic": encode_client_secret_basic,
         "client_secret_post": encode_client_secret_post,
         "none": encode_none,
@@ -146,8 +145,8 @@ class TokenAuth:
         * uri
     """
 
-    DEFAULT_TOKEN_TYPE: ClassVar[str] = "bearer"
-    SIGN_METHODS: ClassVar[dict[str, Callable[..., Any]]] = {"bearer": add_bearer_token}
+    DEFAULT_TOKEN_TYPE: str = "bearer"
+    SIGN_METHODS: dict[str, Callable[..., Any]] = {"bearer": add_bearer_token}
 
     def __init__(
         self,

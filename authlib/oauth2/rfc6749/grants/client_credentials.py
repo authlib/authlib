@@ -34,7 +34,7 @@ class ClientCredentialsGrant(
     :rfc:`6749#section-4.4`
     """
 
-    GRANT_TYPE: ClassVar[str | None] = "client_credentials"
+    GRANT_TYPE: ClassVar[str] = "client_credentials"
 
     def validate_token_request(self) -> None:
         """The client makes a request to the token endpoint by adding the
@@ -72,7 +72,6 @@ class ClientCredentialsGrant(
         client = self.authenticate_token_endpoint_client()
         log.debug("Validate token request of %r", client)
 
-        assert self.GRANT_TYPE is not None
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"

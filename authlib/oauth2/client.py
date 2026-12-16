@@ -3,7 +3,6 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import MutableMapping
 from typing import Any
-from typing import ClassVar
 from typing import Generic
 from typing import Protocol
 from typing import cast
@@ -140,17 +139,17 @@ class OAuth2Client(Generic[TokenResultT, ResponseResultT]):
         requires. Set it to ``False`` for a server that does not decode them.
     """
 
-    client_auth_class: ClassVar[type[ClientAuth]] = ClientAuth
-    token_auth_class: ClassVar[type[TokenAuth]] = TokenAuth
-    oauth_error_class: ClassVar[type[AuthlibBaseError]] = OAuth2Error
+    client_auth_class: type[ClientAuth] = ClientAuth
+    token_auth_class: type[TokenAuth] = TokenAuth
+    oauth_error_class: type[AuthlibBaseError] = OAuth2Error
 
-    EXTRA_AUTHORIZE_PARAMS: ClassVar[Iterable[str]] = (
+    EXTRA_AUTHORIZE_PARAMS: Iterable[str] = (
         "response_mode",
         "nonce",
         "prompt",
         "login_hint",
     )
-    SESSION_REQUEST_PARAMS: ClassVar[Iterable[str]] = []
+    SESSION_REQUEST_PARAMS: Iterable[str] = []
 
     def __init__(
         self,

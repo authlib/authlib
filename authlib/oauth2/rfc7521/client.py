@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from typing import Any
-from typing import ClassVar
 from typing import Generic
 from typing import cast
 
@@ -24,10 +24,14 @@ class AssertionClient(Generic[TokenResultT]):
         other arguments, such as ``scope``, take precedence.
     """
 
-    DEFAULT_GRANT_TYPE: ClassVar[str | None] = None
-    ASSERTION_METHODS: ClassVar[dict[Any, Callable[..., str | bytes]]] = {}
-    token_auth_class: ClassVar[type[TokenAuth] | None] = None
-    oauth_error_class: ClassVar[type[AuthlibBaseError]] = OAuth2Error
+    if TYPE_CHECKING:
+        DEFAULT_GRANT_TYPE: str
+    else:
+        DEFAULT_GRANT_TYPE = None
+
+    ASSERTION_METHODS: dict[Any, Callable[..., str | bytes]] = {}
+    token_auth_class: type[TokenAuth] | None = None
+    oauth_error_class: type[AuthlibBaseError] = OAuth2Error
 
     def __init__(
         self,

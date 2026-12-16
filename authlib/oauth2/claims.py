@@ -36,7 +36,7 @@ def _has_type(value: object, expected: _ClaimType) -> bool:
 
 
 class BaseClaims(dict[str, Any]):
-    registry_cls: ClassVar[type[BaseClaimsRegistry]] = BaseClaimsRegistry
+    registry_cls: type[BaseClaimsRegistry] = BaseClaimsRegistry
     REGISTERED_CLAIMS: ClassVar[list[str]] = []
 
     #: Expected type of each claim, such as ``str``, ``(int, float)`` or
@@ -55,7 +55,8 @@ class BaseClaims(dict[str, Any]):
         self._validate_hooks: dict[str, Callable[[BaseClaims, Any], bool]] = {}
         self.header = header
         self.options: dict[str, ClaimsOption] = {
-            key: option.copy() for key, option in (options or {}).items()
+            key: cast(ClaimsOption, dict(option))
+            for key, option in (options or {}).items()
         }
         self._extract_validate_hooks(self.options)
         self.params: dict[str, Any] = params or {}

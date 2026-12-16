@@ -1,11 +1,7 @@
-import sys
 import time
 from typing import Any
 
-if sys.version_info >= (3, 13):
-    from typing import TypeVar
-else:
-    from typing_extensions import TypeVar
+from authlib.common._typing import TypeVar
 
 
 class DeviceCredentialMixin:

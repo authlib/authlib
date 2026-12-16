@@ -1,17 +1,13 @@
-import sys
 from collections.abc import Callable
 from typing import Any
+
+from authlib.common._typing import TypeVar
 
 from ..base_client import BaseOAuth
 from ..base_client import OAuthError
 from .apps import StarletteOAuth1App
 from .apps import StarletteOAuth2App
 from .integration import StarletteIntegration
-
-if sys.version_info >= (3, 13):
-    from typing import TypeVar
-else:
-    from typing_extensions import TypeVar
 
 #: The OAuth 2.0 applications of a registry.
 AppT = TypeVar("AppT", default=StarletteOAuth2App)

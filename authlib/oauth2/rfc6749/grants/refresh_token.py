@@ -34,10 +34,10 @@ class RefreshTokenGrant(
     Access Token per :rfc:`6749#section-6`.
     """
 
-    GRANT_TYPE: ClassVar[str | None] = "refresh_token"
+    GRANT_TYPE: ClassVar[str] = "refresh_token"
 
     #: The authorization server MAY issue a new refresh token
-    INCLUDE_NEW_REFRESH_TOKEN: ClassVar[bool] = False
+    INCLUDE_NEW_REFRESH_TOKEN: bool = False
 
     def _validate_request_client(self) -> ClientT:
         # require client authentication for confidential clients or for any
@@ -46,7 +46,6 @@ class RefreshTokenGrant(
         client = self.authenticate_token_endpoint_client()
         log.debug("Validate token request of %r", client)
 
-        assert self.GRANT_TYPE is not None
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"

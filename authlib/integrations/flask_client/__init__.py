@@ -1,10 +1,11 @@
-import sys
 from collections.abc import Callable
 from typing import Any
 from typing import overload
 
 from flask import Flask
 from werkzeug.local import LocalProxy
+
+from authlib.common._typing import TypeVar
 
 from ..base_client import BaseOAuth
 from ..base_client import OAuthError
@@ -13,11 +14,6 @@ from .apps import FlaskOAuth1App
 from .apps import FlaskOAuth2App
 from .integration import FlaskIntegration
 from .integration import token_update
-
-if sys.version_info >= (3, 13):
-    from typing import TypeVar
-else:
-    from typing_extensions import TypeVar
 
 #: The OAuth 2.0 applications of a registry.
 AppT = TypeVar("AppT", default=FlaskOAuth2App)

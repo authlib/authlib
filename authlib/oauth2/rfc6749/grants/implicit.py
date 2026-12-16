@@ -73,12 +73,12 @@ class ImplicitGrant(
     """
 
     #: authorization_code grant type has authorization endpoint
-    AUTHORIZATION_ENDPOINT: ClassVar[bool] = True
+    AUTHORIZATION_ENDPOINT: bool = True
     #: Allowed client auth methods for token endpoint
-    TOKEN_ENDPOINT_AUTH_METHODS: ClassVar[list[str]] = ["none"]
+    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = ["none"]
 
     RESPONSE_TYPES: ClassVar[set[str]] = {"token"}
-    GRANT_TYPE: ClassVar[str | None] = "implicit"
+    GRANT_TYPE: ClassVar[str] = "implicit"
     ERROR_RESPONSE_FRAGMENT: ClassVar[bool] = True
 
     #: Per RFC 6749 §4.2.2, the access token goes in the fragment.

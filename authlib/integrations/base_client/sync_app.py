@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from typing import Any
 from typing import ClassVar
 from typing import Generic
-from typing import cast
 
 from authlib.common._typing import ResponseResultT
 from authlib.common._typing import URLObject
@@ -35,7 +34,7 @@ class BaseApp(Generic[ResponseResultT]):
     """A remote application. Its type argument is what the methods that send
     a request return: a response, or a coroutine of the response."""
 
-    client_cls: ClassVar[Any] = None
+    client_cls: Any = None
     OAUTH_APP_CONFIG: ClassVar[dict[str, Any] | None] = None
 
     def request(
@@ -128,7 +127,7 @@ class _RequestMixin:
 
 
 class OAuth1Base:
-    client_cls: ClassVar[Any] = None
+    client_cls: Any = None
 
     def __init__(
         self,
@@ -231,7 +230,7 @@ class OAuth1Mixin(_RequestMixin, OAuth1Base, Generic[ResponseResultT]):
 
 
 class OAuth2Base:
-    client_cls: ClassVar[Any] = None
+    client_cls: Any = None
 
     def __init__(
         self,
@@ -297,9 +296,8 @@ class OAuth2Base:
         if expected := self._register_kwargs.get("issuer"):
             valid = issuer == expected
         else:
-            valid = _is_metadata_url_issuer(
-                cast(str, self._server_metadata_url), issuer
-            )
+            assert self._server_metadata_url is not None
+            valid = _is_metadata_url_issuer(self._server_metadata_url, issuer)
 
         if not valid:
             raise MismatchingIssuerError(

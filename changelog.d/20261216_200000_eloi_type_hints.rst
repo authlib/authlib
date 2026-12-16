@@ -1,0 +1,18 @@
+Breaking changes
+~~~~~~~~~~~~~~~~
+
+- A class that inherits from an Authlib class and from ``Generic`` must put
+  ``Generic`` last.
+
+Added
+~~~~~
+
+- Authlib ships type hints, except the deprecated ``authlib.jose`` module.
+  Server classes take your models as type arguments, such as
+  ``AuthorizationCodeGrant[Client, User, AuthorizationCode]``. Uninstall
+  ``types-Authlib`` if you have it.
+
+Changed
+~~~~~~~
+
+- Authlib depends on ``typing-extensions`` with Python 3.11 and 3.12.

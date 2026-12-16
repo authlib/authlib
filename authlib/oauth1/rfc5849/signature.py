@@ -362,7 +362,8 @@ def verify_hmac_sha1(request: OAuth1Request) -> bool:
 
     base_string = generate_signature_base_string(request)
     sig = hmac_sha1_signature(base_string, client_secret, request.token_secret)
-    return hmac.compare_digest(to_bytes(sig), to_bytes(cast(str, request.signature)))
+    assert request.signature is not None
+    return hmac.compare_digest(to_bytes(sig), to_bytes(request.signature))
 
 
 def verify_rsa_sha1(request: OAuth1Request) -> bool:
@@ -374,8 +375,9 @@ def verify_rsa_sha1(request: OAuth1Request) -> bool:
     if not rsa_public_key:
         return False
 
+    assert request.signature is not None
     try:
-        sig = binascii.a2b_base64(to_bytes(cast(str, request.signature)))
+        sig = binascii.a2b_base64(to_bytes(request.signature))
     except binascii.Error:
         return False
 
@@ -390,4 +392,5 @@ def verify_plaintext(request: OAuth1Request) -> bool:
         return False
 
     sig = plaintext_signature(client_secret, request.token_secret)
-    return hmac.compare_digest(to_bytes(sig), to_bytes(cast(str, request.signature)))
+    assert request.signature is not None
+    return hmac.compare_digest(to_bytes(sig), to_bytes(request.signature))

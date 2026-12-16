@@ -1,4 +1,4 @@
-import sys
+from authlib.common._typing import TypeVar
 
 from ..base_client import BaseOAuth
 from ..base_client import OAuthError
@@ -6,11 +6,6 @@ from .apps import DjangoOAuth1App
 from .apps import DjangoOAuth2App
 from .integration import DjangoIntegration
 from .integration import token_update
-
-if sys.version_info >= (3, 13):
-    from typing import TypeVar
-else:
-    from typing_extensions import TypeVar
 
 #: The OAuth 2.0 applications of a registry.
 AppT = TypeVar("AppT", default=DjangoOAuth2App)

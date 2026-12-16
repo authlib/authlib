@@ -45,11 +45,11 @@ class JWTBearerGrant(
     returns a secret.
     """
 
-    GRANT_TYPE: ClassVar[str | None] = JWT_BEARER_GRANT_TYPE
+    GRANT_TYPE: ClassVar[str] = JWT_BEARER_GRANT_TYPE
 
     #: Options for verifying JWT payload claims. Developers MAY
     #: overwrite this constant to create a more strict options.
-    CLAIMS_OPTIONS: ClassVar[dict[str, ClaimsOption]] = {
+    CLAIMS_OPTIONS: dict[str, ClaimsOption] = {
         "iss": {"essential": True},
         "aud": {"essential": True},
         "exp": {"essential": True},
@@ -57,7 +57,7 @@ class JWTBearerGrant(
 
     # A small allowance of time, typically no more than a few minutes,
     # to account for clock skew. The default is 60 seconds.
-    LEEWAY: ClassVar[int] = 60
+    LEEWAY: int = 60
 
     @staticmethod
     def sign(
@@ -192,7 +192,6 @@ class JWTBearerGrant(
 
         log.debug("Validate token request of %s", client)
         assert client is not None
-        assert self.GRANT_TYPE is not None
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"

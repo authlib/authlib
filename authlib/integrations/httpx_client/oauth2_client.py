@@ -13,7 +13,6 @@ from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from contextlib import asynccontextmanager
 from typing import Any
-from typing import ClassVar
 from typing import cast
 from typing import NoReturn
 
@@ -86,11 +85,12 @@ class AsyncOAuth2Client(
     _OAuth2Client[Coroutine[Any, Any, OAuth2Token], Coroutine[Any, Any, Response]],
     httpx2.AsyncClient,
 ):
-    SESSION_REQUEST_PARAMS: ClassVar[Iterable[str]] = HTTPX_CLIENT_KWARGS
+    SESSION_REQUEST_PARAMS: Iterable[str] = HTTPX_CLIENT_KWARGS
 
-    client_auth_class: ClassVar[type[ClientAuth]] = OAuth2ClientAuth
-    token_auth_class: ClassVar[type[TokenAuth]] = OAuth2Auth
-    oauth_error_class: ClassVar[type[AuthlibBaseError]] = OAuthError
+    client_auth_class: type[ClientAuth] = OAuth2ClientAuth
+    token_auth_class: type[TokenAuth] = OAuth2Auth
+    token_auth: OAuth2Auth
+    oauth_error_class: type[AuthlibBaseError] = OAuthError
 
     def __init__(
         self,
@@ -164,7 +164,7 @@ class AsyncOAuth2Client(
         if not withhold_token and auth is USE_CLIENT_DEFAULT:
             await self._ensure_initial_token()
             await self.ensure_active_token(self.token)
-            auth = cast(Any, self.token_auth)
+            auth = self.token_auth
 
         return await super().request(method, url, auth=auth, **kwargs)
 
@@ -180,7 +180,7 @@ class AsyncOAuth2Client(
         if not withhold_token and auth is USE_CLIENT_DEFAULT:
             await self._ensure_initial_token()
             await self.ensure_active_token(self.token)
-            auth = cast(Any, self.token_auth)
+            auth = self.token_auth
 
         async with super().stream(method, url, auth=auth, **kwargs) as resp:
             yield resp
@@ -307,11 +307,12 @@ class AsyncOAuth2Client(
 
 
 class OAuth2Client(_OAuth2Client[OAuth2Token, Response], httpx2.Client):
-    SESSION_REQUEST_PARAMS: ClassVar[Iterable[str]] = HTTPX_CLIENT_KWARGS
+    SESSION_REQUEST_PARAMS: Iterable[str] = HTTPX_CLIENT_KWARGS
 
-    client_auth_class: ClassVar[type[ClientAuth]] = OAuth2ClientAuth
-    token_auth_class: ClassVar[type[TokenAuth]] = OAuth2Auth
-    oauth_error_class: ClassVar[type[AuthlibBaseError]] = OAuthError
+    client_auth_class: type[ClientAuth] = OAuth2ClientAuth
+    token_auth_class: type[TokenAuth] = OAuth2Auth
+    token_auth: OAuth2Auth
+    oauth_error_class: type[AuthlibBaseError] = OAuthError
 
     def __init__(
         self,
@@ -384,7 +385,7 @@ class OAuth2Client(_OAuth2Client[OAuth2Token, Response], httpx2.Client):
             self._ensure_initial_token()
             if not self.ensure_active_token(self.token):
                 raise InvalidTokenError()
-            auth = cast(Any, self.token_auth)
+            auth = self.token_auth
 
         return super().request(method, url, auth=auth, **kwargs)
 
@@ -400,6 +401,6 @@ class OAuth2Client(_OAuth2Client[OAuth2Token, Response], httpx2.Client):
             self._ensure_initial_token()
             if not self.ensure_active_token(self.token):
                 raise InvalidTokenError()
-            auth = cast(Any, self.token_auth)
+            auth = self.token_auth
 
         return super().stream(method, url, auth=auth, **kwargs)

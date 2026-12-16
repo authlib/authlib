@@ -3,10 +3,11 @@
 import sys
 from typing import Any
 from typing import Protocol
+from typing import overload
 
-if sys.version_info >= (3, 13):
+if sys.version_info >= (3, 13):  # pragma: no cover
     from typing import TypeVar
-else:
+else:  # pragma: no cover
     from typing_extensions import TypeVar
 
 #: What the methods of a client that fetch a token return: the token, or a
@@ -32,6 +33,10 @@ class Headers(Protocol):
     """The HTTP headers of a request, such as a ``dict`` or the headers of
     a web framework."""
 
+    @overload
     def get(self, key: str, /) -> str | None: ...
+
+    @overload
+    def get(self, key: str, default: str, /) -> str: ...
 
     def __contains__(self, key: str, /) -> bool: ...

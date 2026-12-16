@@ -81,13 +81,13 @@ class IDJAGGrant(
     #: Same grant_type URI as RFC 7523.  Cannot coexist with
     #: :class:`~authlib.oauth2.rfc7523.JWTBearerGrant` on the same server;
     #: register only one of them.
-    GRANT_TYPE: ClassVar[str | None] = JWT_BEARER_GRANT_TYPE
+    GRANT_TYPE: ClassVar[str] = JWT_BEARER_GRANT_TYPE
 
     #: Required JWT ``typ`` header value per the ID-JAG draft.
-    REQUIRED_TYP: ClassVar[str] = "oauth-id-jag+jwt"
+    REQUIRED_TYP: str = "oauth-id-jag+jwt"
 
     #: Essential claims required by the ID-JAG draft.
-    CLAIMS_OPTIONS: ClassVar[dict[str, ClaimsOption]] = {
+    CLAIMS_OPTIONS: dict[str, ClaimsOption] = {
         "iss": {"essential": True},
         "sub": {"essential": True},
         "aud": {"essential": True},
@@ -98,7 +98,7 @@ class IDJAGGrant(
     }
 
     #: Clock-skew allowance, in seconds.
-    LEEWAY: ClassVar[int] = 60
+    LEEWAY: int = 60
 
     _legacy_check_id_jag_permission: ClassVar[bool] = False
 
@@ -213,7 +213,6 @@ class IDJAGGrant(
                 description="Authenticated client does not match 'client_id' claim"
             )
 
-        assert self.GRANT_TYPE is not None
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"

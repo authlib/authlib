@@ -2,7 +2,6 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
 from typing import Any
-from typing import ClassVar
 from typing import cast
 
 from requests import PreparedRequest
@@ -96,10 +95,11 @@ class OAuth2Session(OAuth2Client[OAuth2Token, Response], Session):
         automatically, but not when a token is refreshed with a refresh token.
     """
 
-    client_auth_class: ClassVar[type[ClientAuth]] = OAuth2ClientAuth
-    token_auth_class: ClassVar[type[TokenAuth]] = OAuth2Auth
-    oauth_error_class: ClassVar[type[AuthlibBaseError]] = OAuthError
-    SESSION_REQUEST_PARAMS: ClassVar[Iterable[str]] = (
+    client_auth_class: type[ClientAuth] = OAuth2ClientAuth
+    token_auth_class: type[TokenAuth] = OAuth2Auth
+    token_auth: OAuth2Auth
+    oauth_error_class: type[AuthlibBaseError] = OAuthError
+    SESSION_REQUEST_PARAMS: Iterable[str] = (
         "allow_redirects",
         "timeout",
         "cookies",
@@ -184,5 +184,5 @@ class OAuth2Session(OAuth2Client[OAuth2Token, Response], Session):
                     )
                 else:
                     raise MissingTokenError()
-            auth = cast(Any, self.token_auth)
+            auth = self.token_auth
         return super().request(method, url, auth=auth, **kwargs)

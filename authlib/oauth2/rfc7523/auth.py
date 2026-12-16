@@ -1,6 +1,5 @@
 from collections.abc import MutableMapping
 from typing import Any
-from typing import cast
 
 from joserfc.jwk import OctKey
 from joserfc.jwk import import_key
@@ -62,13 +61,14 @@ class ClientSecretJWT:
             self.expires_in = expires_in
 
     def sign(self, auth: ClientAuth, token_endpoint: str) -> str:
+        assert auth.client_id is not None
         if isinstance(auth.client_secret, OctKey):
             key = auth.client_secret
         else:
             key = OctKey.import_key(auth.client_secret)
         return client_secret_jwt_sign(
             key,
-            client_id=cast(str, auth.client_id),
+            client_id=auth.client_id,
             token_endpoint=token_endpoint,
             claims=self.claims,
             header=self.headers,
@@ -134,6 +134,7 @@ class PrivateKeyJWT(ClientSecretJWT):
     alg = "RS256"
 
     def sign(self, auth: ClientAuth, token_endpoint: str) -> str:
+        assert auth.client_id is not None
         key = auth.client_secret
         if isinstance(key, (str, bytes, dict)):
             algorithm = JWSRegistry.algorithms.get(self.alg)
@@ -145,7 +146,7 @@ class PrivateKeyJWT(ClientSecretJWT):
 
         return private_key_jwt_sign(
             key,
-            client_id=cast(str, auth.client_id),
+            client_id=auth.client_id,
             token_endpoint=token_endpoint,
             claims=self.claims,
             header=self.headers,

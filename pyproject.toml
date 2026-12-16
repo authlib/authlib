@@ -38,6 +38,7 @@ classifiers = [
     "Topic :: Security :: Cryptography",
     "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
     "Topic :: Internet :: WWW/HTTP :: WSGI :: Application",
+    "Typing :: Typed",
 ]
 
 [project.urls]
@@ -102,6 +103,9 @@ version = {attr = "authlib.__version__"}
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["authlib", "authlib.*"]
+
+[tool.setuptools.package-data]
+authlib = ["py.typed"]
 
 [tool.scriv]
 format = "rst"
@@ -168,4 +172,5 @@ exclude_lines = [
     "raise DeprecationWarning",
     "deprecate",
     "if TYPE_CHECKING:",
+    '^\s*\.\.\.$',
 ]

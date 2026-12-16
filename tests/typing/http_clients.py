@@ -96,3 +96,8 @@ def use_url_objects(callback: StarletteURL) -> None:
     client.fetch_token(httpx2.URL(URL), authorization_response=callback)
     oauth1_client = OAuth1Client("client-id", redirect_uri=callback)
     oauth1_client.parse_authorization_response(callback)
+
+
+def check_assertion_grant_types() -> None:
+    assert_type(AssertionSession.DEFAULT_GRANT_TYPE, str)
+    assert_type(AssertionClient.JWT_BEARER_GRANT_TYPE, str)

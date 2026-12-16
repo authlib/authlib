@@ -50,7 +50,7 @@ class ResourceOwnerPasswordCredentialsGrant(
         +---------+                                  +---------------+
     """
 
-    GRANT_TYPE: ClassVar[str | None] = "password"
+    GRANT_TYPE: ClassVar[str] = "password"
 
     def validate_token_request(self) -> None:
         """The client makes a request to the token endpoint by adding the
@@ -94,7 +94,6 @@ class ResourceOwnerPasswordCredentialsGrant(
         client = self.authenticate_token_endpoint_client()
         log.debug("Validate token request of %r", client)
 
-        assert self.GRANT_TYPE is not None
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"

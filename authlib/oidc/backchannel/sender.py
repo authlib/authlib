@@ -7,7 +7,6 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
-from typing import cast
 
 from joserfc.jwk import Key
 from joserfc.jwk import KeySet
@@ -289,7 +288,8 @@ class BackchannelLogoutSender(
         # Logout Tokens."
         alg = super().get_client_algorithm(client)
         if alg is None or alg == "none":
-            return cast(str, self.DEFAULT_ALGORITHM)
+            assert self.DEFAULT_ALGORITHM is not None
+            return self.DEFAULT_ALGORITHM
 
         return alg
 
