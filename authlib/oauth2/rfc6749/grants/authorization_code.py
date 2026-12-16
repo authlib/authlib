@@ -329,9 +329,20 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         implement it in subclass, e.g.::
 
             def delete_authorization_code(self, authorization_code):
-                authorization_code.delete()
+                deleted = AuthorizationCode.delete(code=self.request.form["code"])
+                if not deleted:
+                    raise InvalidGrantError()
+
+        Two requests can exchange the same code at the same time. Delete the
+        code in one atomic operation, and raise
+        :class:`~authlib.oauth2.rfc6749.InvalidGrantError` if it was already
+        deleted. Otherwise, both requests get a token.
+
+        With OpenID Connect, the attributes of ``authorization_code`` are read
+        after this method to create the ID token.
 
         :param authorization_code: the instance of authorization_code
+        :raises InvalidGrantError: if another request already used the code
         """
         raise NotImplementedError()
 

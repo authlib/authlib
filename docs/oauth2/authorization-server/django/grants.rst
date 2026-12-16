@@ -58,6 +58,7 @@ grant type. Here is how:
 
 .. code-block:: python
 
+    from authlib.oauth2.rfc6749 import InvalidGrantError
     from authlib.oauth2.rfc6749 import grants
     from authlib.common.security import generate_token
 
@@ -85,7 +86,9 @@ grant type. Here is how:
                 return item
 
         def delete_authorization_code(self, authorization_code):
-            authorization_code.delete()
+            deleted, _ = authorization_code.delete()
+            if not deleted:
+                raise InvalidGrantError()
 
         def authenticate_user(self, authorization_code):
             return authorization_code.user
@@ -161,9 +164,12 @@ The codes can be stored anywhere, for instance in a database or in a cache.
 A used code can be deleted, or kept with a ``used`` flag. If it is kept,
 ``query_authorization_code`` must not return it.
 
-Two requests that exchange the same code at the same time can both get a
-token. To prevent it, lock the code while it is exchanged, for instance with
-``SELECT ... FOR UPDATE`` in ``query_authorization_code``.
+Two requests can exchange the same code at the same time. Both find the code,
+but only one of them can delete it. In the previous example,
+``delete_authorization_code`` raises an ``InvalidGrantError`` when the code is
+already deleted, so the second request does not get a token. A lock taken in
+``query_authorization_code`` is not enough if ``save_token`` commits the
+transaction, because the commit releases the lock.
 
 Implicit Grant
 --------------
@@ -250,6 +256,7 @@ provides it as a grant type, implement it with a subclass of
 
 .. code-block:: python
 
+    from authlib.oauth2.rfc6749 import InvalidGrantError
     from authlib.oauth2.rfc6749 import grants
 
     class RefreshTokenGrant(grants.RefreshTokenGrant):
@@ -267,11 +274,17 @@ provides it as a grant type, implement it with a subclass of
             return credential.user
 
         def revoke_old_credential(self, credential):
-            credential.revoked = True
-            credential.save()
+            revoked = OAuth2Token.objects.filter(
+                pk=credential.pk, revoked=False
+            ).update(revoked=True)
+            if not revoked:
+                raise InvalidGrantError()
 
     # register it to grant endpoint
     server.register_grant(RefreshTokenGrant)
+
+Two requests can use the same refresh token at the same time. Only one of them
+can revoke it. The other one gets an ``invalid_grant`` error.
 
 Default allowed :ref:`client_auth_methods`: ``client_secret_basic``.
 You can add more in the subclass:

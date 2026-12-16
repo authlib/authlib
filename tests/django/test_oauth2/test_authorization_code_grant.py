@@ -170,6 +170,19 @@ def test_create_token_response_with_refresh_token(factory, server, client, setti
     assert "refresh_token" in data
 
 
+def test_code_used_by_concurrent_request(factory, server, monkeypatch):
+    """A code that another request exchanges in the meantime is refused."""
+
+    def get_scope(self):
+        OAuth2Code.objects.filter(pk=self.pk).delete()
+        return self.scope
+
+    monkeypatch.setattr(OAuth2Code, "get_scope", get_scope)
+    data = get_token_response(factory, server, status_code=400)
+    assert data["error"] == "invalid_grant"
+    assert "access_token" not in data
+
+
 def test_insecure_transport_error_with_payload_access(factory, server):
     """Test that InsecureTransportError is raised properly without AttributeError
     when accessing request.payload on non-HTTPS requests (issue #795)."""
@@ -183,7 +196,7 @@ def test_insecure_transport_error_with_payload_access(factory, server):
         server.get_consent_grant(request)
 
 
-def get_token_response(factory, server):
+def get_token_response(factory, server, status_code=200):
     data = {"response_type": "code", "client_id": "client-id"}
     request = factory.post("/authorize", data=data)
     grant_user = User.objects.get(username="foo")
@@ -202,7 +215,7 @@ def get_token_response(factory, server):
         HTTP_AUTHORIZATION=create_basic_auth("client-id", "client-secret"),
     )
     resp = server.create_token_response(request)
-    assert resp.status_code == 200
+    assert resp.status_code == status_code
     data = json.loads(resp.content)
     return data
 

@@ -187,6 +187,27 @@ def test_reused_code(test_client, client, monkeypatch):
     assert revoked == [(code, "client-id"), ("unknown", "client-id")]
 
 
+def test_code_used_by_concurrent_request(test_client, monkeypatch):
+    """A code that another request exchanges in the meantime is refused."""
+
+    def authenticate_user(self, authorization_code):
+        AuthorizationCode.query.delete(synchronize_session=False)
+        return db.session.get(User, authorization_code.user_id)
+
+    monkeypatch.setattr(AuthorizationCodeGrant, "authenticate_user", authenticate_user)
+    rv = test_client.post(authorize_url, data={"user_id": "1"})
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "authorization_code", "code": params["code"]},
+        headers=create_basic_header("client-id", "client-secret"),
+    )
+    assert rv.status_code == 400
+    resp = json.loads(rv.data)
+    assert resp["error"] == "invalid_grant"
+    assert "access_token" not in resp
+
+
 def test_invalid_redirect_uri(test_client):
     uri = authorize_url + "&redirect_uri=https%3A%2F%2Fa.c"
     rv = test_client.post(uri, data={"user_id": "1"})
