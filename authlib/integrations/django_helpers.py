@@ -15,8 +15,4 @@ def get_form(request: HttpRequest) -> QueryDict:
     if request.content_type.lower() != _URLENCODED:
         return request.POST
 
-    body = request.body
-    if request.method == "POST":
-        return request.POST
-
-    return QueryDict(body, encoding="utf-8")
+    return QueryDict(request.body, encoding="utf-8")
