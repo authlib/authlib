@@ -109,6 +109,10 @@ we need to implement the missing methods:
             }
 
         def check_permission(self, token, client, request):
+            # only its own client can introspect a refresh token
+            if request.form['token'] != token.access_token:
+                return token.check_client(client)
+
             # the token must be usable at the resource server that sends the request
             scopes = RESOURCE_SERVER_SCOPES.get(client.client_id, set())
             return not scopes.isdisjoint(token.get_scope().split())
@@ -123,6 +127,19 @@ one that sends the request. If ``check_permission`` only checks the client, a
 resource server accepts the tokens issued for the other ones. If your tokens have
 an audience, compare it with the resource server, and return it as ``aud`` in
 ``introspect_token``.
+
+Refresh tokens can be introspected too, per
+:rfc:`RFC 7662 §2.1 <7662#section-2.1>`. However, the response does not tell that
+a token is a refresh token, so a resource server would accept it as an access
+token. Per :rfc:`RFC 6749 §1.5 <6749#section-1.5>`, refresh tokens are never sent
+to resource servers. In this example, only the client that owns a refresh token
+can introspect it. The ``active`` and ``exp`` members still describe the access
+token.
+
+A resource server authenticates like any other client, so the authorization server
+must know which clients are resource servers. Here, ``RESOURCE_SERVER_SCOPES``
+lists them. If an application is both a client and a resource server, you can give
+it separate credentials for each role, per :rfc:`RFC 7662 §4 <7662#section-4>`.
 
 ``token_type_hint`` is ``None`` when the request has no hint or an unknown
 one. If no token is found with the hint, the endpoint calls ``query_token``
@@ -200,8 +217,8 @@ API Reference
     def get_token_user_sub(token):
         return None
 
-    client = create_client("resource-server")
-    token = create_token(client)
+    create_client("resource-server")
+    token = create_token(create_client("client-app"))
     response = app.test_client().post(
         "/oauth/introspect",
         data={"token": token.access_token},
@@ -209,6 +226,28 @@ API Reference
     )
     assert response.status_code == 200, response.json
     assert response.json["active"] is True
+
+    for hint in ("access_token", "refresh_token"):
+        response = app.test_client().post(
+            "/oauth/introspect",
+            data={"token": token.refresh_token, "token_type_hint": hint},
+            auth=("resource-server", "client-secret"),
+        )
+        assert response.json == {"active": False}
+
+        response = app.test_client().post(
+            "/oauth/introspect",
+            data={"token": token.refresh_token, "token_type_hint": hint},
+            auth=("client-app", "client-secret"),
+        )
+        assert response.json["active"] is True
+
+    response = app.test_client().post(
+        "/oauth/introspect",
+        data={"token": token.access_token},
+        auth=("client-app", "client-secret"),
+    )
+    assert response.json == {"active": False}
 
     token.scope = "other"
     db.session.commit()

@@ -84,7 +84,15 @@ class IntrospectionEndpoint(TokenEndpoint):
         MUST implement this method::
 
             def check_permission(self, token, client, request):
+                if request.form["token"] != token.access_token:
+                    return token.check_client(client)
+
                 return client.client_id in token.get_resource_servers()
+
+        Per :rfc:`6749#section-1.5`, refresh tokens are never sent to resource
+        servers. The response does not tell that a token is a refresh token, so
+        only accept it from the client it was issued to. Otherwise, a resource
+        server accepts it as an access token.
 
         Per :rfc:`7662#section-4`, if the token can be used only at certain
         resource servers, check that it can be used at the one that sends the
