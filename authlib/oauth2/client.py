@@ -337,7 +337,7 @@ class OAuth2Client:
                 error=token["error"], description=token.get("error_description")
             )
         self.token = token
-        return token
+        return self.token
 
     def refresh_token(
         self, url=None, refresh_token=None, body="", auth=None, headers=None, **kwargs

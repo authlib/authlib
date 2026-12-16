@@ -141,6 +141,17 @@ def test_token_from_fragment():
     assert token == default_token
 
 
+def test_fetch_token_from_fragment_is_expired():
+    """The token of an implicit response is an OAuth2Token, like the token of
+    the token endpoint."""
+    sess = AsyncOAuth2Client("foo")
+    token = sess.fetch_token(
+        authorization_response="https://provider.test/callback"
+        "#access_token=a&token_type=bearer&expires_at=100"
+    )
+    assert token.is_expired()
+
+
 @pytest.mark.asyncio
 async def test_fetch_token_post():
     url = "https://provider.test/token"
