@@ -9,7 +9,6 @@ import logging
 from typing import Any
 from typing import ClassVar
 from typing import Generic
-from typing import cast
 
 from .._typevars import ClientT
 from .._typevars import TokenT
@@ -129,13 +128,12 @@ class RefreshTokenGrant(
         verification or is invalid, the authorization server returns an error
         response as described in Section 5.2.
         """
-        refresh_token = cast(TokenT, self.request.refresh_token)
+        refresh_token = self.request.refresh_token
         user = self.authenticate_user(refresh_token)
         if not user:
             raise InvalidRequestError("There is no 'user' for this token.")
 
         client = self.request.client
-        assert client is not None
         token = self.issue_token(user, refresh_token)
         log.debug("Issue token %r to %r", token, client)
 

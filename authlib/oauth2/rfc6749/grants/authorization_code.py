@@ -2,7 +2,6 @@ import logging
 from typing import Any
 from typing import ClassVar
 from typing import Generic
-from typing import cast
 
 from authlib.common.security import generate_token
 
@@ -280,9 +279,7 @@ class AuthorizationCodeGrant(
         :returns: an :class:`~authlib.oauth2.rfc6749.OAuth2Response`
         """
         client = self.request.client
-        authorization_code = cast(CodeT, self.request.authorization_code)
-        assert client is not None
-        assert authorization_code is not None
+        authorization_code = self.request.authorization_code
 
         user = self.authenticate_user(authorization_code)
         if not user:
@@ -319,7 +316,7 @@ class AuthorizationCodeGrant(
 
     def save_authorization_code(
         self, code: str, request: OAuth2Request[ClientT, UserT]
-    ) -> None:
+    ) -> object:
         """Save authorization_code for later use. Developers MUST implement
         it in subclass. Here is an example::
 

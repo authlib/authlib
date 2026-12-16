@@ -132,7 +132,6 @@ class DeviceCodeGrant(
         token.
         """
         client = self.request.client
-        assert client is not None
         credential = self.request.credential
         scope = credential.get_scope()
         self.delete_device_credential(credential)

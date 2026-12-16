@@ -178,7 +178,6 @@ class JWTAuthenticationRequest(ClientKeysMixin, Generic[ClientT]):
             return
 
         client = grant.request.client
-        assert client is not None
         try:
             _validate_parameter_types(
                 payload.data, grant.authorization_parameters, payload.state

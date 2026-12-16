@@ -1,6 +1,5 @@
 import logging
 from typing import Any
-from typing import ClassVar
 
 from authlib.common.security import generate_token
 from authlib.oauth2.rfc6749 import InvalidScopeError
@@ -24,7 +23,7 @@ log = logging.getLogger(__name__)
 
 class OpenIDHybridGrant(OpenIDImplicitGrant[ClientT, UserT]):
     #: Generated "code" length
-    AUTHORIZATION_CODE_LENGTH: ClassVar[int] = 48
+    AUTHORIZATION_CODE_LENGTH: int = 48
 
     RESPONSE_TYPES = {"code id_token", "code token", "code id_token token"}
     GRANT_TYPE = "code"
@@ -40,7 +39,7 @@ class OpenIDHybridGrant(OpenIDImplicitGrant[ClientT, UserT]):
 
     def save_authorization_code(
         self, code: str, request: OAuth2Request[ClientT, UserT]
-    ) -> None:
+    ) -> object:
         """Save authorization_code for later use. Developers MUST implement
         it in subclass. Here is an example::
 

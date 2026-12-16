@@ -265,7 +265,6 @@ class OpenIDImplicitGrant(LegacyMixin[ClientT], ImplicitGrant[ClientT, UserT]):
         self, token: dict[str, Any], code: str | None = None
     ) -> dict[str, Any]:
         client = self.request.client
-        assert client is not None
         alg = self.get_client_algorithm(client)
         if alg == "none":
             # According to oidc-registration §2 the 'none' alg is not valid in

@@ -9,8 +9,6 @@ from authlib.common._typing import Headers
 from ._typevars import ClientT
 from ._typevars import UserT
 from .errors import InsecureTransportError
-from .models import AuthorizationCodeMixin
-from .models import TokenMixin
 from .util import normalize_response_type
 
 if TYPE_CHECKING:
@@ -96,15 +94,24 @@ class OAuth2Request(Generic[ClientT, UserT]):
             Callable[[OAuth2Request[ClientT, UserT]], float | None] | None
         ) = None
 
-        self.client: ClientT | None = None
+        #: The client of the request. ``None`` until the server has found it.
+        self.client: ClientT | Any = None
         self.auth_method: str | None = None
-        self.user: UserT | None = None
-        self.authorization_code: AuthorizationCodeMixin | None = None
-        self.refresh_token: TokenMixin | None = None
+        #: The user of the request. ``None`` until the server has found them.
+        self.user: UserT | Any = None
+        #: The authorization code of a token request, or ``None``.
+        self.authorization_code: Any = None
+        #: The token of a refresh token request, or ``None``.
+        self.refresh_token: Any = None
         #: The registered token format of the token sent to a token endpoint
         self.token_format: TokenFormat | None = None
         self.credential: Any = None
         self._scope: str | None = None
+
+    if TYPE_CHECKING:
+
+        def __getattr__(self, name: str) -> Any:
+            """Extensions add their own attributes to the request."""
 
     @property
     def request_time(self) -> float | None:

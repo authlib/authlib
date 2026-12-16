@@ -154,7 +154,7 @@ force-single-line = true
 docstring-code-format = true
 
 [tool.ty.src]
-include = ["authlib"]
+include = ["authlib", "tests/typing"]
 # authlib.jose is deprecated. The client integrations are not checked yet.
 exclude = [
     "authlib/jose",

@@ -194,7 +194,6 @@ class CodeChallenge:
         if not self.required:
             return False
 
-        assert request.client is not None
         return request.client.check_endpoint_auth_method("none", "token")
 
     def get_authorization_code_challenge(self, authorization_code: Any) -> str | None:

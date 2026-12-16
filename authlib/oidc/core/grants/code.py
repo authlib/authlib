@@ -8,6 +8,7 @@ per `Section 3.1`_.
 """
 
 import logging
+import sys
 from collections.abc import Callable
 from typing import Any
 from typing import Generic
@@ -48,14 +49,24 @@ from .util import validate_request_object_support
 from .util import validate_request_prompt
 from .util import validate_requested_sub
 
+if sys.version_info >= (3, 13):
+    from typing import TypeVar
+else:
+    from typing_extensions import TypeVar
+
+#: The authorization code model, with the OpenID Connect methods.
+CodeT = TypeVar("CodeT", bound=AuthorizationCodeMixin, default=Any)
+
 log = logging.getLogger(__name__)
 
 
-class OpenIDToken(LegacyMixin[ClientT], Generic[ClientT, UserT]):
+class OpenIDToken(LegacyMixin[ClientT], Generic[ClientT, UserT, CodeT]):
     """Add an ID token to the token responses of a grant. Its type
-    arguments are the client and the user models."""
+    arguments are the client, the user and the authorization code models."""
 
-    def get_authorization_code_claims(self, authorization_code: Any) -> dict[str, Any]:
+    def get_authorization_code_claims(
+        self, authorization_code: CodeT
+    ) -> dict[str, Any]:
         claims: dict[str, Any] = {}
         if nonce := authorization_code.get_nonce():
             claims["nonce"] = nonce
@@ -119,7 +130,6 @@ class OpenIDToken(LegacyMixin[ClientT], Generic[ClientT, UserT]):
     def encode_id_token(
         self, token: dict[str, Any], request: OAuth2Request[ClientT, UserT]
     ) -> str:
-        assert request.client is not None
         alg = self.get_client_algorithm(request.client)
         header = self.get_encode_header(request.client)
 
@@ -128,9 +138,7 @@ class OpenIDToken(LegacyMixin[ClientT], Generic[ClientT, UserT]):
         if request.authorization_code:
             claims.pop("auth_time", None)
             claims.update(
-                self.get_authorization_code_claims(
-                    cast(AuthorizationCodeMixin, request.authorization_code)
-                )
+                self.get_authorization_code_claims(request.authorization_code)
             )
             get_claims_request = getattr(
                 request.authorization_code, "get_claims_request", None
@@ -186,7 +194,7 @@ class OpenIDToken(LegacyMixin[ClientT], Generic[ClientT, UserT]):
         grant.register_hook(self.process_token, after=grant.create_token_response)
 
 
-class OpenIDCode(OpenIDToken[ClientT, UserT]):
+class OpenIDCode(OpenIDToken[ClientT, UserT, CodeT]):
     """An extension from OpenID Connect for "grant_type=code" request. Developers
     MUST implement the missing methods::
 
@@ -350,9 +358,9 @@ class OpenIDCode(OpenIDToken[ClientT, UserT]):
     def should_issue_refresh_token(
         self,
         grant: AuthorizationCodeGrant[ClientT, UserT, Any],
-        original: Callable[[ClientT, AuthorizationCodeMixin], bool],
+        original: Callable[[ClientT, CodeT], bool],
         client: ClientT,
-        authorization_code: AuthorizationCodeMixin,
+        authorization_code: CodeT,
     ) -> bool:
         """Issue no refresh token for a code with the ``openid`` scope and
         without ``offline_access``. Otherwise, let the grant decide.

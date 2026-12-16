@@ -71,7 +71,7 @@ class BaseGrant(Hookable, Generic[ClientT, UserT]):
         self.server = server
 
     @property
-    def client(self) -> ClientT | None:
+    def client(self) -> ClientT | Any:
         return self.request.client
 
     @property
@@ -155,7 +155,6 @@ class BaseGrant(Hookable, Generic[ClientT, UserT]):
         returns ``None``, the request is rejected with
         :class:`InvalidScopeError`.
         """
-        assert self.request.client is not None
         allowed = self.request.client.get_allowed_scope(scope)
         if allowed is None:
             raise InvalidScopeError()
@@ -237,7 +236,7 @@ class AuthorizationEndpointMixin(Hookable, Generic[ClientT, UserT]):
         ) -> None: ...
 
         @property
-        def client(self) -> ClientT | None: ...
+        def client(self) -> ClientT | Any: ...
 
         @property
         def prompt(self) -> Any: ...

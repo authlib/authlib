@@ -116,10 +116,8 @@ class DeviceAuthorizationEndpoint(Generic[ClientT, UserT]):
         # https://tools.ietf.org/html/rfc8628#section-3.1
 
         self.authenticate_client(request)
-        client = request.client
-        assert client is not None
         self.server.validate_requested_scope(request.payload.scope)
-        scope = client.get_allowed_scope(request.payload.scope)
+        scope = request.client.get_allowed_scope(request.payload.scope)
         if scope is None:
             raise InvalidScopeError()
         request.scope = scope
@@ -140,7 +138,7 @@ class DeviceAuthorizationEndpoint(Generic[ClientT, UserT]):
             "interval": self.INTERVAL,
         }
 
-        self.save_device_credential(client.get_client_id(), scope, data)
+        self.save_device_credential(request.client.get_client_id(), scope, data)
         return JsonResponse(data)
 
     def generate_user_code(self) -> str:

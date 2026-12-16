@@ -1,7 +1,6 @@
 import time
 from typing import TYPE_CHECKING
 from typing import Any
-from typing import ClassVar
 from typing import Generic
 
 from authlib._joserfc_helpers import import_any_key
@@ -22,7 +21,7 @@ class LegacyMixin(
     """The ID token settings of the OpenID Connect grants and extensions.
     Its type argument is the client model."""
 
-    DEFAULT_EXPIRES_IN: ClassVar[int] = 3600
+    DEFAULT_EXPIRES_IN: int = 3600
 
     # Per OpenID Connect Registration §2, the default ID token algorithm is
     # RS256.
@@ -90,7 +89,6 @@ class LegacyMixin(
         self, request: OAuth2Request[ClientT, Any]
     ) -> dict[str, Any]:
         now = int(time.time())
-        assert request.client is not None
 
         claims = dict(self.get_client_claims(request.client))
         claims.setdefault("iat", now)

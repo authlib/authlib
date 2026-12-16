@@ -145,7 +145,6 @@ class ResourceOwnerPasswordCredentialsGrant(
         """
         user = self.request.user
         client = self.client
-        assert client is not None
         scope = self.request.scope
         token = self.generate_token(
             user=user,
