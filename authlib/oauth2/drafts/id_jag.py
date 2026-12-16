@@ -427,7 +427,11 @@ class IDJAGGrant(BaseGrant, TokenEndpointMixin):
 
     def check_jti(self, claims, jti) -> bool:
         """Return *True* if ``jti`` has not been seen before (replay
-        protection), *False* otherwise."""
+        protection), *False* otherwise.
+
+        Check and save the ``jti`` in one atomic operation. Otherwise, two
+        simultaneous requests can use the same ID-JAG.
+        """
         raise NotImplementedError()
 
     def check_id_jag_permission(self, client, user, scopes, claims) -> bool:
