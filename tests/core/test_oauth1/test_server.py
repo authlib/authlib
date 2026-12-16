@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from authlib.oauth1 import AuthorizationServer
@@ -6,6 +8,8 @@ from authlib.oauth1 import ClientMixin
 from authlib.oauth1 import OAuth1Request
 from authlib.oauth1 import ResourceProtector
 from authlib.oauth1 import TemporaryCredential
+from authlib.oauth1.rfc5849 import client_auth
+from authlib.oauth1.rfc5849.errors import InvalidRequestError
 from authlib.oauth1.rfc5849.errors import InvalidSignatureError
 
 TOKEN_URL = "https://provider.test/token"
@@ -141,3 +145,24 @@ def test_invalid_signature_does_not_store_the_nonce():
             *sign("GET", RESOURCE_URL, token="token", token_secret="invalid")
         )
     assert not protector.nonces
+
+
+@pytest.mark.parametrize("delta", [-600, 600])
+def test_timestamp_too_far_from_the_server_clock(monkeypatch, delta):
+    """Timestamps outside of the accepted period are rejected."""
+    timestamp = str(int(time.time()) + delta)
+    monkeypatch.setattr(client_auth, "generate_timestamp", lambda: timestamp)
+    request = sign("GET", RESOURCE_URL, token="token", token_secret="secret")
+
+    with pytest.raises(InvalidRequestError, match="oauth_timestamp"):
+        Protector().validate_request(*request)
+
+
+@pytest.mark.parametrize("delta", [-200, 200])
+def test_timestamp_close_to_the_server_clock(monkeypatch, delta):
+    """A small difference between the clocks is accepted."""
+    timestamp = str(int(time.time()) + delta)
+    monkeypatch.setattr(client_auth, "generate_timestamp", lambda: timestamp)
+    request = sign("GET", RESOURCE_URL, token="token", token_secret="secret")
+
+    assert Protector().validate_request(*request).client_id == "client"
