@@ -186,6 +186,11 @@ class AuthorizationServer(BaseServer):
         if not token:
             raise InvalidTokenError()
 
+        # Per RFC 5849 §2.3, the server MUST ensure that the resource owner has
+        # authorized the provisioning of token credentials to the client.
+        if token.get_client_id() != request.client_id:
+            raise InvalidTokenError()
+
         verifier = request.oauth_params.get("oauth_verifier")
         if not verifier:
             raise MissingRequiredParameterError("oauth_verifier")
