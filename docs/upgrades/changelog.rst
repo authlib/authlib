@@ -783,6 +783,26 @@ Security
   use a lot of CPU with a crafted key. Export the key with all its members.
   `GHSA-7wgf-r6fq-5h3c <https://github.com/authlib/authlib/security/advisories/GHSA-7wgf-r6fq-5h3c>`_
 
+.. _changelog-1.9.12:
+
+Version 1.9.12 — 2026-12-16
+---------------------------
+
+Security
+~~~~~~~~
+
+- The OAuth 1 servers and resource protectors collect the signed parameters
+  per :rfc:`RFC 5849 §3.4.1.3 <5849#section-3.4.1.3>`. A signed request could
+  be sent again with another percent-encoding of ``oauth_nonce``, which looked
+  like a new nonce. The value of a ``realm`` parameter in the query string or
+  the body could be changed. With the Flask and Django integrations, more
+  values could be added to a form parameter.
+  `GHSA-2mw8-rwrm-44hv <https://github.com/authlib/authlib/security/advisories/GHSA-2mw8-rwrm-44hv>`_
+- The OAuth 1 signatures change for requests with a ``%`` in an ``oauth_``
+  parameter, such as some callback URLs, or with a ``realm`` parameter outside
+  of the ``Authorization`` header. If your client and your server both use
+  Authlib and send such requests, upgrade them together.
+
 .. _changelog-1.9.11:
 
 Version 1.9.11 — 2026-12-02

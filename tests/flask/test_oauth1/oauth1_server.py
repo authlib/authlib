@@ -265,7 +265,7 @@ def create_resource_server(app, use_cache=False, lazy=False):
     else:
         require_oauth = ResourceProtector(app, query_client, query_token, exists_nonce)
 
-    @app.route("/user")
+    @app.route("/user", methods=["GET", "POST"])
     @require_oauth()
     def user_profile():
         user = current_credential.user
