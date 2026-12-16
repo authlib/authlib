@@ -68,7 +68,7 @@ Thank you. Now that you have a fix for Authlib, please describe it clearly in
 your pull request. There are some requirements for a pull request to be
 accepted:
 
-* Run ``prek run --all-files``. It runs ruff, codespell and zizmor.
+* Run ``prek run --all-files``. It runs ruff, ty, codespell and zizmor.
 * Tests for the code changes are required. Run them with
   ``uv run --all-groups pytest tests docs``.
 * Commit messages follow `Conventional Commits <https://www.conventionalcommits.org>`_.

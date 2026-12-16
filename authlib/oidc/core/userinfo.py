@@ -1,5 +1,4 @@
 from typing import Any
-from typing import ClassVar
 from typing import Generic
 
 from joserfc import jwt
@@ -78,7 +77,7 @@ class UserInfoEndpoint(
 
     """
 
-    ENDPOINT_NAME: ClassVar[str] = "userinfo"
+    ENDPOINT_NAME: str = "userinfo"
 
     # Per OpenID Connect Registration §2, without userinfo_signed_response_alg
     # the UserInfo response is a JSON object.

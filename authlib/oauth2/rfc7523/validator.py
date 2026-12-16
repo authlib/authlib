@@ -1,7 +1,6 @@
 import logging
 import time
 from typing import Any
-from typing import ClassVar
 
 from joserfc import jwt
 from joserfc.errors import JoseError
@@ -51,7 +50,7 @@ class JWTBearerTokenValidator(BearerTokenValidator[JWTBearerToken]):
     """
 
     TOKEN_TYPE: str = "bearer"
-    token_cls: ClassVar[type[JWTBearerToken]] = JWTBearerToken
+    token_cls: type[JWTBearerToken] = JWTBearerToken
 
     def __init__(
         self,
@@ -68,7 +67,7 @@ class JWTBearerTokenValidator(BearerTokenValidator[JWTBearerToken]):
             version="2.0.0",
         )
         super().__init__(realm, **extra_attributes)
-        self.public_key = import_any_key(public_key)
+        self.public_key: Any = import_any_key(public_key)
         self.leeway = leeway
         claims_options: dict[str, ClaimsOption] = {
             "exp": {"essential": True},

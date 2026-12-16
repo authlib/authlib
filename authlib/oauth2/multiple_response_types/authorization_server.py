@@ -62,7 +62,7 @@ class MultipleResponseTypes:
     """
 
     def __init__(self, response_modes: Iterable[ResponseMode] | None = None):
-        self.response_modes = {
+        self.response_modes: dict[str, ResponseMode] = {
             name: response_mode
             for response_mode in response_modes or []
             for name in response_mode.RESPONSE_MODES

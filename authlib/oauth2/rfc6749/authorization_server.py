@@ -77,7 +77,7 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
 
     def __init__(self, scopes_supported: Sequence[str] | None = None):
         super().__init__()
-        self.scopes_supported = scopes_supported
+        self.scopes_supported: Sequence[str] | None = scopes_supported
         self._token_generators: dict[str, _TokenGenerator] = {}
         self._client_auth: ClientAuthentication[ClientT] | None = None
         self._authorization_grants: list[

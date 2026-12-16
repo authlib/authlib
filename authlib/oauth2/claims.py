@@ -54,9 +54,11 @@ class BaseClaims(dict[str, Any]):
         super().__init__(claims)
         self._validate_hooks: dict[str, Callable[[BaseClaims, Any], bool]] = {}
         self.header = header
-        self.options = {key: option.copy() for key, option in (options or {}).items()}
+        self.options: dict[str, ClaimsOption] = {
+            key: option.copy() for key, option in (options or {}).items()
+        }
         self._extract_validate_hooks(self.options)
-        self.params = params or {}
+        self.params: dict[str, Any] = params or {}
 
     def _extract_validate_hooks(self, options: dict[str, ClaimsOption]) -> None:
         for key in options:

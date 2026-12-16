@@ -1,6 +1,5 @@
 import time
 from typing import Any
-from typing import ClassVar
 
 from joserfc import jwt
 
@@ -37,7 +36,7 @@ class JWTBearerTokenGenerator:
         follows :rfc:`9068`.
     """
 
-    DEFAULT_EXPIRES_IN: ClassVar[int] = 3600
+    DEFAULT_EXPIRES_IN: int = 3600
 
     def __init__(self, secret_key: Any, issuer: str | None = None, alg: str = "RS256"):
         deprecate(
@@ -45,7 +44,7 @@ class JWTBearerTokenGenerator:
             "use 'authlib.oauth2.rfc9068.JWTBearerTokenGenerator' instead.",
             version="1.11",
         )
-        self.secret_key = import_any_key(secret_key)
+        self.secret_key: Any = import_any_key(secret_key)
         self.issuer = issuer
         self.alg = alg
 

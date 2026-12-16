@@ -27,7 +27,7 @@ class OAuth2Response:
     ):
         self.status_code = status_code
         self.body = body
-        self.headers = list(headers or [])
+        self.headers: list[tuple[str, str]] = list(headers or [])
         self._tuple_deprecated = False
 
     def __iter__(self) -> Iterator[Any]:

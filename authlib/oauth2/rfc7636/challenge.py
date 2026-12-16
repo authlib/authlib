@@ -3,7 +3,6 @@ import hmac
 import re
 from collections.abc import Callable
 from typing import Any
-from typing import ClassVar
 
 from authlib.common.encoding import to_bytes
 from authlib.common.encoding import to_unicode
@@ -62,11 +61,11 @@ class CodeChallenge:
     """
 
     #: defaults to "plain" if not present in the request
-    DEFAULT_CODE_CHALLENGE_METHOD: ClassVar[str] = "plain"
+    DEFAULT_CODE_CHALLENGE_METHOD: str = "plain"
     #: supported ``code_challenge_method``
-    SUPPORTED_CODE_CHALLENGE_METHOD: ClassVar[list[str]] = ["plain", "S256"]
+    SUPPORTED_CODE_CHALLENGE_METHOD: list[str] = ["plain", "S256"]
 
-    CODE_CHALLENGE_METHODS: ClassVar[dict[str, Callable[[str, str], bool]]] = {
+    CODE_CHALLENGE_METHODS: dict[str, Callable[[str, str], bool]] = {
         "plain": compare_plain_code_challenge,
         "S256": compare_s256_code_challenge,
     }
@@ -79,7 +78,7 @@ class CodeChallenge:
                 version="1.11",
             )
 
-        self.required = True if required is None else required
+        self.required: bool = True if required is None else required
 
     def __call__(self, grant: AuthorizationEndpointMixin[Any, Any]) -> None:
         grant.register_authorization_parameters(

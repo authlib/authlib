@@ -64,7 +64,7 @@ class AssertionClient(Generic[TokenResultT]):
         self.claims = claims
         self.scope = scope
         self.client_id = client_id
-        self.access_token_params = dict(access_token_params or {})
+        self.access_token_params: dict[str, Any] = dict(access_token_params or {})
         if self.token_auth_class is not None:
             self.token_auth = self.token_auth_class(None, token_placement, self)
         self._kwargs = kwargs

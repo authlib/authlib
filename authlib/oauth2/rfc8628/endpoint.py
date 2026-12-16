@@ -1,7 +1,6 @@
 import string
 from typing import TYPE_CHECKING
 from typing import Any
-from typing import ClassVar
 from typing import Generic
 
 from authlib.common.security import generate_token
@@ -58,7 +57,7 @@ class DeviceAuthorizationEndpoint(Generic[ClientT, UserT]):
         code and provides the end-user verification URI.
     """
 
-    ENDPOINT_NAME: ClassVar[str] = "device_authorization"
+    ENDPOINT_NAME: str = "device_authorization"
     CLIENT_AUTH_METHODS: list[str] = [
         "client_secret_basic",
         "client_secret_post",
@@ -66,14 +65,14 @@ class DeviceAuthorizationEndpoint(Generic[ClientT, UserT]):
     ]
 
     #: customize "user_code" type, string or digital
-    USER_CODE_TYPE: ClassVar[str] = "string"
+    USER_CODE_TYPE: str = "string"
 
     #: The lifetime in seconds of the "device_code" and "user_code"
-    EXPIRES_IN: ClassVar[int] = 1800
+    EXPIRES_IN: int = 1800
 
     #: The minimum amount of time in seconds that the client SHOULD
     #: wait between polling requests to the token endpoint.
-    INTERVAL: ClassVar[int] = 5
+    INTERVAL: int = 5
 
     def __init__(self, server: "AuthorizationServer[ClientT, UserT]"):
         self.server = server

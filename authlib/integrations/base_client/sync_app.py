@@ -159,7 +159,7 @@ class OAuth1Base:
         self.authorize_url = authorize_url
         self.authorize_params = authorize_params
         self.api_base_url = api_base_url
-        self.client_kwargs = client_kwargs or {}
+        self.client_kwargs: dict[str, Any] = client_kwargs or {}
 
         self._fetch_token = fetch_token
         self._user_agent = user_agent or default_user_agent
@@ -262,7 +262,7 @@ class OAuth2Base:
         self.authorize_url = authorize_url
         self.authorize_params = authorize_params
         self.api_base_url = api_base_url
-        self.client_kwargs = client_kwargs or {}
+        self.client_kwargs: dict[str, Any] = client_kwargs or {}
 
         self.compliance_fix = compliance_fix
         self.client_auth_methods = client_auth_methods
@@ -272,7 +272,7 @@ class OAuth2Base:
 
         self._server_metadata_url = server_metadata_url
         self._register_kwargs = kwargs
-        self.server_metadata = dict(kwargs)
+        self.server_metadata: dict[str, Any] = dict(kwargs)
 
     def _on_update_token(
         self,

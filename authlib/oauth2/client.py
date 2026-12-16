@@ -196,7 +196,7 @@ class OAuth2Client(Generic[TokenResultT, ResponseResultT]):
         self.scope = scope
         self.redirect_uri = redirect_uri
         self.code_challenge_method = code_challenge_method
-        self.access_token_params = dict(access_token_params or {})
+        self.access_token_params: dict[str, Any] = dict(access_token_params or {})
 
         self.token_auth = self.token_auth_class(token, token_placement, self)
         self.update_token = update_token

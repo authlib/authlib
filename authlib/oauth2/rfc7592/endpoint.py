@@ -1,7 +1,6 @@
 from collections.abc import Mapping
 from collections.abc import Sequence
 from typing import Any
-from typing import ClassVar
 from typing import Generic
 from typing import cast
 
@@ -25,7 +24,7 @@ from ..rfc7591.endpoint import _needs_client_secret
 
 
 class ClientConfigurationEndpoint(Generic[ClientT]):
-    ENDPOINT_NAME: ClassVar[str] = "client_configuration"
+    ENDPOINT_NAME: str = "client_configuration"
 
     #: The authorization server, set when the endpoint is registered.
     server: AuthorizationServer[ClientT, Any]
@@ -38,7 +37,9 @@ class ClientConfigurationEndpoint(Generic[ClientT]):
         if server is not None:
             self.server = server
 
-        self.claims_classes = claims_classes or [ClientMetadataClaims]
+        self.claims_classes: Sequence[type[BaseClaims]] = claims_classes or [
+            ClientMetadataClaims
+        ]
 
     def __call__(self, request: JsonRequest) -> OAuth2Response:
         return self.create_configuration_response(request)

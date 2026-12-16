@@ -6,7 +6,6 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from typing import Any
-from typing import ClassVar
 from typing import Generic
 from typing import TypeVar
 
@@ -40,7 +39,7 @@ class ClientRegistrationEndpoint(Generic[ClientT]):
     allow a client to be registered with the authorization server.
     """
 
-    ENDPOINT_NAME: ClassVar[str] = "client_registration"
+    ENDPOINT_NAME: str = "client_registration"
 
     #: Rewrite this value with a list to support ``software_statement``
     #: e.g. ``software_statement_alg_values_supported = ['RS256']``
@@ -61,7 +60,9 @@ class ClientRegistrationEndpoint(Generic[ClientT]):
         if server is not None:
             self.server = server
 
-        self.claims_classes = claims_classes or [ClientMetadataClaims]
+        self.claims_classes: Sequence[type[BaseClaims]] = claims_classes or [
+            ClientMetadataClaims
+        ]
         deprecate_missing_arguments(
             "method", self.generate_client_info, ["client_metadata"]
         )

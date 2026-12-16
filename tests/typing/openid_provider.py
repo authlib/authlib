@@ -7,16 +7,37 @@ Authlib refuse the code of the documentation.
 from typing import Any
 from typing import assert_type
 
+from django.http import HttpResponse
+from flask import Response
+
+from authlib.integrations.django_oauth2 import (
+    AuthorizationServer as DjangoAuthorizationServer,
+)
+from authlib.integrations.django_oauth2 import (
+    ResourceProtector as DjangoResourceProtector,
+)
+from authlib.integrations.flask_oauth2 import (
+    AuthorizationServer as FlaskAuthorizationServer,
+)
+from authlib.integrations.flask_oauth2 import (
+    ResourceProtector as FlaskResourceProtector,
+)
 from authlib.oauth2.rfc6749 import AuthorizationServer
 from authlib.oauth2.rfc6749 import ClientMixin
 from authlib.oauth2.rfc6749 import OAuth2Request
 from authlib.oauth2.rfc6749 import TokenMixin
 from authlib.oauth2.rfc6749 import grants
+from authlib.oauth2.rfc6750 import BearerTokenValidator
+from authlib.oauth2.rfc7009 import RevocationEndpoint
+from authlib.oauth2.rfc7591 import ClientRegistrationEndpoint
+from authlib.oauth2.rfc7592 import ClientConfigurationEndpoint
+from authlib.oauth2.rfc8628 import DeviceAuthorizationEndpoint
 from authlib.oauth2.rfc9068 import JWTBearerTokenGenerator
 from authlib.oidc.core import AuthorizationCodeMixin
 from authlib.oidc.core import OpenIDCode
 from authlib.oidc.core import OpenIDHybridGrant
 from authlib.oidc.core import UserInfo
+from authlib.oidc.core import UserInfoEndpoint
 
 
 class User:
@@ -130,10 +151,12 @@ class TokenGenerator(JWTBearerTokenGenerator[Client, User]):
             return None
 
         if request.authorization_code:
-            return request.authorization_code.get_auth_time()
+            code: AuthorizationCode = request.authorization_code
+            return code.get_auth_time()
 
         if request.refresh_token:
-            return request.refresh_token.auth_time
+            refresh_token: Token = request.refresh_token
+            return refresh_token.auth_time
 
         return None
 
@@ -145,6 +168,51 @@ def register_grants(server: AuthorizationServer[Client, User]) -> None:
     server.register_grant(RefreshTokenGrant)
     server.register_grant(HybridGrant)
     server.register_token_generator("default", TokenGenerator("https://provider.test"))
+
+
+class Registration(ClientRegistrationEndpoint[Client]):
+    pass
+
+
+class Configuration(ClientConfigurationEndpoint[Client]):
+    pass
+
+
+class Revocation(RevocationEndpoint[Client, User, Token]):
+    pass
+
+
+class DeviceAuthorization(DeviceAuthorizationEndpoint[Client, User]):
+    pass
+
+
+class TokenValidator(BearerTokenValidator[Token]):
+    pass
+
+
+def register_endpoints(server: AuthorizationServer[Client, User]) -> None:
+    server.register_endpoint(Registration)
+    server.register_endpoint(Configuration)
+    server.register_endpoint(Revocation)
+    server.register_endpoint(DeviceAuthorization)
+    server.register_endpoint(UserInfoEndpoint[Client, User]())
+
+
+def use_integrations() -> None:
+    flask_protector = FlaskResourceProtector()
+    flask_protector.register_token_validator(TokenValidator())
+    django_protector = DjangoResourceProtector()
+    django_protector.register_token_validator(TokenValidator())
+
+
+def check_framework_responses(
+    flask_server: FlaskAuthorizationServer[Client, User],
+    django_server: DjangoAuthorizationServer[Client, User],
+) -> None:
+    assert_type(flask_server.create_token_response(), Response)
+    assert_type(flask_server.create_endpoint_response("revocation"), Response | None)
+    assert_type(django_server.create_authorization_response(), HttpResponse)
+    register_endpoints(flask_server)
 
 
 def check_request_attributes(request: OAuth2Request[Client, User]) -> None:

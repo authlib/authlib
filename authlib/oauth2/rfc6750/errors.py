@@ -35,7 +35,7 @@ class _BearerError(OAuth2Error):
     ):
         super().__init__(description, uri, status_code, state)
         self.realm = realm
-        self.extra_attributes = extra_attributes or {}
+        self.extra_attributes: dict[str, Any] = extra_attributes or {}
 
     def get_headers(self) -> list[tuple[str, str]]:
         """If the protected resource request does not include authentication

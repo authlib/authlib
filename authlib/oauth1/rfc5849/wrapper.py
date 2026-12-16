@@ -19,6 +19,15 @@ from .util import unescape
 
 
 class OAuth1Request:
+    query: str
+    query_params: list[tuple[str, str]]
+    body_params: list[tuple[str, str]]
+    auth_params: list[tuple[str, str]]
+    realm: str | None
+    signature_type: str | None
+    oauth_params: dict[str, str]
+    params: list[tuple[str, str]]
+
     def __init__(
         self,
         method: str,
