@@ -84,8 +84,12 @@ class IntrospectionEndpoint(TokenEndpoint):
         MUST implement this method::
 
             def check_permission(self, token, client, request):
-                # only allow a special client to introspect the token
-                return client.client_id == "introspection_client"
+                return client.client_id in token.get_resource_servers()
+
+        Per :rfc:`7662#section-4`, if the token can be used only at certain
+        resource servers, check that it can be used at the one that sends the
+        request. Otherwise, a resource server accepts the tokens issued for the
+        other ones.
 
         :return: bool
         """
@@ -124,7 +128,7 @@ class IntrospectionEndpoint(TokenEndpoint):
                     "username": get_token_username(token),
                     "scope": token.get_scope(),
                     "sub": get_token_user_sub(token),
-                    "aud": token.client_id,
+                    "aud": token.get_resource_servers(),
                     "iss": "https://server.example.com/",
                     "exp": token.expires_at,
                     "iat": token.issued_at,
