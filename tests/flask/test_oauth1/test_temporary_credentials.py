@@ -75,64 +75,42 @@ def test_temporary_credential_parameters_errors(app, test_client, use_cache):
 def test_validate_timestamp_and_nonce(app, test_client, use_cache):
     create_authorization_server(app, use_cache)
     url = "/oauth/initiate"
+    params = {
+        "oauth_consumer_key": "client",
+        "oauth_callback": "oob",
+        "oauth_signature_method": "PLAINTEXT",
+        "oauth_signature": "secret&",
+    }
 
     # case 5
-    rv = test_client.post(
-        url, data={"oauth_consumer_key": "client", "oauth_callback": "oob"}
-    )
+    rv = test_client.post(url, data={**params, "oauth_nonce": "a"})
     data = decode_response(rv.data)
     assert data["error"] == "missing_required_parameter"
     assert "oauth_timestamp" in data["error_description"]
 
     # case 6
     rv = test_client.post(
-        url,
-        data={
-            "oauth_consumer_key": "client",
-            "oauth_callback": "oob",
-            "oauth_timestamp": str(int(time.time())),
-        },
+        url, data={**params, "oauth_timestamp": str(int(time.time()))}
     )
     data = decode_response(rv.data)
     assert data["error"] == "missing_required_parameter"
     assert "oauth_nonce" in data["error_description"]
 
     # case 7
-    rv = test_client.post(
-        url,
-        data={
-            "oauth_consumer_key": "client",
-            "oauth_callback": "oob",
-            "oauth_timestamp": "123",
-        },
-    )
+    rv = test_client.post(url, data={**params, "oauth_timestamp": "123"})
     data = decode_response(rv.data)
     assert data["error"] == "invalid_request"
     assert "oauth_timestamp" in data["error_description"]
 
     # case 8
-    rv = test_client.post(
-        url,
-        data={
-            "oauth_consumer_key": "client",
-            "oauth_callback": "oob",
-            "oauth_timestamp": "sss",
-        },
-    )
+    rv = test_client.post(url, data={**params, "oauth_timestamp": "sss"})
     data = decode_response(rv.data)
     assert data["error"] == "invalid_request"
     assert "oauth_timestamp" in data["error_description"]
 
     # case 9
-    rv = test_client.post(
-        url,
-        data={
-            "oauth_consumer_key": "client",
-            "oauth_callback": "oob",
-            "oauth_timestamp": "-1",
-            "oauth_signature_method": "PLAINTEXT",
-        },
-    )
+    rv = test_client.post(url, data={**params, "oauth_timestamp": "-1"})
+    data = decode_response(rv.data)
     assert data["error"] == "invalid_request"
     assert "oauth_timestamp" in data["error_description"]
 

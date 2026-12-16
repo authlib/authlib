@@ -80,7 +80,14 @@ def test_invalid_request_parameters(app, test_client, use_cache):
     # case 5
     rv = test_client.get(
         add_params_to_uri(
-            url, {"oauth_consumer_key": "client", "oauth_token": "valid-token"}
+            url,
+            {
+                "oauth_consumer_key": "client",
+                "oauth_token": "valid-token",
+                "oauth_signature_method": "PLAINTEXT",
+                "oauth_signature": "secret&valid-token-secret",
+                "oauth_nonce": "a",
+            },
         )
     )
     data = json.loads(rv.data)

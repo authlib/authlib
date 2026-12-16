@@ -39,6 +39,7 @@ def token(user, client, db):
     token.delete()
 
 
+@override_settings(AUTHLIB_OAUTH1_PROVIDER={"signature_methods": ["PLAINTEXT"]})
 def test_invalid_request_parameters(factory):
     handle = create_route()
     url = "/user"
@@ -74,7 +75,14 @@ def test_invalid_request_parameters(factory):
     # case 5
     request = factory.get(
         add_params_to_uri(
-            url, {"oauth_consumer_key": "client", "oauth_token": "valid-token"}
+            url,
+            {
+                "oauth_consumer_key": "client",
+                "oauth_token": "valid-token",
+                "oauth_signature_method": "PLAINTEXT",
+                "oauth_signature": "secret&valid-token-secret",
+                "oauth_nonce": "a",
+            },
         )
     )
     resp = handle(request)

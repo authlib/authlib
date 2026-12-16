@@ -96,6 +96,8 @@ def test_invalid_token_and_verifiers(app, test_client):
             "oauth_consumer_key": "client",
             "oauth_token": "abc",
             "oauth_verifier": "abc",
+            "oauth_signature_method": "PLAINTEXT",
+            "oauth_signature": "secret&abc-secret",
         },
     )
     data = decode_response(rv.data)
