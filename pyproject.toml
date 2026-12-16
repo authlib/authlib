@@ -131,11 +131,7 @@ ignore = [
 mypy-init-return = true
 
 [tool.ruff.lint.per-file-ignores]
-# authlib.jose is deprecated. The other modules are not annotated yet.
-"authlib/integrations/base_client/**" = ["ANN"]
-"authlib/integrations/django_client/**" = ["ANN"]
-"authlib/integrations/flask_client/**" = ["ANN"]
-"authlib/integrations/starlette_client/**" = ["ANN"]
+# authlib.jose is deprecated.
 "authlib/jose/**" = ["ANN"]
 "docs/**" = ["ANN"]
 "tests/**" = ["ANN"]
@@ -148,14 +144,8 @@ docstring-code-format = true
 
 [tool.ty.src]
 include = ["authlib", "tests/typing"]
-# authlib.jose is deprecated. The client integrations are not checked yet.
-exclude = [
-    "authlib/jose",
-    "authlib/integrations/base_client",
-    "authlib/integrations/django_client",
-    "authlib/integrations/flask_client",
-    "authlib/integrations/starlette_client",
-]
+# authlib.jose is deprecated.
+exclude = ["authlib/jose"]
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
