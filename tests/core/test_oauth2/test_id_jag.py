@@ -261,6 +261,15 @@ def test_wrong_typ_header(rsa_private):
         g.validate_token_request()
 
 
+def test_typ_header_with_forbidden_characters(rsa_private):
+    """A typ header with characters not allowed in error_description gives
+    invalid_grant."""
+    token_str = _raw_jwt(rsa_private, header_extra={"typ": 'a"b\\c'})
+    g = _grant({"grant_type": IDJAGGrant.GRANT_TYPE, "assertion": token_str})
+    with pytest.raises(InvalidGrantError, match="typ"):
+        g.validate_token_request()
+
+
 def test_at_jwt_typ_rejected(rsa_private):
     token_str = _raw_jwt(rsa_private, header_extra={"typ": "at+jwt"})
     g = _grant({"grant_type": IDJAGGrant.GRANT_TYPE, "assertion": token_str})

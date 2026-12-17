@@ -332,9 +332,7 @@ class IDJAGGrant(BaseGrant, TokenEndpointMixin):
         typ = headers.get("typ")
         if typ != self.REQUIRED_TYP:
             raise InvalidGrantError(
-                description=(
-                    f"Invalid 'typ' header: expected '{self.REQUIRED_TYP}', got '{typ}'"
-                )
+                description=f"Invalid 'typ' header: expected '{self.REQUIRED_TYP}'."
             ) from None
 
     def _verify_claims(self, claims: jwt.Claims):
