@@ -1,3 +1,4 @@
+import base64
 import json
 import time
 from itertools import cycle
@@ -57,6 +58,60 @@ def test_register_with_config():
     oauth.register("dev")
     assert oauth.dev.name == "dev"
     assert oauth.dev.client_id == "dev"
+
+
+class DictConfig:
+    """A configuration object that is not a Starlette Config."""
+
+    def __init__(self, values):
+        self.values = values
+
+    def get(self, key, default=None):
+        return self.values.get(key, default)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "value,credentials",
+    [
+        ("true", b"dev:s%2B%2F%3D"),
+        ("False", b"dev:s+/="),
+        ("0", b"dev:s+/="),
+        (False, b"dev:s+/="),
+    ],
+)
+async def test_register_with_config_encode_client_credentials(value, credentials):
+    """The encoding of the client credentials can be disabled in the
+    configuration.
+    """
+    expected = "Basic " + base64.b64encode(credentials).decode()
+
+    async def assert_func(request):
+        assert request.headers["authorization"] == expected
+
+    config = {
+        "DEV_CLIENT_ID": "dev",
+        "DEV_CLIENT_SECRET": "s+/=",
+        "DEV_ENCODE_CLIENT_CREDENTIALS": value,
+    }
+    oauth = OAuth(DictConfig(config))
+    transport = ASGITransport(
+        AsyncMockDispatch(get_bearer_token(), assert_func=assert_func)
+    )
+    client = oauth.register(
+        "dev",
+        access_token_url="https://provider.test/token",
+        client_kwargs={"transport": transport},
+    )
+    token = await client.fetch_access_token(code="a")
+    assert token["access_token"] == "a"
+
+
+def test_register_with_invalid_encode_client_credentials():
+    """A configuration value that is not a boolean is rejected."""
+    oauth = OAuth(DictConfig({"DEV_ENCODE_CLIENT_CREDENTIALS": "yes"}))
+    with pytest.raises(ValueError, match="Not a valid bool"):
+        oauth.register("dev", access_token_url="https://provider.test/token")
 
 
 def test_register_with_overwrite():
