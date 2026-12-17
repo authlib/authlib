@@ -305,3 +305,44 @@ def test_client_secret_post_client_with_basic_auth(test_client, token, client):
     headers = create_basic_header("client-id", "client-secret")
     rv = test_client.post("/oauth/revoke", data={"token": "a1"}, headers=headers)
     assert rv.status_code == 200
+
+
+def test_revoke_rejects_dual_client_credentials(test_client, token):
+    """RFC 6749 §2.3 & §5.2: sending both HTTP Basic and client_secret in body
+    returns 400 invalid_request."""
+    headers = create_basic_header("client-id", "client-secret")
+    rv = test_client.post(
+        "/oauth/revoke",
+        data={
+            "token": "a1",
+            "client_id": "client-id",
+            "client_secret": "client-secret",
+        },
+        headers=headers,
+    )
+    assert rv.status_code == 400
+    assert json.loads(rv.data)["error"] == "invalid_request"
+    assert not token.is_revoked()
+
+
+def test_revoke_failed_authorization_header_returns_401(test_client, token, db):
+    """RFC 6749 §5.2: a failed Authorization header returns 401 with
+    WWW-Authenticate instead of falling through to none."""
+    public_client = Client(user_id=1, client_id="public-client")
+    public_client.set_client_metadata(
+        {"scope": "profile", "token_endpoint_auth_method": "none"}
+    )
+    db.session.add(public_client)
+    db.session.commit()
+
+    headers = create_basic_header("client-id", "wrong-secret")
+    for body_client_id in ("unknown-client", "public-client"):
+        rv = test_client.post(
+            "/oauth/revoke",
+            data={"token": "a1", "client_id": body_client_id},
+            headers=headers,
+        )
+        assert rv.status_code == 401
+        assert rv.headers["WWW-Authenticate"].startswith('Basic error="invalid_client"')
+        assert json.loads(rv.data)["error"] == "invalid_client"
+    assert not token.is_revoked()
