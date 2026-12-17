@@ -1,7 +1,6 @@
 import time
 
 from joserfc import jwt
-from joserfc.errors import InvalidClaimError
 from joserfc.errors import InvalidKeyIdError
 from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
@@ -12,6 +11,7 @@ from authlib.common.urls import add_params_to_uri
 from authlib.oauth2.claims import JWTClaims
 from authlib.oidc.core import CodeIDToken
 from authlib.oidc.core import ImplicitIDToken
+from authlib.oidc.core import RefreshIDToken
 from authlib.oidc.core import UserInfo
 
 from .errors import InvalidIDTokenError
@@ -26,27 +26,6 @@ class _SignedUserInfo(JWTClaims):
         for claim in UserInfo.REGISTERED_CLAIMS
         if claim not in JWTClaims.REGISTERED_CLAIMS
     ]
-
-
-def _check_original_claims(claims, original):
-    """Check a refreshed ID token against the original ID token claims.
-
-    OpenID Connect Core §12.2: iss, sub and aud MUST be the same, and
-    auth_time MUST be the same when the new ID token contains it.
-    """
-    for name in ("iss", "sub"):
-        if claims.get(name) != original.get(name):
-            raise InvalidClaimError(name)
-
-    new_aud = claims.get("aud")
-    old_aud = original.get("aud")
-    new_aud = [new_aud] if isinstance(new_aud, str) else new_aud
-    old_aud = [old_aud] if isinstance(old_aud, str) else old_aud
-    if sorted(new_aud or []) != sorted(old_aud or []):
-        raise InvalidClaimError("aud")
-
-    if "auth_time" in claims and claims["auth_time"] != original.get("auth_time"):
-        raise InvalidClaimError("auth_time")
 
 
 def _get_algorithms(metadata, name):
@@ -241,23 +220,12 @@ class OpenIDMixin:
         return userinfo
 
     def parse_id_token(
-        self,
-        token,
-        nonce,
-        claims_options=None,
-        claims_cls=None,
-        leeway=120,
-        original=None,
+        self, token, nonce, claims_options=None, claims_cls=None, leeway=120
     ):
         """Return UserInfo after validating the token's ``id_token``.
 
         The expected ``nonce`` is controlled by the application. Token claims
         such as ``nonce_supported`` cannot disable its validation.
-
-        To validate the ID token of a refresh token response, pass
-        ``nonce=None`` and the claims of the original ID token as ``original``.
-        Its ``iss``, ``sub`` and ``aud`` must be the same, and its
-        ``auth_time`` too when present (OpenID Connect Core §12.2).
         """
         if "id_token" not in token:
             return None
@@ -272,18 +240,63 @@ class OpenIDMixin:
         if claims_cls is None:
             claims_cls = CodeIDToken if "access_token" in token else ImplicitIDToken
 
+        return self._validate_id_token(
+            token["id_token"], claims_cls, claims_options, claims_params, leeway
+        )
+
+    def parse_refreshed_id_token(
+        self, token, original, claims_options=None, claims_cls=None, leeway=120
+    ):
+        """Return UserInfo after validating the ``id_token`` of a refresh
+        token response.
+
+        Per OpenID Connect Core §12.2, the ID token is compared with the ID
+        token issued at the original authentication. Its ``iss``, ``sub`` and
+        ``aud`` must be the same. Its ``auth_time`` must be the same when both
+        ID tokens have one, and its ``nonce`` when it has one.
+
+        :param token: The refresh token response.
+        :param original: The claims of the original ID token, such as the
+            ``userinfo`` of the token returned by ``authorize_access_token``.
+        :param claims_options: Options for the claims validation.
+        :param claims_cls: The claims class, :class:`RefreshIDToken` by default.
+        :param leeway: Leeway in seconds for the time claims.
+        :return: UserInfo, or ``None`` when the response has no ``id_token``.
+        :raises ValueError: if ``original`` is empty.
+        :raises InvalidIDTokenError: if the ID token is not valid.
+        """
+        if not original:
+            raise ValueError("The claims of the original ID token are required.")
+
+        if "id_token" not in token:
+            return None
+
+        claims_params = dict(client_id=self.client_id, original=original)
+        if "access_token" in token:
+            claims_params["access_token"] = token["access_token"]
+
+        return self._validate_id_token(
+            token["id_token"],
+            claims_cls or RefreshIDToken,
+            claims_options,
+            claims_params,
+            leeway,
+        )
+
+    def _validate_id_token(
+        self, id_token, claims_cls, claims_options, claims_params, leeway
+    ):
+        """Decode and validate an ID token, and return its claims."""
         metadata = self.load_server_metadata()
         claims_options = _get_claims_options(claims_options, metadata)
         alg_values = _get_id_token_algorithms(metadata)
 
         try:
-            token = self._decode_jwt(token["id_token"], metadata, alg_values)
+            token = self._decode_jwt(id_token, metadata, alg_values)
             claims = claims_cls(
                 token.claims, token.header, claims_options, claims_params
             )
             claims.validate(leeway=leeway)
-            if original is not None:
-                _check_original_claims(claims, original)
         except JoseError as error:
             raise InvalidIDTokenError(error.error or None, error.description) from error
 

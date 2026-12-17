@@ -11,6 +11,7 @@ from .claims import CodeIDToken
 from .claims import HybridIDToken
 from .claims import IDToken
 from .claims import ImplicitIDToken
+from .claims import RefreshIDToken
 from .claims import UserInfo
 from .claims import get_claim_cls_by_response_type
 from .claims_parameter import ClaimsParameter
@@ -37,6 +38,7 @@ __all__ = [
     "CodeIDToken",
     "ImplicitIDToken",
     "HybridIDToken",
+    "RefreshIDToken",
     "UserInfo",
     "UserInfoEndpoint",
     "get_claim_cls_by_response_type",
