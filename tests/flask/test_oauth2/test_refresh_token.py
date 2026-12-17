@@ -284,3 +284,46 @@ def test_token_generator(test_client, token, app, server):
     resp = json.loads(rv.data)
     assert "access_token" in resp
     assert "c-refresh_token.1." in resp["access_token"]
+
+
+def test_refresh_empty_scope_not_given_default(test_client, client, token, monkeypatch):
+    """A refresh token with an empty scope does not get the default scope."""
+    token.scope = ""
+    db.session.add(token)
+    db.session.commit()
+
+    def get_allowed_scope(scope):
+        if not scope:
+            return "openid profile"
+        return scope
+
+    monkeypatch.setattr(client, "get_allowed_scope", get_allowed_scope)
+
+    headers = create_basic_header("client-id", "client-secret")
+    rv = test_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": "r1",
+        },
+        headers=headers,
+    )
+    resp = json.loads(rv.data)
+    assert "access_token" in resp
+    assert "scope" not in resp
+
+
+def test_refresh_drops_scope_removed_from_client(test_client, client, token, db):
+    """A scope that the client may no longer use is removed from the new token."""
+    token.scope = "profile email"
+    db.session.add(token)
+    db.session.commit()
+
+    headers = create_basic_header("client-id", "client-secret")
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "refresh_token": "r1"},
+        headers=headers,
+    )
+    resp = json.loads(rv.data)
+    assert resp["scope"] == "profile"

@@ -220,6 +220,23 @@ def test_jwt_bearer_token_generator_casts_sub_to_string(client, user):
     assert claims["sub"] == str(user.get_user_id())
 
 
+@pytest.mark.filterwarnings(
+    "ignore:'authlib.oauth2.rfc7523.JWTBearerTokenGenerator' is deprecated"
+)
+def test_jwt_bearer_token_generator_filters_scope(client, monkeypatch):
+    """The response and the JWT carry the same filtered scope."""
+    monkeypatch.setattr(client, "get_allowed_scope", lambda scope: "profile")
+    generator = JWTBearerTokenGenerator(
+        KeySet.import_key_set(read_file_path("jwks_private.json"))
+    )
+    token = generator.generate(JWTBearerGrant.GRANT_TYPE, client, scope="profile email")
+    claims = jwt.decode(
+        token["access_token"], generator.secret_key, algorithms=["RS256"]
+    ).claims
+    assert token["scope"] == "profile"
+    assert claims["scope"] == "profile"
+
+
 def test_invalid_payload_assertion(test_client):
     assertion = jws.serialize_compact(
         {"alg": "HS256", "kid": "1"},
@@ -421,3 +438,61 @@ def test_jwt_bearer_token_generator_deprecated():
         JWTBearerTokenGenerator(
             KeySet.import_key_set(read_file_path("jwks_private.json"))
         )
+
+
+@pytest.mark.filterwarnings(
+    "ignore:'authlib.oauth2.rfc7523.JWTBearerTokenGenerator' is deprecated"
+)
+@pytest.mark.parametrize("use_jwt_generator", [False, True])
+def test_default_scope_given_once(
+    test_client, server, client, monkeypatch, use_jwt_generator
+):
+    """JWTBearerGrant gives the default scope. An empty scope is not given the
+    default scope again by the token generator."""
+    if use_jwt_generator:
+        private_key = KeySet.import_key_set(read_file_path("jwks_private.json"))
+        server.register_token_generator(
+            JWTBearerGrant.GRANT_TYPE,
+            JWTBearerTokenGenerator(private_key),
+        )
+
+    def get_allowed_scope(scope):
+        if not scope:
+            return "openid profile"
+        return "" if scope == "disallowed" else scope
+
+    monkeypatch.setattr(client, "get_allowed_scope", get_allowed_scope)
+
+    assertion = JWTBearerGrant.sign(
+        foo_key,
+        issuer="client-id",
+        audience="https://provider.test/token",
+        subject=None,
+        header={"alg": "HS256", "kid": "1"},
+    )
+
+    rv = test_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": JWTBearerGrant.GRANT_TYPE,
+            "assertion": assertion,
+            "scope": "disallowed",
+        },
+    )
+    resp = json.loads(rv.data)
+    assert "access_token" in resp
+    assert "scope" not in resp
+
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": JWTBearerGrant.GRANT_TYPE, "assertion": assertion},
+    )
+    resp = json.loads(rv.data)
+    assert resp["scope"] == "openid profile"
+
+    monkeypatch.setattr(client, "get_allowed_scope", lambda scope: None)
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": JWTBearerGrant.GRANT_TYPE, "assertion": assertion},
+    )
+    assert json.loads(rv.data)["error"] == "invalid_scope"

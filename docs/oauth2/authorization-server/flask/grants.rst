@@ -347,6 +347,28 @@ Creating a custom grant type with **BaseGrant**:
             # return a JsonResponse(token)
             ...
 
+In ``validate_token_request``, resolve the requested scope with
+``self.resolve_scope()``. It calls ``client.get_allowed_scope()``, which gives
+the default scope of a request without scope, per :rfc:`6749#section-3.3`. It
+raises ``InvalidScopeError`` when ``client.get_allowed_scope()`` returns
+``None``. Pass the result to ``self.generate_token()``:
+
+.. code-block:: python
+
+    class MyCustomGrant(BaseGrant, TokenEndpointMixin):
+        def validate_token_request(self):
+            ...
+            self.request.scope = self.resolve_scope(self.request.payload.scope)
+
+        def create_token_response(self):
+            token = self.generate_token(
+                user=self.request.user, scope=self.request.scope
+            )
+            ...
+
+The token generator does not give a default scope. It only removes the scopes
+that the client may not use.
+
 For a better understanding, you can read the source code of the built-in
 grant types. And there are extended grant types defined by other specs:
 
