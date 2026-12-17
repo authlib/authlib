@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import time
 from copy import deepcopy
 from unittest import mock
@@ -13,6 +14,7 @@ from authlib.common.urls import url_decode
 from authlib.common.urls import url_encode
 from authlib.integrations.httpx_client import AsyncOAuth2Client
 from authlib.integrations.httpx_client import OAuthError
+from authlib.oauth2.rfc6749 import MissingCodeException
 
 from ..asgi_helper import AsyncMockDispatch
 
@@ -140,6 +142,17 @@ def test_token_from_fragment():
     assert token == default_token
 
 
+def test_fetch_token_from_fragment_is_expired():
+    """The token of an implicit response is an OAuth2Token, like the token of
+    the token endpoint."""
+    sess = AsyncOAuth2Client("foo")
+    token = sess.fetch_token(
+        authorization_response="https://provider.test/callback"
+        "#access_token=a&token_type=bearer&expires_at=100"
+    )
+    assert token.is_expired()
+
+
 @pytest.mark.asyncio
 async def test_fetch_token_post():
     url = "https://provider.test/token"
@@ -215,6 +228,39 @@ async def test_token_auth_method_client_secret_post():
         "foo",
         "bar",
         token_endpoint_auth_method="client_secret_post",
+        transport=transport,
+    ) as client:
+        token = await client.fetch_token(url, code="v")
+
+    assert token == default_token
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "encode_client_credentials,credentials",
+    [
+        (True, "demo%3Afoo:s%2B%2F%3D"),
+        (False, "demo:foo:s+/="),
+    ],
+    ids=["encoded", "not-encoded"],
+)
+async def test_token_auth_method_client_secret_basic(
+    encode_client_credentials, credentials
+):
+    """Per RFC 6749 §2.3.1, the credentials are encoded before they are
+    sent, unless the encoding is disabled.
+    """
+    url = "https://provider.test/token"
+    expected = "Basic " + base64.b64encode(credentials.encode()).decode()
+
+    async def assert_func(request):
+        assert request.headers["authorization"] == expected
+
+    transport = ASGITransport(AsyncMockDispatch(default_token, assert_func=assert_func))
+    async with AsyncOAuth2Client(
+        "demo:foo",
+        "s+/=",
+        encode_client_credentials=encode_client_credentials,
         transport=transport,
     ) as client:
         token = await client.fetch_token(url, code="v")
@@ -389,6 +435,52 @@ async def test_auto_refresh_token_after_explicit_client_credentials():
         client.token = dict(access_token="a", token_type="bearer", expires_at=100)
         await client.get("https://resource.test/user")
         assert client.token["access_token"] == default_token["access_token"]
+
+
+@pytest.mark.asyncio
+async def test_auto_refresh_token_with_fetch_token_url():
+    """Without a token_endpoint, a new token is fetched from the fetch_token URL."""
+    urls = []
+
+    async def assert_func(request):
+        urls.append(str(request.url))
+
+    transport = ASGITransport(AsyncMockDispatch(default_token, assert_func=assert_func))
+
+    async with AsyncOAuth2Client("foo", transport=transport) as client:
+        await client.fetch_token("https://provider.test/token")
+
+        client.token = dict(access_token="a", token_type="bearer", expires_at=100)
+        await client.get("https://resource.test/user")
+
+    assert urls == [
+        "https://provider.test/token",
+        "https://provider.test/token",
+        "https://resource.test/user",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_auto_refresh_token_sends_access_token_params():
+    """A new token fetched on expiry is requested with access_token_params."""
+    bodies = []
+
+    async def assert_func(request):
+        bodies.append((await request.body()).decode())
+
+    transport = ASGITransport(AsyncMockDispatch(default_token, assert_func=assert_func))
+
+    async with AsyncOAuth2Client(
+        "foo",
+        token=dict(access_token="a", token_type="bearer", expires_at=100),
+        token_endpoint="https://provider.test/token",
+        grant_type="client_credentials",
+        access_token_params={"audience": "api"},
+        transport=transport,
+    ) as client:
+        await client.get("https://resource.test/user")
+
+    assert "audience=api" in bodies[0]
 
 
 @pytest.mark.asyncio
@@ -839,4 +931,31 @@ async def test_poll_device_token_timeout():
         with pytest.raises(TimeoutError):
             await client.poll_device_token(
                 "dev-code", "https://provider.test/token", interval=0.01, timeout=0.05
+            )
+
+
+CALLBACKS_WITHOUT_CODE = [
+    "https://client.test/cb?x=1",
+    "https://client.test/cb?state=other",
+    "https://client.test/cb?error=access_denied&state=saved",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authorization_response", CALLBACKS_WITHOUT_CODE)
+async def test_fetch_token_authorization_response_without_code(
+    authorization_response,
+):
+    """A callback without code never falls back to another grant."""
+
+    async def assert_func(request):
+        raise AssertionError("The token endpoint must not be called.")
+
+    transport = ASGITransport(AsyncMockDispatch(default_token, assert_func=assert_func))
+    async with AsyncOAuth2Client("foo", "secret", transport=transport) as client:
+        with pytest.raises(MissingCodeException):
+            await client.fetch_token(
+                "https://provider.test/token",
+                authorization_response=authorization_response,
+                state="saved",
             )

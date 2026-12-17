@@ -1,4 +1,7 @@
+from .errors import InvalidIDTokenError
 from .errors import InvalidTokenError
+from .errors import InvalidUserInfoError
+from .errors import MismatchingIssuerError
 from .errors import MismatchingStateError
 from .errors import MissingRequestTokenError
 from .errors import MissingTokenError
@@ -24,6 +27,9 @@ __all__ = [
     "MissingTokenError",
     "TokenExpiredError",
     "InvalidTokenError",
+    "InvalidIDTokenError",
+    "InvalidUserInfoError",
     "UnsupportedTokenTypeError",
     "MismatchingStateError",
+    "MismatchingIssuerError",
 ]

@@ -1,3 +1,4 @@
+import base64
 import time
 from copy import deepcopy
 from unittest import mock
@@ -12,6 +13,7 @@ from authlib.common.urls import url_encode
 from authlib.integrations.base_client import MissingTokenError
 from authlib.integrations.httpx_client import OAuth2Client
 from authlib.integrations.httpx_client import OAuthError
+from authlib.oauth2.rfc6749 import MissingCodeException
 
 from ..wsgi_helper import MockDispatch
 
@@ -112,6 +114,17 @@ def test_token_from_fragment():
     assert sess.token_from_fragment(response_url) == default_token
     token = sess.fetch_token(authorization_response=response_url)
     assert token == default_token
+
+
+def test_fetch_token_from_fragment_is_expired():
+    """The token of an implicit response is an OAuth2Token, like the token of
+    the token endpoint."""
+    sess = OAuth2Client("foo")
+    token = sess.fetch_token(
+        authorization_response="https://provider.test/callback"
+        "#access_token=a&token_type=bearer&expires_at=100"
+    )
+    assert token.is_expired()
 
 
 def test_fetch_token_post():
@@ -220,6 +233,36 @@ def test_token_auth_method_client_secret_post():
         "foo",
         "bar",
         token_endpoint_auth_method="client_secret_post",
+        transport=transport,
+    ) as client:
+        token = client.fetch_token(url, code="v")
+
+    assert token == default_token
+
+
+@pytest.mark.parametrize(
+    "encode_client_credentials,credentials",
+    [
+        (True, "demo%3Afoo:s%2B%2F%3D"),
+        (False, "demo:foo:s+/="),
+    ],
+    ids=["encoded", "not-encoded"],
+)
+def test_token_auth_method_client_secret_basic(encode_client_credentials, credentials):
+    """Per RFC 6749 §2.3.1, the credentials are encoded before they are
+    sent, unless the encoding is disabled.
+    """
+    url = "https://provider.test/token"
+    expected = "Basic " + base64.b64encode(credentials.encode()).decode()
+
+    def assert_func(request):
+        assert request.headers["Authorization"] == expected
+
+    transport = WSGITransport(MockDispatch(default_token, assert_func=assert_func))
+    with OAuth2Client(
+        "demo:foo",
+        "s+/=",
+        encode_client_credentials=encode_client_credentials,
         transport=transport,
     ) as client:
         token = client.fetch_token(url, code="v")
@@ -379,6 +422,50 @@ def test_auto_refresh_token_after_explicit_client_credentials():
         client.token = dict(access_token="a", token_type="bearer", expires_at=100)
         client.get("https://resource.test/user")
         assert client.token["access_token"] == default_token["access_token"]
+
+
+def test_auto_refresh_token_with_fetch_token_url():
+    """Without a token_endpoint, a new token is fetched from the fetch_token URL."""
+    urls = []
+
+    def assert_func(request):
+        urls.append(request.url)
+
+    transport = WSGITransport(MockDispatch(default_token, assert_func=assert_func))
+
+    with OAuth2Client("foo", transport=transport) as client:
+        client.fetch_token("https://provider.test/token")
+
+        client.token = dict(access_token="a", token_type="bearer", expires_at=100)
+        client.get("https://resource.test/user")
+
+    assert urls == [
+        "https://provider.test/token",
+        "https://provider.test/token",
+        "https://resource.test/user",
+    ]
+
+
+def test_auto_refresh_token_sends_access_token_params():
+    """A new token fetched on expiry is requested with access_token_params."""
+    forms = []
+
+    def assert_func(request):
+        forms.append(dict(request.form))
+
+    transport = WSGITransport(MockDispatch(default_token, assert_func=assert_func))
+
+    with OAuth2Client(
+        "foo",
+        token=dict(access_token="a", token_type="bearer", expires_at=100),
+        token_endpoint="https://provider.test/token",
+        grant_type="client_credentials",
+        access_token_params={"audience": "api"},
+        transport=transport,
+    ) as client:
+        client.get("https://resource.test/user")
+
+    assert forms[0]["audience"] == "api"
 
 
 def test_auto_refresh_token3():
@@ -800,3 +887,27 @@ def test_poll_device_token_missing_endpoint():
     with OAuth2Client("foo") as client:
         with pytest.raises(ValueError, match="token endpoint"):
             client.poll_device_token("dev-code", interval=0.01)
+
+
+CALLBACKS_WITHOUT_CODE = [
+    "https://client.test/cb?x=1",
+    "https://client.test/cb?state=other",
+    "https://client.test/cb?error=access_denied&state=saved",
+]
+
+
+@pytest.mark.parametrize("authorization_response", CALLBACKS_WITHOUT_CODE)
+def test_fetch_token_authorization_response_without_code(authorization_response):
+    """A callback without code never falls back to another grant."""
+
+    def assert_func(request):
+        raise AssertionError("The token endpoint must not be called.")
+
+    transport = WSGITransport(MockDispatch(default_token, assert_func=assert_func))
+    with OAuth2Client("foo", "secret", transport=transport) as client:
+        with pytest.raises(MissingCodeException):
+            client.fetch_token(
+                "https://provider.test/token",
+                authorization_response=authorization_response,
+                state="saved",
+            )

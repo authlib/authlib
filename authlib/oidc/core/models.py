@@ -1,5 +1,5 @@
 from authlib.oauth2.rfc6749 import AuthorizationCodeMixin as _AuthorizationCodeMixin
-from authlib.oauth2.rfc6749 import (
+from authlib.oauth2.rfc9470 import (
     AuthorizationSessionMixin as _AuthorizationSessionMixin,
 )
 
@@ -31,13 +31,30 @@ class AuthorizationCodeMixin(_AuthorizationCodeMixin):
         """
         return None
 
+    def get_claims_request(self) -> dict | None:
+        """Get the ``claims`` parameter of the authorization request, saved
+        from ``request.claims_request``. The ``id_token`` member of this
+        parameter gives the claims of the ID token. By default, there is none.
+        See :class:`~authlib.oidc.core.ClaimsParameter`::
+
+            def get_claims_request(self):
+                return self.claims_request
+
+        """
+        return None
+
 
 class AuthorizationSessionMixin(_AuthorizationSessionMixin):
     """The authorization session of OpenID Connect. It adds the account
-    selection to :class:`~authlib.oauth2.rfc6749.AuthorizationSessionMixin`.
+    selection to :class:`~authlib.oauth2.rfc9470.AuthorizationSessionMixin`.
 
     The time of the ``"login"`` interaction becomes the ``auth_time`` claim of
-    the ID token. :meth:`get_interaction_time` also takes
+    the ID token, and :meth:`get_acr` and :meth:`get_amr` give its ``acr`` and
+    ``amr`` claims. The ``acr`` values that the client requests are given by
+    :func:`~authlib.oidc.core.get_requested_acr_values`. To refuse a request
+    whose requested ``acr`` cannot be met, raise
+    :class:`~authlib.oidc.unmet_authentication_requirements.UnmetAuthenticationRequirementsError`
+    from :meth:`get_acr`. :meth:`get_interaction_time` also takes
     ``"select_account"``, the time the user selected their account.
     """
 

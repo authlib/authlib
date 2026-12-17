@@ -1,5 +1,6 @@
 from joserfc import jwt
 from joserfc.errors import InvalidKeyIdError
+from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
 from joserfc.jws import JWSRegistry
 
@@ -9,16 +10,24 @@ from authlib.oidc.core import CodeIDToken
 from authlib.oidc.core import ImplicitIDToken
 from authlib.oidc.core import UserInfo
 
+from .async_app import _get_requested_token
+from .errors import InvalidIDTokenError
+from .errors import InvalidUserInfoError
+from .sync_openid import _check_userinfo_sub
 from .sync_openid import _get_claims_options
 from .sync_openid import _get_id_token_algorithms
+from .sync_openid import _get_userinfo_algorithms
+from .sync_openid import _is_jwt_response
 from .sync_openid import _may_refresh_jwk_set
+from .sync_openid import _parse_json_userinfo
+from .sync_openid import _validate_signed_userinfo
 
 __all__ = ["AsyncOpenIDMixin"]
 
 
 class AsyncOpenIDMixin:
     #: Minimum number of seconds between two fetches of the JWK set caused by
-    #: an ID token with an unknown ``kid``.
+    #: an ID token or a signed UserInfo response with an unknown ``kid``.
     jwks_refresh_interval = 60
     _jwk_set_refreshed_at = None
 
@@ -40,13 +49,53 @@ class AsyncOpenIDMixin:
         self.server_metadata["jwks"] = jwk_set
         return jwk_set
 
+    async def _decode_jwt(self, value, metadata, algorithms):
+        """Decode a JWT signed with a key of the provider JWK set."""
+        registry = JWSRegistry(algorithms=algorithms, strict_check_header=False)
+        key_set = KeySet.import_key_set(await self.fetch_jwk_set())
+        try:
+            return jwt.decode(value, key=key_set, registry=registry)
+        except InvalidKeyIdError:
+            if not metadata.get("jwks_uri") or not _may_refresh_jwk_set(self):
+                raise
+
+        key_set = KeySet.import_key_set(await self.fetch_jwk_set(force=True))
+        return jwt.decode(value, key=key_set, registry=registry)
+
     async def userinfo(self, **kwargs):
-        """Fetch user info from ``userinfo_endpoint``."""
+        """Fetch user info from ``userinfo_endpoint``.
+
+        When the response is a signed JWT (OpenID Connect Core §5.3.2), its
+        signature is verified with the provider JWK set, and its ``sub``,
+        ``iss`` and ``aud`` claims are validated. When the client registered
+        ``userinfo_signed_response_alg``, the response must be signed with
+        this algorithm.
+
+        The ``sub`` of the response must be the ``sub`` of the ID token
+        (OpenID Connect Core §5.3.2). The ID token claims come from the token
+        returned by ``authorize_access_token``.
+        """
         metadata = await self.load_server_metadata()
-        resp = await self.get(metadata["userinfo_endpoint"], **kwargs)
+        token = kwargs.pop("token", None)
+        if token is None:
+            token = await _get_requested_token(self, kwargs.get("request"))
+
+        resp = await self.get(metadata["userinfo_endpoint"], token=token, **kwargs)
         resp.raise_for_status()
-        data = resp.json()
-        return UserInfo(data)
+        if _is_jwt_response(resp):
+            algorithms = _get_userinfo_algorithms(metadata)
+            try:
+                decoded = await self._decode_jwt(resp.text, metadata, algorithms)
+                userinfo = _validate_signed_userinfo(decoded, metadata, self.client_id)
+            except JoseError as error:
+                raise InvalidUserInfoError(
+                    error.error or None, error.description
+                ) from error
+        else:
+            userinfo = _parse_json_userinfo(resp, metadata)
+
+        _check_userinfo_sub(userinfo, token)
+        return userinfo
 
     async def parse_id_token(
         self, token, nonce, claims_options=None, claims_cls=None, leeway=120
@@ -59,39 +108,25 @@ class AsyncOpenIDMixin:
             nonce=nonce,
             client_id=self.client_id,
         )
+        if "access_token" in token:
+            claims_params["access_token"] = token["access_token"]
+
         if claims_cls is None:
-            if "access_token" in token:
-                claims_params["access_token"] = token["access_token"]
-                claims_cls = CodeIDToken
-            else:
-                claims_cls = ImplicitIDToken
+            claims_cls = CodeIDToken if "access_token" in token else ImplicitIDToken
 
         metadata = await self.load_server_metadata()
         claims_options = _get_claims_options(claims_options, metadata)
         alg_values = _get_id_token_algorithms(metadata)
 
-        jwks = await self.fetch_jwk_set()
-        key_set = KeySet.import_key_set(jwks)
         try:
-            token = jwt.decode(
-                token["id_token"],
-                key=key_set,
-                registry=JWSRegistry(algorithms=alg_values, strict_check_header=False),
+            token = await self._decode_jwt(token["id_token"], metadata, alg_values)
+            claims = claims_cls(
+                token.claims, token.header, claims_options, claims_params
             )
-        except InvalidKeyIdError:
-            if metadata.get("jwks_uri") and not _may_refresh_jwk_set(self):
-                raise
+            claims.validate(leeway=leeway)
+        except JoseError as error:
+            raise InvalidIDTokenError(error.error or None, error.description) from error
 
-            jwks = await self.fetch_jwk_set(force=True)
-            key_set = KeySet.import_key_set(jwks)
-            token = jwt.decode(
-                token["id_token"],
-                key=key_set,
-                registry=JWSRegistry(algorithms=alg_values, strict_check_header=False),
-            )
-
-        claims = claims_cls(token.claims, token.header, claims_options, claims_params)
-        claims.validate(leeway=leeway)
         return UserInfo(claims)
 
     async def create_logout_url(

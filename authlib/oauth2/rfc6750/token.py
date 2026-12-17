@@ -1,4 +1,9 @@
+from authlib.deprecate import call_with_accepted_arguments
+from authlib.deprecate import deprecate_missing_arguments
+
 from ..rfc6749.errors import InvalidScopeError
+from ..rfc6749.util import list_to_scope
+from ..rfc6749.util import scope_to_list
 
 
 class BearerTokenGenerator:
@@ -18,6 +23,16 @@ class BearerTokenGenerator:
             "expires_in":3600,
             "refresh_token":"tGzv3JOkF0XG5Qx2TlKWIA"
         }
+
+    :param access_token_generator: a function that returns the access token.
+        It receives ``client``, ``grant_type``, ``user``, ``scope``,
+        ``expires_in``, the lifetime of the token in seconds, and ``request``,
+        the current request.
+    :param refresh_token_generator: a function that returns the refresh token.
+        It receives ``client``, ``grant_type``, ``user``, ``scope`` and
+        ``request``.
+    :param expires_generator: the lifetime of the access tokens, as a number of
+        seconds or a function that receives ``client`` and ``grant_type``.
     """
 
     #: default expires_in value
@@ -39,6 +54,13 @@ class BearerTokenGenerator:
         self.access_token_generator = access_token_generator
         self.refresh_token_generator = refresh_token_generator
         self.expires_generator = expires_generator
+        deprecate_missing_arguments(
+            "access token generator", access_token_generator, ["expires_in", "request"]
+        )
+        deprecate_missing_arguments(
+            "refresh token generator", refresh_token_generator, ["request"]
+        )
+        deprecate_missing_arguments("method", self.generate, ["request"])
 
     def _get_expires_in(self, client, grant_type):
         if self.expires_generator is None:
@@ -55,21 +77,31 @@ class BearerTokenGenerator:
 
     @staticmethod
     def get_allowed_scope(client, scope):
-        """Get the allowed scope for token generation.
+        """Remove the scopes that the client may not use.
 
-        Per RFC 6749 Section 3.3, if the client omits the scope parameter,
-        the authorization server MUST either process the request using a
-        pre-defined default value or fail the request indicating an invalid scope.
+        The scopes that ``client.get_allowed_scope()`` does not return are
+        removed. No scope is added. The grant gives the default scope of a
+        request without scope, per :rfc:`6749#section-3.3`. An empty scope stays
+        empty.
 
         :param client: the client making the request
-        :param scope: the requested scope (may be None if omitted)
+        :param scope: the scope resolved by the grant
         :return: the allowed scope string
         :raises InvalidScopeError: if client.get_allowed_scope returns None
         """
-        scope = client.get_allowed_scope(scope)
         if scope is None:
+            return None
+
+        scopes = scope_to_list(scope)
+        if not scopes:
+            return ""
+
+        allowed = client.get_allowed_scope(scope)
+        if allowed is None:
             raise InvalidScopeError()
-        return scope
+
+        allowed = scope_to_list(allowed)
+        return list_to_scope([s for s in scopes if s in allowed])
 
     def generate(
         self,
@@ -79,6 +111,7 @@ class BearerTokenGenerator:
         scope=None,
         expires_in=None,
         include_refresh_token=True,
+        request=None,
     ):
         """Generate a bearer token for OAuth 2.0 authorization token endpoint.
 
@@ -86,17 +119,25 @@ class BearerTokenGenerator:
         :param grant_type: current requested grant_type.
         :param user: current authorized user.
         :param expires_in: if provided, use this value as expires_in.
-        :param scope: current requested scope.
+        :param scope: granted scope, already resolved by the grant.
         :param include_refresh_token: should refresh_token be included.
+        :param request: the current request.
         :return: Token dict
         """
         scope = self.get_allowed_scope(client, scope)
-        access_token = self.access_token_generator(
-            client=client, grant_type=grant_type, user=user, scope=scope
-        )
         if expires_in is None:
             expires_in = self._get_expires_in(client, grant_type)
 
+        access_token = call_with_accepted_arguments(
+            self.access_token_generator,
+            ["expires_in", "request"],
+            client=client,
+            grant_type=grant_type,
+            user=user,
+            scope=scope,
+            expires_in=expires_in,
+            request=request,
+        )
         token = {
             "token_type": "Bearer",
             "access_token": access_token,
@@ -104,8 +145,14 @@ class BearerTokenGenerator:
         if expires_in:
             token["expires_in"] = expires_in
         if include_refresh_token and self.refresh_token_generator:
-            token["refresh_token"] = self.refresh_token_generator(
-                client=client, grant_type=grant_type, user=user, scope=scope
+            token["refresh_token"] = call_with_accepted_arguments(
+                self.refresh_token_generator,
+                ["request"],
+                client=client,
+                grant_type=grant_type,
+                user=user,
+                scope=scope,
+                request=request,
             )
         if scope:
             token["scope"] = scope
@@ -119,7 +166,17 @@ class BearerTokenGenerator:
         scope=None,
         expires_in=None,
         include_refresh_token=True,
+        request=None,
     ):
-        return self.generate(
-            grant_type, client, user, scope, expires_in, include_refresh_token
+        """Generate a bearer token. See :meth:`generate`."""
+        return call_with_accepted_arguments(
+            self.generate,
+            ["request"],
+            grant_type=grant_type,
+            client=client,
+            user=user,
+            scope=scope,
+            expires_in=expires_in,
+            include_refresh_token=include_refresh_token,
+            request=request,
         )

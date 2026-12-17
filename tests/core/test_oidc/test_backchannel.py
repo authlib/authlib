@@ -1,5 +1,6 @@
 """Tests for OIDC Back-Channel Logout 1.0."""
 
+import pickle
 import time
 
 import pytest
@@ -15,6 +16,8 @@ from authlib.oidc import discovery
 from authlib.oidc.backchannel import BACKCHANNEL_LOGOUT_EVENT
 from authlib.oidc.backchannel import BackchannelLogoutSender
 from authlib.oidc.backchannel import ClientMetadataClaims
+from authlib.oidc.backchannel import LogoutDeliveryError
+from authlib.oidc.backchannel import LogoutTokenError
 from authlib.oidc.backchannel import create_logout_token
 from tests.util import read_file_path
 
@@ -256,10 +259,115 @@ def test_sender_rejects_none_algorithm():
 
     client = FakeClient(CLIENT_ID, backchannel_logout_uri="https://rp.test/logout")
     sender = NoneAlgorithmSender([client])
-    with pytest.raises(ValueError, match="none"):
+    with pytest.raises(ExceptionGroup) as excinfo:
         sender.send_logout(sub="user-1")
 
+    (error,) = excinfo.value.exceptions
+    assert isinstance(error, LogoutTokenError)
+    assert error.client is client
+    assert "none" in str(error.__cause__)
     assert sender.delivered == []
+
+
+def test_sender_notifies_other_clients_when_a_token_cannot_be_created():
+    """A client whose logout token cannot be created does not stop the others."""
+    first = FakeClient("client-1", backchannel_logout_uri="https://rp1.test/logout")
+    broken = FakeClient(
+        "client-2",
+        backchannel_logout_uri="https://rp2.test/logout",
+        id_token_signed_response_alg="HS256",
+    )
+    last = FakeClient("client-3", backchannel_logout_uri="https://rp3.test/logout")
+    sender = CollectingSender([first, broken, last])
+    with pytest.raises(ExceptionGroup) as excinfo:
+        sender.send_logout(sub="user-1")
+
+    assert [client for client, _, _ in sender.delivered] == [first, last]
+    (error,) = excinfo.value.exceptions
+    assert isinstance(error, LogoutTokenError)
+    assert error.client is broken
+    assert error.__cause__ is not None
+    assert str(error) == "Cannot create the logout token of client client-2"
+
+
+class FailingDeliverySender(CollectingSender):
+    """Test sender whose delivery fails for some URIs."""
+
+    def __init__(self, clients, failing_uris):
+        super().__init__(clients)
+        self.failing_uris = failing_uris
+
+    def deliver_logout_token(self, client, uri, logout_token):
+        if uri in self.failing_uris:
+            raise ConnectionError(uri)
+
+        super().deliver_logout_token(client, uri, logout_token)
+
+
+def test_sender_notifies_other_clients_when_a_delivery_fails():
+    """A failed delivery does not stop the next ones."""
+    first = FakeClient("client-1", backchannel_logout_uri="https://rp1.test/logout")
+    down = FakeClient("client-2", backchannel_logout_uri="https://rp2.test/logout")
+    last = FakeClient("client-3", backchannel_logout_uri="https://rp3.test/logout")
+    sender = FailingDeliverySender([first, down, last], ["https://rp2.test/logout"])
+    with pytest.raises(ExceptionGroup) as excinfo:
+        sender.send_logout(sub="user-1")
+
+    assert [client for client, _, _ in sender.delivered] == [first, last]
+    (error,) = excinfo.value.exceptions
+    assert isinstance(error, LogoutDeliveryError)
+    assert error.client is down
+    assert error.uri == "https://rp2.test/logout"
+    assert isinstance(error.__cause__, ConnectionError)
+    assert str(error) == (
+        "Cannot deliver the logout token of client client-2 to https://rp2.test/logout"
+    )
+
+
+def test_logout_errors_can_be_pickled():
+    """The logout errors survive pickling, for instance in a task queue."""
+    client = FakeClient(CLIENT_ID)
+    token_error = pickle.loads(pickle.dumps(LogoutTokenError(client)))
+    delivery_error = pickle.loads(
+        pickle.dumps(LogoutDeliveryError(client, "https://rp.test/logout"))
+    )
+
+    assert token_error.client.client_id == CLIENT_ID
+    assert delivery_error.client.client_id == CLIENT_ID
+    assert delivery_error.uri == "https://rp.test/logout"
+
+
+def test_sender_raises_token_and_delivery_errors_together():
+    """The token and delivery errors of a logout are raised in one group."""
+    broken = FakeClient(
+        "client-1",
+        backchannel_logout_uri="https://rp1.test/logout",
+        id_token_signed_response_alg="HS256",
+    )
+    down = FakeClient("client-2", backchannel_logout_uri="https://rp2.test/logout")
+    sender = FailingDeliverySender([broken, down], ["https://rp2.test/logout"])
+    with pytest.raises(ExceptionGroup) as excinfo:
+        sender.send_logout(sub="user-1")
+
+    token_errors, delivery_errors = excinfo.value.split(LogoutTokenError)
+    assert [error.client for error in token_errors.exceptions] == [broken]
+    assert [error.client for error in delivery_errors.exceptions] == [down]
+    assert isinstance(delivery_errors.exceptions[0], LogoutDeliveryError)
+
+
+def test_sender_raises_errors_of_custom_deliveries():
+    """An error raised by deliver_logout_tokens is raised in the group."""
+
+    class QueueSender(CollectingSender):
+        def deliver_logout_tokens(self, deliveries):
+            raise ConnectionError("queue unavailable")
+
+    client = FakeClient(CLIENT_ID, backchannel_logout_uri="https://rp.test/logout")
+    with pytest.raises(ExceptionGroup) as excinfo:
+        QueueSender([client]).send_logout(sub="user-1")
+
+    (error,) = excinfo.value.exceptions
+    assert isinstance(error, ConnectionError)
 
 
 def test_sender_uses_client_algorithm():
@@ -384,26 +492,6 @@ def test_sender_does_not_call_get_client_sub_without_sub():
     sender.send_logout(sid="sess-abc")
 
     assert "sub" not in decode_token(sender.delivered[0][2]).claims
-
-
-def test_sender_propagates_delivery_errors():
-    """An exception raised by deliver_logout_token reaches the caller."""
-
-    class FailingSender(CollectingSender):
-        def deliver_logout_token(self, client, uri, logout_token):
-            if client.client_id == "rp-1":
-                raise ConnectionError("RP unreachable")
-            super().deliver_logout_token(client, uri, logout_token)
-
-    clients = [
-        FakeClient("rp-1", backchannel_logout_uri="https://rp1.test/logout"),
-        FakeClient("rp-2", backchannel_logout_uri="https://rp2.test/logout"),
-    ]
-    sender = FailingSender(clients)
-    with pytest.raises(ConnectionError, match="RP unreachable"):
-        sender.send_logout(sub="user-1")
-
-    assert sender.delivered == []
 
 
 def test_sender_delivers_tokens_in_one_batch():

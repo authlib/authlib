@@ -1,3 +1,7 @@
+import base64
+import hashlib
+import re
+
 import pytest
 
 from authlib.deprecate import AuthlibDeprecationWarning
@@ -84,6 +88,80 @@ def test_form_post(test_client, server, grant_cls, response_type, param, user_id
     assert form.values["state"] == "bar"
     assert (param in form.values) is bool(user_id)
     assert ("error" in form.values) is not bool(user_id)
+
+
+@pytest.mark.parametrize(
+    "grant_cls,response_type",
+    [(AuthorizationCodeGrant, "code"), (ImplicitGrant, "token")],
+)
+def test_form_post_validation_error(test_client, server, grant_cls, response_type):
+    """Per OpenID Connect Core §3.1.2.6, an error of the authorization request
+    uses the requested response mode."""
+    server.register_grant(grant_cls)
+    register_form_post(server)
+    server.scopes_supported = ["profile"]
+
+    rv = test_client.post(
+        f"{authorize_url}&response_type={response_type}&response_mode=form_post"
+        "&scope=invalid",
+        data={"user_id": "1"},
+    )
+
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.action == "https://client.test/authorized"
+    assert form.values["error"] == "invalid_scope"
+    assert form.values["state"] == "bar"
+
+
+def test_validation_error_with_unsupported_response_mode(test_client, server):
+    """An error of the authorization request with an unsupported response
+    mode uses the default response mode of the grant."""
+    server.register_grant(ImplicitGrant)
+    register_form_post(server)
+    server.scopes_supported = ["profile"]
+
+    rv = test_client.post(
+        f"{authorize_url}&response_type=token&response_mode=query&scope=invalid",
+        data={"user_id": "1"},
+    )
+
+    assert rv.status_code == 303
+    assert "#error=invalid_scope" in rv.location
+
+
+def test_validation_error_with_non_http_redirect_uri(test_client, server):
+    """An error of the authorization request does not use form_post with a
+    redirect URI that does not use http or https."""
+    server.register_grant(AuthorizationCodeGrant)
+    register_form_post(server)
+    server.scopes_supported = ["profile"]
+
+    rv = test_client.post(
+        f"{authorize_url}&response_type=code&response_mode=form_post&scope=invalid"
+        "&redirect_uri=javascript://client.test/%250Aalert(1)",
+        data={"user_id": "1"},
+    )
+
+    assert rv.status_code == 303
+    assert rv.location.startswith("javascript://client.test/")
+    assert "error=invalid_scope" in rv.location
+
+
+def test_validation_error_with_default_form_post(test_client, server):
+    """An error of the authorization request uses the default response mode
+    of the grant when the request has no response_mode."""
+    server.register_grant(FormPostCodeGrant)
+    register_form_post(server)
+    server.scopes_supported = ["profile"]
+
+    rv = test_client.post(
+        f"{authorize_url}&response_type=code&scope=invalid", data={"user_id": "1"}
+    )
+
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.values["error"] == "invalid_scope"
 
 
 @pytest.mark.parametrize(
@@ -177,3 +255,74 @@ def test_create_response_mode_response_is_deprecated(response_mode, response_cls
         )
 
     assert type(response) is response_cls
+
+
+def test_form_post_script_hash(test_client, server):
+    """The form has a submit button, and a script whose hash is the one in
+    the documentation."""
+    server.register_grant(AuthorizationCodeGrant)
+    register_form_post(server)
+    rv = test_client.post(
+        f"{authorize_url}&response_type=code&response_mode=form_post",
+        data={"user_id": "1"},
+    )
+
+    body = rv.data.decode()
+    assert '<button type="submit">Continue</button>' in body
+    script = re.search(r"<script>(.*?)</script>", body).group(1)
+    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    assert digest == "nCsFrQ+Ja+vLpu6ciL1PmD4EK2itYPA9RvLUwMuU4uw="
+
+
+@pytest.mark.parametrize(
+    "response_type,error",
+    [("", "invalid_request"), ("&response_type=unknown", "unsupported_response_type")],
+)
+def test_error_without_grant(test_client, server, response_type, error):
+    """An error raised before a grant is found uses the requested response
+    mode."""
+    server.register_grant(AuthorizationCodeGrant)
+    register_form_post(server)
+
+    rv = test_client.post(
+        f"{authorize_url}{response_type}&response_mode=form_post",
+        data={"user_id": "1"},
+    )
+
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.action == "https://client.test/authorized"
+    assert form.values["error"] == error
+    assert form.values["state"] == "bar"
+
+
+def test_error_without_grant_with_unsupported_response_mode(test_client, server):
+    """An error raised before a grant is found uses the query with an
+    unsupported response mode."""
+    server.register_grant(AuthorizationCodeGrant)
+    register_form_post(server)
+
+    rv = test_client.post(
+        f"{authorize_url}&response_type=unknown&response_mode=unknown",
+        data={"user_id": "1"},
+    )
+
+    assert rv.status_code == 303
+    assert "?error=unsupported_response_type" in rv.location
+
+
+def test_error_without_grant_with_non_http_redirect_uri(test_client, server):
+    """An error raised before a grant is found does not use form_post with a
+    redirect URI that does not use http or https."""
+    server.register_grant(AuthorizationCodeGrant)
+    register_form_post(server)
+
+    rv = test_client.post(
+        f"{authorize_url}&response_type=unknown&response_mode=form_post"
+        "&redirect_uri=javascript://client.test/%250Aalert(1)",
+        data={"user_id": "1"},
+    )
+
+    assert rv.status_code == 303
+    assert rv.location.startswith("javascript://client.test/")
+    assert "error=unsupported_response_type" in rv.location

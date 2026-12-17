@@ -16,6 +16,8 @@ from authlib.oauth2.rfc6749.grants import (
 )
 from authlib.oauth2.rfc6749.requests import BasicOAuth2Payload
 from authlib.oauth2.rfc6749.requests import OAuth2Request
+from authlib.oauth2.rfc7636 import CodeChallenge
+from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from authlib.oidc.core import HybridIDToken
 from authlib.oidc.core.grants import OpenIDCode as _OpenIDCode
 from authlib.oidc.core.grants import OpenIDHybridGrant as _OpenIDHybridGrant
@@ -23,6 +25,8 @@ from tests.util import HMAC_SECRET
 from tests.util import parse_form
 
 from .models import AuthorizationCode
+from .models import AuthorizationSession
+from .models import Client
 from .models import CodeGrantMixin
 from .models import exists_nonce
 from .models import save_authorization_code
@@ -54,7 +58,7 @@ def server(server):
         def exists_nonce(self, nonce, request):
             return exists_nonce(nonce, request)
 
-        def generate_user_info(self, user, scopes):
+        def generate_user_info(self, user, scopes, claims):
             return user.generate_user_info(scopes)
 
     class OpenIDHybridGrant(IDTokenConfigMixin, _OpenIDHybridGrant):
@@ -64,11 +68,11 @@ def server(server):
         def exists_nonce(self, nonce, request):
             return exists_nonce(nonce, request)
 
-        def generate_user_info(self, user, scopes):
+        def generate_user_info(self, user, scopes, claims):
             return user.generate_user_info(scopes)
 
-    server.register_grant(OpenIDHybridGrant)
-    server.register_grant(AuthorizationCodeGrant, [OpenIDCode()])
+    server.register_grant(OpenIDHybridGrant, [CodeChallenge()])
+    server.register_grant(AuthorizationCodeGrant, [OpenIDCode(), CodeChallenge()])
     return server
 
 
@@ -185,6 +189,91 @@ def test_auth_time_claim_after_code_exchange(test_client):
     assert token.claims["auth_time"] == 1000000000
 
 
+def exchange_code(test_client, code, code_verifier=None):
+    data = {
+        "grant_type": "authorization_code",
+        "redirect_uri": "https://client.test",
+        "code": code,
+    }
+    if code_verifier:
+        data["code_verifier"] = code_verifier
+
+    return test_client.post(
+        "/oauth/token",
+        data=data,
+        headers=create_basic_header("client-id", "client-secret"),
+    )
+
+
+def authorize_with_code_challenge(test_client, nonce, code_challenge):
+    params = dict(HYBRID_PARAMS)
+    params.update(
+        nonce=nonce, code_challenge=code_challenge, code_challenge_method="S256"
+    )
+    rv = test_client.post("/oauth/authorize", data=params)
+    return dict(url_decode(urlparse.urlparse(rv.location).fragment))["code"]
+
+
+def test_code_challenge(test_client):
+    """Per RFC 9700 §2.1.1, PKCE applies to the code of the hybrid flow. The
+    code_verifier is checked when the code is exchanged."""
+    code_verifier = "a" * 48
+    code_challenge = create_s256_code_challenge(code_verifier)
+
+    code = authorize_with_code_challenge(test_client, "n1", code_challenge)
+    rv = exchange_code(test_client, code)
+    assert json.loads(rv.data)["error"] == "invalid_request"
+
+    code = authorize_with_code_challenge(test_client, "n2", code_challenge)
+    rv = exchange_code(test_client, code, "b" * 48)
+    assert json.loads(rv.data)["error"] == "invalid_grant"
+
+    code = authorize_with_code_challenge(test_client, "n3", code_challenge)
+    rv = exchange_code(test_client, code, code_verifier)
+    assert "access_token" in json.loads(rv.data)
+
+
+def test_code_verifier_without_code_challenge(test_client):
+    """Per RFC 9700 §4.8, a code issued without code_challenge cannot be
+    exchanged with a code_verifier."""
+    rv = test_client.post("/oauth/authorize", data=dict(HYBRID_PARAMS))
+    code = dict(url_decode(urlparse.urlparse(rv.location).fragment))["code"]
+    rv = exchange_code(test_client, code, "a" * 48)
+    assert json.loads(rv.data)["error"] == "invalid_request"
+
+
+def test_public_client_without_code_challenge(test_client, user, db):
+    """Per RFC 7636 §4.4.1, the hybrid grant rejects a public client that sends
+    no code_challenge."""
+    public_client = Client(user_id=user.id, client_id="public-client")
+    public_client.set_client_metadata(
+        {
+            "redirect_uris": ["https://client.test"],
+            "scope": "openid profile",
+            "response_types": ["code id_token"],
+            "grant_types": ["authorization_code"],
+            "token_endpoint_auth_method": "none",
+        }
+    )
+    db.session.add(public_client)
+    db.session.commit()
+
+    params = dict(HYBRID_PARAMS)
+    params["client_id"] = "public-client"
+    rv = test_client.post("/oauth/authorize", data=params)
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "invalid_request"
+
+
+def test_invalid_code_challenge(test_client):
+    """The hybrid grant checks the code_challenge of the authorization
+    request."""
+    params = HYBRID_PARAMS + [("code_challenge", "short")]
+    rv = test_client.post("/oauth/authorize", data=dict(params))
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "invalid_request"
+
+
 def test_invalid_client_id(test_client):
     rv = test_client.post(
         "/oauth/authorize",
@@ -216,7 +305,51 @@ def test_invalid_client_id(test_client):
     assert resp["error"] == "invalid_client"
 
 
-def test_require_nonce(test_client):
+@pytest.mark.parametrize("response_type", ["code id_token", "code id_token token"])
+def test_require_nonce(test_client, response_type):
+    """Per OpenID Connect Core §3.3.2.1, nonce is required when an ID token
+    comes from the authorization endpoint."""
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "client_id": "client-id",
+            "response_type": response_type,
+            "scope": "openid profile",
+            "state": "bar",
+            "redirect_uri": "https://client.test",
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "invalid_request"
+    assert "nonce" in params["error_description"]
+    assert params["state"] == "bar"
+
+
+def test_missing_redirect_uri_not_redirected(test_client):
+    """Per OpenID Connect Core §3.3.2.1, redirect_uri is required. The error
+    is not redirected to the default redirect URI of the client."""
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "client_id": "client-id",
+            "response_type": "code id_token",
+            "scope": "openid profile",
+            "state": "bar",
+            "nonce": "abc",
+            "user_id": "1",
+        },
+    )
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == "invalid_request"
+    assert "redirect_uri" in rv.json["error_description"]
+    assert rv.json["state"] == "bar"
+
+
+def test_code_token_without_nonce(test_client):
+    """Per OpenID Connect Core §3.3.2.1, nonce is optional with the code token
+    response type."""
     rv = test_client.post(
         "/oauth/authorize",
         data={
@@ -228,8 +361,105 @@ def test_require_nonce(test_client):
             "user_id": "1",
         },
     )
-    assert "error=invalid_request" in rv.location
-    assert "nonce" in rv.location
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert "code" in params
+    assert "access_token" in params
+
+
+@pytest.mark.parametrize(
+    "parameter,error",
+    [
+        ("request", "request_not_supported"),
+        ("request_uri", "request_uri_not_supported"),
+    ],
+)
+def test_request_object_not_supported(test_client, parameter, error):
+    """Without the RFC 9101 extension, the request and request_uri
+    parameters are rejected."""
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "client_id": "client-id",
+            "response_type": "code token",
+            "scope": "openid profile",
+            "state": "bar",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test",
+            "user_id": "1",
+            parameter: "eyJhbGciOiJub25lIn0.e30.",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == error
+    assert params["state"] == "bar"
+
+
+def test_nonce_checked_once(test_client, monkeypatch):
+    """The nonce is checked once per validation of the request."""
+    calls = []
+    monkeypatch.setattr(
+        "tests.flask.test_oauth2.test_openid_hybrid_grant.exists_nonce",
+        lambda nonce, request: calls.append(nonce) or False,
+    )
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "client_id": "client-id",
+            "response_type": "code token",
+            "scope": "openid profile",
+            "state": "bar",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test",
+            "user_id": "1",
+        },
+    )
+    assert "code=" in rv.location
+    assert calls == ["abc", "abc"]
+
+
+def test_unsupported_scope(test_client, server):
+    """A scope that the server does not support is refused with
+    invalid_scope, redirected in the fragment."""
+    server.scopes_supported = ["openid"]
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "client_id": "client-id",
+            "response_type": "code token",
+            "scope": "openid profile",
+            "state": "bar",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test",
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "invalid_scope"
+    assert params["state"] == "bar"
+
+
+def test_unauthorized_response_type(test_client, client, db):
+    """A response type that the client may not use is refused with
+    unauthorized_client, redirected in the fragment."""
+    client.set_client_metadata(
+        {**client.client_metadata, "response_types": ["code id_token"]}
+    )
+    db.session.commit()
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "client_id": "client-id",
+            "response_type": "code token",
+            "scope": "openid profile",
+            "state": "bar",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test",
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "unauthorized_client"
+    assert params["state"] == "bar"
 
 
 def test_invalid_response_type(test_client):
@@ -661,3 +891,54 @@ def test_response_mode_form_post_non_http_redirect_uri(
     assert rv.json["error"] == "invalid_request"
     assert rv.location is None
     assert b"<form" not in rv.data
+
+
+def test_acr_amr_claims(test_client, monkeypatch):
+    """The acr and amr claims of the front-channel ID token come from the
+    authorization session."""
+    monkeypatch.setattr(
+        AuthorizationSession,
+        "get_acr",
+        lambda self, request: "urn:mace:incommon:iap:silver",
+        raising=False,
+    )
+    monkeypatch.setattr(
+        AuthorizationSession, "get_amr", lambda self: ["pwd", "otp"], raising=False
+    )
+    rv = test_client.post("/oauth/authorize", data=dict(HYBRID_PARAMS))
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    token = jwt.decode(
+        params["id_token"], OctKey.import_key(HMAC_SECRET), algorithms=["HS256"]
+    )
+    assert token.claims["acr"] == "urn:mace:incommon:iap:silver"
+    assert token.claims["amr"] == ["pwd", "otp"]
+
+
+@pytest.mark.parametrize(
+    ("sub", "error"),
+    [("1", None), ("2", "login_required"), (None, "invalid_request")],
+)
+def test_id_token_hint(test_client, sub, error):
+    """An id_token_hint of another user is refused with login_required, and
+    an invalid one with invalid_request, redirected in the fragment."""
+    id_token_hint = jwt.encode(
+        {"alg": "HS256"},
+        {"iss": "Authlib", "aud": "client-id", "sub": sub},
+        OctKey.import_key(HMAC_SECRET),
+    )
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "client_id": "client-id",
+            "response_type": "code id_token",
+            "scope": "openid",
+            "state": "bar",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test",
+            "id_token_hint": id_token_hint,
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params.get("error") == error
+    assert params["state"] == "bar"

@@ -1,17 +1,23 @@
+import base64
 import json
+import time
+from itertools import cycle
 
 import httpx2
 import pytest
 from httpx2 import ASGITransport
 from starlette.config import Config
 from starlette.datastructures import URL
+from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
 
 from authlib.common.urls import url_decode
 from authlib.common.urls import urlparse
+from authlib.integrations.base_client import MismatchingIssuerError
 from authlib.integrations.starlette_client import OAuth
 from authlib.integrations.starlette_client import OAuthError
 
+from ..asgi_helper import AsyncMockDispatch
 from ..asgi_helper import AsyncPathMapDispatch
 from ..util import get_bearer_token
 
@@ -52,6 +58,60 @@ def test_register_with_config():
     oauth.register("dev")
     assert oauth.dev.name == "dev"
     assert oauth.dev.client_id == "dev"
+
+
+class DictConfig:
+    """A configuration object that is not a Starlette Config."""
+
+    def __init__(self, values):
+        self.values = values
+
+    def get(self, key, default=None):
+        return self.values.get(key, default)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "value,credentials",
+    [
+        ("true", b"dev:s%2B%2F%3D"),
+        ("False", b"dev:s+/="),
+        ("0", b"dev:s+/="),
+        (False, b"dev:s+/="),
+    ],
+)
+async def test_register_with_config_encode_client_credentials(value, credentials):
+    """The encoding of the client credentials can be disabled in the
+    configuration.
+    """
+    expected = "Basic " + base64.b64encode(credentials).decode()
+
+    async def assert_func(request):
+        assert request.headers["authorization"] == expected
+
+    config = {
+        "DEV_CLIENT_ID": "dev",
+        "DEV_CLIENT_SECRET": "s+/=",
+        "DEV_ENCODE_CLIENT_CREDENTIALS": value,
+    }
+    oauth = OAuth(DictConfig(config))
+    transport = ASGITransport(
+        AsyncMockDispatch(get_bearer_token(), assert_func=assert_func)
+    )
+    client = oauth.register(
+        "dev",
+        access_token_url="https://provider.test/token",
+        client_kwargs={"transport": transport},
+    )
+    token = await client.fetch_access_token(code="a")
+    assert token["access_token"] == "a"
+
+
+def test_register_with_invalid_encode_client_credentials():
+    """A configuration value that is not a boolean is rejected."""
+    oauth = OAuth(DictConfig({"DEV_ENCODE_CLIENT_CREDENTIALS": "yes"}))
+    with pytest.raises(ValueError, match="Not a valid bool"):
+        oauth.register("dev", access_token_url="https://provider.test/token")
 
 
 def test_register_with_overwrite():
@@ -201,6 +261,173 @@ async def test_oauth2_authorize_csrf_with_cache():
 class _StrictAsyncCache(_FakeAsyncCache):
     async def delete(self, key):
         raise ValueError(f"Invalid cache key: {key!r}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_cache", [False, True])
+async def test_oauth2_authorize_expired_state(with_cache):
+    """A callback is refused once the state saved in the session has expired."""
+    oauth = OAuth(cache=AsyncDummyCache() if with_cache else None)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+    request = Request({"type": "http", "session": {}})
+    await client.authorize_redirect(
+        request, "https://client.test/callback", state="foo"
+    )
+    request.session["_state_dev_foo"]["exp"] = time.time() - 1
+
+    callback = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "query_string": b"code=a&state=foo",
+            "session": request.session,
+        }
+    )
+    with pytest.raises(OAuthError, match="mismatching_state"):
+        await client.authorize_access_token(callback)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("with_cache", "limit"), [(False, 5), (True, 10)])
+async def test_oauth2_authorize_limits_pending_states(with_cache, limit):
+    """The session keeps the most recent logins of all the clients, and the data
+    of the application.
+    """
+    oauth = OAuth(cache=AsyncDummyCache() if with_cache else None)
+    clients = [
+        oauth.register(
+            name,
+            client_id="dev",
+            client_secret="dev",
+            access_token_url="https://provider.test/token",
+            authorize_url="https://provider.test/authorize",
+        )
+        for name in ("dev", "dev_work")
+    ]
+    app_data = {"_state_app": "data", "_state_user": {"client": "acme", "exp": 0}}
+    logins = [("dev", "dev_work")[i % 2] + f"_s{i}" for i in range(14)]
+    expected = {f"_state_{login}" for login in logins[-limit:]} | set(app_data)
+
+    request = Request({"type": "http", "session": dict(app_data)})
+    for i in range(14):
+        await clients[i % 2].authorize_redirect(
+            request, "https://client.test/callback", state=f"s{i}"
+        )
+
+    assert set(request.session) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_cache", [False, True])
+async def test_oauth2_authorize_simultaneous_logins(with_cache):
+    """Logins started in several tabs can all finish, in any order."""
+    oauth = OAuth(cache=AsyncDummyCache() if with_cache else None)
+    transport = ASGITransport(
+        AsyncPathMapDispatch({"/token": {"body": get_bearer_token()}})
+    )
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        client_kwargs={"transport": transport},
+    )
+    session = {}
+    for state in ("first", "second"):
+        await client.authorize_redirect(
+            Request({"type": "http", "session": session}),
+            "https://client.test/callback",
+            state=state,
+        )
+
+    for state in ("first", "second"):
+        callback = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "query_string": f"code=a&state={state}".encode(),
+                "session": session,
+            }
+        )
+        token = await client.authorize_access_token(callback)
+        assert token["access_token"] == "a"
+
+    assert session == {}
+
+
+@pytest.mark.asyncio
+async def test_oauth2_authorize_removes_expired_states():
+    """A new login removes the expired states of the same client."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+    request = Request({"type": "http", "session": {}})
+    await client.authorize_redirect(
+        request, "https://client.test/callback", state="old"
+    )
+    request.session["_state_dev_old"]["exp"] = time.time() - 1
+    await client.authorize_redirect(
+        request, "https://client.test/callback", state="new"
+    )
+    assert set(request.session) == {"_state_dev_new"}
+
+
+@pytest.mark.asyncio
+async def test_oauth2_authorize_session_cookie_size():
+    """Abandoned logins fit in a session cookie, which browsers limit to 4096
+    bytes.
+    """
+    sent = []
+
+    async def login(scope, receive, send):
+        request = Request(scope, receive)
+        client = next(clients)
+        response = await client.authorize_redirect(
+            request, "https://www.client.test/auth/provider/callback"
+        )
+        await response(scope, receive, send)
+
+    async def send(message):
+        sent.append(message)
+
+    oauth = OAuth()
+    clients = cycle(
+        [
+            oauth.register(
+                name,
+                client_id="a" * 72,
+                client_secret="dev",
+                access_token_url="https://provider.test/token",
+                authorize_url="https://provider.test/authorize",
+                client_kwargs={
+                    "scope": "openid email profile",
+                    "code_challenge_method": "S256",
+                },
+            )
+            for name in ("provider1", "provider2", "provider3")
+        ]
+    )
+    app = SessionMiddleware(login, secret_key="secret")
+    cookie = b""
+    for _ in range(15):
+        headers = [(b"cookie", cookie)]
+        await app({"type": "http", "headers": headers}, None, send)
+        start = [m for m in sent if m["type"] == "http.response.start"][-1]
+        cookie = dict(start["headers"])[b"set-cookie"].split(b";")[0]
+
+    assert len(cookie) < 2500
 
 
 @pytest.mark.asyncio
@@ -379,6 +606,38 @@ async def test_request_withhold_token():
 
 
 @pytest.mark.asyncio
+async def test_request_with_expired_token_sends_access_token_params():
+    """A new token fetched on expiry is requested with access_token_params."""
+    bodies = []
+
+    async def assert_func(request):
+        bodies.append((await request.body()).decode())
+
+    transport = ASGITransport(
+        AsyncMockDispatch(get_bearer_token(), assert_func=assert_func)
+    )
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        api_base_url="https://resource.test/api",
+        access_token_url="https://provider.test/token",
+        access_token_params={"audience": "api"},
+        client_kwargs={"transport": transport, "grant_type": "client_credentials"},
+    )
+    expired_token = {
+        "token_type": "Bearer",
+        "access_token": "expired",
+        "expires_at": 1566465749,
+    }
+
+    await client.get("/user", token=expired_token)
+
+    assert "audience=api" in bodies[0]
+
+
+@pytest.mark.asyncio
 async def test_oauth2_authorize_no_url():
     oauth = OAuth()
     client = oauth.register(
@@ -405,6 +664,7 @@ async def test_oauth2_fetch_metadata():
             path_maps={
                 "/.well-known/openid-configuration": {
                     "body": {
+                        "issuer": "https://provider.test",
                         "authorization_endpoint": "https://provider.test/authorize",
                         "jwks_uri": "https://provider.test/.well-known/keys",
                     }
@@ -432,6 +692,32 @@ async def test_oauth2_fetch_metadata():
 
 
 @pytest.mark.asyncio
+async def test_oauth2_metadata_issuer_mismatch():
+    """The server metadata is refused when its issuer does not match the
+    metadata URL."""
+    oauth = OAuth()
+    transport = ASGITransport(
+        AsyncPathMapDispatch(
+            {
+                "/.well-known/openid-configuration": {
+                    "body": {"issuer": "https://attacker.test"}
+                }
+            }
+        )
+    )
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        server_metadata_url="https://provider.test/.well-known/openid-configuration",
+        client_kwargs={"transport": transport},
+    )
+    with pytest.raises(MismatchingIssuerError):
+        await client.load_server_metadata()
+
+    assert "_loaded_at" not in client.server_metadata
+
+
+@pytest.mark.asyncio
 async def test_oauth2_authorize_with_metadata():
     oauth = OAuth()
     transport = ASGITransport(
@@ -439,7 +725,8 @@ async def test_oauth2_authorize_with_metadata():
             {
                 "/.well-known/openid-configuration": {
                     "body": {
-                        "authorization_endpoint": "https://provider.test/authorize"
+                        "issuer": "https://provider.test",
+                        "authorization_endpoint": "https://provider.test/authorize",
                     }
                 }
             }
@@ -460,6 +747,105 @@ async def test_oauth2_authorize_with_metadata():
     req = Request(req_scope)
     resp = await client.authorize_redirect(req, "https://client.test/callback")
     assert resp.status_code == 302
+
+
+@pytest.mark.asyncio
+async def test_oauth2_metadata_does_not_configure_client():
+    """The fetched server metadata does not change the client settings."""
+    oauth = OAuth()
+    transport = ASGITransport(
+        AsyncPathMapDispatch(
+            {
+                "/.well-known/openid-configuration": {
+                    "body": {
+                        "issuer": "https://provider.test",
+                        "authorization_endpoint": "https://provider.test/authorize",
+                        "client_id": "other",
+                        "scope": "admin",
+                        "base_url": "https://other.test/",
+                        "event_hooks": {"request": [None]},
+                    }
+                },
+                "/api/user": {"body": {"sub": "123"}},
+            }
+        )
+    )
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        api_base_url="https://resource.test/api/",
+        server_metadata_url="https://provider.test/.well-known/openid-configuration",
+        client_kwargs={"scope": "openid", "transport": transport},
+    )
+    rv = await client.create_authorization_url("https://client.test/callback")
+    resp = await client.get("user", token=get_bearer_token())
+
+    params = dict(url_decode(urlparse.urlparse(rv["url"]).query))
+    assert params["client_id"] == "dev"
+    assert params["scope"] == "openid"
+    assert resp.json() == {"sub": "123"}
+
+
+@pytest.mark.asyncio
+async def test_oauth2_refresh_token_with_metadata_token_endpoint():
+    """An expired token is refreshed at the token endpoint of the metadata."""
+    paths = []
+
+    def record_path(req):
+        paths.append(req.url.path)
+
+    oauth = OAuth()
+    transport = ASGITransport(
+        AsyncPathMapDispatch(
+            path_maps={
+                "/.well-known/openid-configuration": {
+                    "body": {
+                        "issuer": "https://provider.test",
+                        "token_endpoint": "https://provider.test/token",
+                    }
+                },
+                "/token": {"body": get_bearer_token()},
+                "/api/user": {"body": {"sub": "123"}},
+            },
+            side_effects={"/token": record_path},
+        )
+    )
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        api_base_url="https://resource.test/api/",
+        server_metadata_url="https://provider.test/.well-known/openid-configuration",
+        client_kwargs={"transport": transport},
+    )
+    expired_token = {
+        "token_type": "Bearer",
+        "access_token": "expired-a",
+        "refresh_token": "expired-b",
+        "expires_at": 1566465749,
+    }
+    resp = await client.get("user", token=expired_token)
+
+    assert resp.json() == {"sub": "123"}
+    assert paths == ["/token"]
+
+
+@pytest.mark.asyncio
+async def test_oauth2_authorize_with_client_kwargs_redirect_uri():
+    """The redirect_uri of client_kwargs is used when none is given."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        authorize_url="https://provider.test/authorize",
+        client_kwargs={"redirect_uri": "https://client.test/callback"},
+    )
+    rv = await client.create_authorization_url()
+
+    params = dict(url_decode(urlparse.urlparse(rv["url"]).query))
+    assert params["redirect_uri"] == "https://client.test/callback"
 
 
 @pytest.mark.asyncio
@@ -741,6 +1127,64 @@ async def test_validate_logout_response_invalid_state():
     )
     with pytest.raises(OAuthError, match='Invalid "state" parameter'):
         await client.validate_logout_response(req)
+
+
+@pytest.mark.asyncio
+async def test_authorize_access_token_rejects_logout_state():
+    """The authorization callback refuses the state of a logout request."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    req = Request({"type": "http", "session": {}})
+    resp = await client.logout_redirect(
+        req, post_logout_redirect_uri="https://client.test/logged-out"
+    )
+    url = resp.headers.get("Location")
+    state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+
+    req2 = Request(
+        {
+            "type": "http",
+            "session": req.session,
+            "query_string": f"code=a&state={state}",
+        }
+    )
+    with pytest.raises(OAuthError, match="mismatching_state"):
+        await client.authorize_access_token(req2)
+    assert f"_state_dev_{state}" in req2.session
+
+
+@pytest.mark.asyncio
+async def test_validate_logout_response_rejects_authorization_state():
+    """The logout callback refuses the state of an authorization request."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    req = Request({"type": "http", "session": {}})
+    resp = await client.authorize_redirect(req, "https://client.test/callback")
+    url = resp.headers.get("Location")
+    state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+
+    req2 = Request(
+        {"type": "http", "session": req.session, "query_string": f"state={state}"}
+    )
+    with pytest.raises(OAuthError, match='Invalid "state" parameter'):
+        await client.validate_logout_response(req2)
+    assert f"_state_dev_{state}" in req2.session
 
 
 @pytest.mark.asyncio

@@ -19,7 +19,12 @@ OAUTH_CLIENT_PARAMS = (
     "api_base_url",
     "client_kwargs",
     "server_metadata_url",
+    "issuer",
+    "encode_client_credentials",
 )
+
+_BOOLEAN_PARAMS = {"encode_client_credentials"}
+_BOOLEAN_VALUES = {"true": True, "1": True, "false": False, "0": False}
 
 
 class BaseOAuth:
@@ -140,11 +145,29 @@ class BaseOAuth:
 def _config_client(config, kwargs, overwrite):
     for k in OAUTH_CLIENT_PARAMS:
         v = config.get(k, None)
+        if k in _BOOLEAN_PARAMS:
+            v = _to_bool(k, v)
+
         if k not in kwargs:
-            kwargs[k] = v
-        elif overwrite and v:
+            if v is not None:
+                kwargs[k] = v
+
+        elif overwrite and (v or v is False):
             if isinstance(kwargs[k], dict):
                 kwargs[k] = {**kwargs[k], **v}
             else:
                 kwargs[k] = v
     return kwargs
+
+
+def _to_bool(key, value):
+    """Read a boolean from a configuration value, as Starlette does."""
+    if not isinstance(value, str):
+        return value
+
+    try:
+        return _BOOLEAN_VALUES[value.lower()]
+    except KeyError as error:
+        raise ValueError(
+            f"Config {key!r} has value {value!r}. Not a valid bool."
+        ) from error

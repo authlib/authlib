@@ -291,22 +291,26 @@ class IDJAGGrant(BaseGrant, TokenEndpointMixin):
         """
         requested = self.request.payload.scope
         if "scope" not in claims:
-            return requested
+            return self.resolve_scope(requested)
 
         granted = claims["scope"]
         if not isinstance(granted, str):
             raise InvalidGrantError(description="Invalid 'scope' claim in assertion")
 
         if not requested:
-            return granted
+            scope = granted
+        else:
+            # RFC 7521 §4.1: "the requested scope MUST be equal to or less than
+            # the scope originally granted to the authorized accessor."
+            if not set(scope_to_list(requested)).issubset(scope_to_list(granted)):
+                raise InvalidScopeError(
+                    description="The requested scope exceeds the 'scope' claim in assertion"
+                )
+            scope = requested
 
-        # RFC 7521 §4.1: "the requested scope MUST be equal to or less than
-        # the scope originally granted to the authorized accessor."
-        if not set(scope_to_list(requested)).issubset(scope_to_list(granted)):
-            raise InvalidScopeError(
-                description="The requested scope exceeds the 'scope' claim in assertion"
-            )
-        return requested
+        if not scope_to_list(scope):
+            return ""
+        return self.resolve_scope(scope)
 
     def _extract_assertion(self, assertion: str):
         try:
@@ -328,9 +332,7 @@ class IDJAGGrant(BaseGrant, TokenEndpointMixin):
         typ = headers.get("typ")
         if typ != self.REQUIRED_TYP:
             raise InvalidGrantError(
-                description=(
-                    f"Invalid 'typ' header: expected '{self.REQUIRED_TYP}', got '{typ}'"
-                )
+                description=f"Invalid 'typ' header: expected '{self.REQUIRED_TYP}'."
             ) from None
 
     def _verify_claims(self, claims: jwt.Claims):
@@ -349,8 +351,23 @@ class IDJAGGrant(BaseGrant, TokenEndpointMixin):
             log.debug("Assertion Error: %r", e)
             raise InvalidGrantError(description=e.description) from e
 
+        # Per draft-ietf-oauth-identity-assertion-authz-grant-06 §4.4.1, an
+        # 'aud' array contains exactly one element.
+        if isinstance(claims["aud"], list) and len(claims["aud"]) != 1:
+            raise InvalidGrantError(
+                description="The 'aud' claim must contain exactly one audience."
+            )
+
         if "tenant" in claims and not isinstance(claims["tenant"], str):
             raise InvalidGrantError(description="Invalid 'tenant' claim in assertion")
+
+        # Per draft-ietf-oauth-identity-assertion-authz-grant-06 §9.11, a
+        # server that does not support the confirmation method in the 'cnf'
+        # claim rejects the request. Authlib supports neither DPoP nor mTLS.
+        if "cnf" in claims:
+            raise InvalidGrantError(
+                description="Unsupported confirmation method in the 'cnf' claim."
+            )
 
     # ------------------------------------------------------------------
     # Application hooks
@@ -412,7 +429,11 @@ class IDJAGGrant(BaseGrant, TokenEndpointMixin):
 
     def check_jti(self, claims, jti) -> bool:
         """Return *True* if ``jti`` has not been seen before (replay
-        protection), *False* otherwise."""
+        protection), *False* otherwise.
+
+        Check and save the ``jti`` in one atomic operation. Otherwise, two
+        simultaneous requests can use the same ID-JAG.
+        """
         raise NotImplementedError()
 
     def check_id_jag_permission(self, client, user, scopes, claims) -> bool:

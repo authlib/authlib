@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from authlib.deprecate import AuthlibDeprecationWarning
+from authlib.oauth2.rfc6749 import AuthorizationServer
 from authlib.oauth2.rfc6749 import AuthorizationSessionMixin
 from authlib.oauth2.rfc6749 import OAuth2Token
 from authlib.oauth2.rfc6749 import authenticate_client
@@ -145,6 +146,39 @@ def test_extract_basic_authorization_not_utf8():
         )
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Basic ",
+        "Basic   ",
+        "Bearer ",
+        "   ",
+        " ",
+    ],
+)
+def test_extract_basic_authorization_missing_token_or_whitespace(header):
+    """Whitespace-only or tokenless Authorization headers return (None, None)."""
+    assert util.extract_basic_authorization({"Authorization": header}) == (
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Basic café",
+        "Basic \u00e9",
+    ],
+)
+def test_extract_basic_authorization_non_ascii_token(header):
+    """Non-ASCII Basic auth tokens return (None, None) instead of ValueError."""
+    assert util.extract_basic_authorization({"Authorization": header}) == (
+        None,
+        None,
+    )
+
+
 def test_oauth2token_is_expired_with_expires_at_zero():
     """Token with expires_at=0 (epoch) should be considered expired."""
     token = OAuth2Token({"access_token": "a", "expires_at": 0})
@@ -274,3 +308,28 @@ def test_error_redirect():
             "https://client.test/callback?error=invalid_request&state=s",
         )
     ]
+
+
+def test_generate_token_override_without_request():
+    """An AuthorizationServer.generate_token override without a request
+    parameter is deprecated but still works."""
+
+    class Server(AuthorizationServer):
+        def generate_token(
+            self,
+            grant_type,
+            client,
+            user=None,
+            scope=None,
+            expires_in=None,
+            include_refresh_token=True,
+        ):
+            return {"access_token": grant_type}
+
+    with pytest.warns(AuthlibDeprecationWarning, match="'request'"):
+        server = Server()
+
+    request = OAuth2Request("POST", "https://provider.test/token")
+    grant = BaseGrant(request, server)
+    grant.GRANT_TYPE = "client_credentials"
+    assert grant.generate_token() == {"access_token": "client_credentials"}

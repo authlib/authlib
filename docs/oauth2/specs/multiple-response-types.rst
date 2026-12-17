@@ -29,7 +29,8 @@ server:
     authorization_server.register_extension(MultipleResponseTypes())
 
 It applies to all the authorization grants. Errors use the requested response
-mode too. The server refuses a response mode with an ``invalid_request``
+mode too, including the errors of the authorization request once its redirect
+URI is valid. The server refuses a response mode with an ``invalid_request``
 error, sent with the default response mode of the response type, when:
 
 - the mode is not in the ``response_modes_supported`` metadata;

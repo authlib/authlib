@@ -3,6 +3,7 @@ import time
 import pytest
 from flask import json
 
+from authlib.oauth2.rfc6749 import InvalidGrantError
 from authlib.oauth2.rfc6749.grants import RefreshTokenGrant as _RefreshTokenGrant
 
 from .models import Token
@@ -24,10 +25,12 @@ def server(server):
 
         def revoke_old_credential(self, credential):
             now = int(time.time())
-            credential.access_token_revoked_at = now
-            credential.refresh_token_revoked_at = now
-            db.session.add(credential)
+            revoked = Token.query.filter_by(
+                id=credential.id, refresh_token_revoked_at=0
+            ).update({"access_token_revoked_at": now, "refresh_token_revoked_at": now})
             db.session.commit()
+            if not revoked:
+                raise InvalidGrantError()
 
     server.register_grant(RefreshTokenGrant)
     return server
@@ -243,6 +246,27 @@ def test_revoke_old_credential(test_client, token):
     assert resp["error"] == "invalid_grant"
 
 
+def test_refresh_token_revoked_by_concurrent_request(test_client, token, monkeypatch):
+    """A refresh token that another request revokes in the meantime is refused."""
+
+    def issue_token(self, user, refresh_token):
+        Token.query.filter_by(id=refresh_token.id).update(
+            {"refresh_token_revoked_at": int(time.time())}, synchronize_session=False
+        )
+        return self.generate_token(user=user, scope="profile")
+
+    monkeypatch.setattr(_RefreshTokenGrant, "issue_token", issue_token)
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "refresh_token": "r1"},
+        headers=create_basic_header("client-id", "client-secret"),
+    )
+    assert rv.status_code == 400
+    resp = json.loads(rv.data)
+    assert resp["error"] == "invalid_grant"
+    assert "access_token" not in resp
+
+
 def test_token_generator(test_client, token, app, server):
     m = "tests.flask.test_oauth2.oauth2_server:token_generator"
     app.config.update({"OAUTH2_ACCESS_TOKEN_GENERATOR": m})
@@ -260,3 +284,46 @@ def test_token_generator(test_client, token, app, server):
     resp = json.loads(rv.data)
     assert "access_token" in resp
     assert "c-refresh_token.1." in resp["access_token"]
+
+
+def test_refresh_empty_scope_not_given_default(test_client, client, token, monkeypatch):
+    """A refresh token with an empty scope does not get the default scope."""
+    token.scope = ""
+    db.session.add(token)
+    db.session.commit()
+
+    def get_allowed_scope(scope):
+        if not scope:
+            return "openid profile"
+        return scope
+
+    monkeypatch.setattr(client, "get_allowed_scope", get_allowed_scope)
+
+    headers = create_basic_header("client-id", "client-secret")
+    rv = test_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": "r1",
+        },
+        headers=headers,
+    )
+    resp = json.loads(rv.data)
+    assert "access_token" in resp
+    assert "scope" not in resp
+
+
+def test_refresh_drops_scope_removed_from_client(test_client, client, token, db):
+    """A scope that the client may no longer use is removed from the new token."""
+    token.scope = "profile email"
+    db.session.add(token)
+    db.session.commit()
+
+    headers = create_basic_header("client-id", "client-secret")
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "refresh_token": "r1"},
+        headers=headers,
+    )
+    resp = json.loads(rv.data)
+    assert resp["scope"] == "profile"

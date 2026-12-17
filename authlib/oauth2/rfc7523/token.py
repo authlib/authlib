@@ -3,6 +3,8 @@ import time
 from joserfc import jwt
 
 from authlib._joserfc_helpers import import_any_key
+from authlib.deprecate import deprecate
+from authlib.oauth2.rfc6750 import BearerTokenGenerator
 
 
 class JWTBearerTokenGenerator:
@@ -25,20 +27,28 @@ class JWTBearerTokenGenerator:
     :param secret_key: private RSA key in bytes, JWK or JWK Set.
     :param issuer: a string or URI of the issuer
     :param alg: ``alg`` to use in JWT
+
+    .. deprecated:: 1.10
+        Use :class:`authlib.oauth2.rfc9068.JWTBearerTokenGenerator`, which
+        follows :rfc:`9068`.
     """
 
     DEFAULT_EXPIRES_IN = 3600
 
     def __init__(self, secret_key, issuer=None, alg="RS256"):
+        deprecate(
+            "'authlib.oauth2.rfc7523.JWTBearerTokenGenerator' is deprecated, "
+            "use 'authlib.oauth2.rfc9068.JWTBearerTokenGenerator' instead.",
+            version="1.11",
+        )
         self.secret_key = import_any_key(secret_key)
         self.issuer = issuer
         self.alg = alg
 
     @staticmethod
     def get_allowed_scope(client, scope):
-        if scope:
-            scope = client.get_allowed_scope(scope)
-        return scope
+        """Remove the scopes that the client may not use."""
+        return BearerTokenGenerator.get_allowed_scope(client, scope)
 
     @staticmethod
     def get_sub_value(user):
@@ -51,7 +61,6 @@ class JWTBearerTokenGenerator:
         return str(user.get_user_id())
 
     def get_token_data(self, grant_type, client, expires_in, user=None, scope=None):
-        scope = self.get_allowed_scope(client, scope)
         issued_at = int(time.time())
         data = {
             "scope": scope,
@@ -76,6 +85,7 @@ class JWTBearerTokenGenerator:
         :param scope: current requested scope.
         :return: Token dict
         """
+        scope = self.get_allowed_scope(client, scope)
         if expires_in is None:
             expires_in = self.DEFAULT_EXPIRES_IN
 
@@ -103,6 +113,8 @@ class JWTBearerTokenGenerator:
         scope=None,
         expires_in=None,
         include_refresh_token=True,
+        request=None,
     ):
+        """Generate a bearer token. See :meth:`generate`."""
         # there is absolutely no refresh token in JWT format
         return self.generate(grant_type, client, user, scope, expires_in)

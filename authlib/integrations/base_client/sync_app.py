@@ -4,7 +4,14 @@ import time
 from authlib.common.security import generate_token
 from authlib.common.urls import urlparse
 from authlib.consts import default_user_agent
+from authlib.oauth2.rfc8414.well_known import (
+    get_well_known_url as get_oauth_well_known_url,
+)
+from authlib.oidc.discovery.well_known import (
+    get_well_known_url as get_oidc_well_known_url,
+)
 
+from .errors import MismatchingIssuerError
 from .errors import MismatchingStateError
 from .errors import MissingRequestTokenError
 from .errors import MissingTokenError
@@ -223,7 +230,8 @@ class OAuth2Base:
         self._user_agent = user_agent or default_user_agent
 
         self._server_metadata_url = server_metadata_url
-        self.server_metadata = kwargs
+        self._register_kwargs = kwargs
+        self.server_metadata = dict(kwargs)
 
     def _on_update_token(self, token, refresh_token=None, access_token=None):
         raise NotImplementedError()
@@ -233,15 +241,44 @@ class OAuth2Base:
         session.headers["User-Agent"] = self._user_agent
         return session
 
-    def _get_oauth_client(self, **metadata):
-        client_kwargs = {}
-        client_kwargs.update(self.client_kwargs)
-        client_kwargs.update(metadata)
+    def _update_server_metadata(self, metadata):
+        """Merge the fetched server metadata document.
 
-        if self.authorize_url:
-            client_kwargs["authorization_endpoint"] = self.authorize_url
-        if self.access_token_url:
-            client_kwargs["token_endpoint"] = self.access_token_url
+        The issuer of the document must be the issuer given to register, or
+        else an issuer that the metadata URL is built from.
+        """
+        issuer = metadata.get("issuer")
+        if expected := self._register_kwargs.get("issuer"):
+            valid = issuer == expected
+        else:
+            valid = _is_metadata_url_issuer(self._server_metadata_url, issuer)
+
+        if not valid:
+            raise MismatchingIssuerError(
+                description=(
+                    f"The issuer {issuer!r} of the server metadata does not "
+                    f"match {expected or self._server_metadata_url!r}. If the "
+                    "provider uses another issuer, pass it to register."
+                ),
+            )
+
+        metadata["_loaded_at"] = time.time()
+        self.server_metadata.update(metadata)
+
+    def _get_oauth_client(self):
+        """Create the HTTP client from the application settings.
+
+        The fetched server metadata only provides the token endpoint.
+        """
+        client_kwargs = {**self.client_kwargs, **self._register_kwargs}
+        token_endpoint = self.access_token_url or self.server_metadata.get(
+            "token_endpoint"
+        )
+        if token_endpoint:
+            client_kwargs["token_endpoint"] = token_endpoint
+
+        if self.access_token_params is not None:
+            client_kwargs["access_token_params"] = self.access_token_params
 
         session = self.client_cls(
             client_id=self.client_id,
@@ -261,7 +298,7 @@ class OAuth2Base:
 
     @staticmethod
     def _format_state_params(state_data, params):
-        if state_data is None:
+        if state_data is None or state_data.get("flow") != "authorize":
             raise MismatchingStateError()
 
         code_verifier = state_data.get("code_verifier")
@@ -319,8 +356,8 @@ class OAuth2Mixin(_RequestMixin, OAuth2Base):
         )
 
     def request(self, method, url, token=None, **kwargs):
-        metadata = self.load_server_metadata()
-        with self._get_oauth_client(**metadata) as session:
+        self.load_server_metadata()
+        with self._get_oauth_client() as session:
             return self._send_token_request(session, method, url, token, kwargs)
 
     def load_server_metadata(self):
@@ -332,8 +369,8 @@ class OAuth2Mixin(_RequestMixin, OAuth2Base):
                 resp.raise_for_status()
                 metadata = resp.json()
 
-            metadata["_loaded_at"] = time.time()
-            self.server_metadata.update(metadata)
+            self._update_server_metadata(metadata)
+
         return self.server_metadata
 
     def create_authorization_url(self, redirect_uri=None, **kwargs):
@@ -354,7 +391,7 @@ class OAuth2Mixin(_RequestMixin, OAuth2Base):
         if self.authorize_params:
             kwargs.update(self.authorize_params)
 
-        with self._get_oauth_client(**metadata) as client:
+        with self._get_oauth_client() as client:
             if redirect_uri is not None:
                 client.redirect_uri = redirect_uri
             return self._create_oauth2_authorization_url(
@@ -371,12 +408,25 @@ class OAuth2Mixin(_RequestMixin, OAuth2Base):
         """
         metadata = self.load_server_metadata()
         token_endpoint = self.access_token_url or metadata.get("token_endpoint")
-        with self._get_oauth_client(**metadata) as client:
+        with self._get_oauth_client() as client:
             if redirect_uri is not None:
                 client.redirect_uri = redirect_uri
-            params = {}
-            if self.access_token_params:
-                params.update(self.access_token_params)
-            params.update(kwargs)
-            token = client.fetch_token(token_endpoint, **params)
-            return token
+            return client.fetch_token(token_endpoint, **kwargs)
+
+
+def _is_metadata_url_issuer(url, issuer):
+    """Tell if the metadata URL is built from the issuer.
+
+    Any issuer is accepted when the URL has no well-known path.
+    """
+    if "/.well-known/" not in urlparse.urlsplit(url).path:
+        return True
+
+    if not isinstance(issuer, str):
+        return False
+
+    return url in (
+        get_oidc_well_known_url(issuer, external=True),
+        get_oauth_well_known_url(issuer, external=True),
+        get_oauth_well_known_url(issuer, external=True, suffix="openid-configuration"),
+    )

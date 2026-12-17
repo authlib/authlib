@@ -35,7 +35,7 @@ class IDToken(OpenIDToken):
     def get_client_claims(self, client):
         return {"iss": "Authlib"}
 
-    def generate_user_info(self, user, scopes):
+    def generate_user_info(self, user, scopes, claims):
         return user.generate_user_info(scopes)
 
 
@@ -148,7 +148,7 @@ def test_invalid_request(test_client, server):
         headers=headers,
     )
     resp = json.loads(rv.data)
-    assert resp["error"] == "invalid_request"
+    assert resp["error"] == "invalid_grant"
 
 
 def test_invalid_grant_type(test_client, server, db, client):
@@ -193,6 +193,30 @@ def test_authorize_token(test_client, server):
     )
     resp = json.loads(rv.data)
     assert "access_token" in resp
+
+
+@pytest.mark.parametrize(
+    ("grant_types", "has_refresh_token"),
+    [(["password"], False), (["password", "refresh_token"], True)],
+)
+def test_refresh_token_needs_refresh_token_grant(
+    app, test_client, server, db, client, grant_types, has_refresh_token
+):
+    """A refresh token is only issued to a client with the refresh_token grant."""
+    app.config.update({"OAUTH2_REFRESH_TOKEN_GENERATOR": True})
+    server.load_config(app.config)
+    client.set_client_metadata({**client.client_metadata, "grant_types": grant_types})
+    db.session.add(client)
+    db.session.commit()
+    register_password_grant(server)
+    headers = create_basic_header("client-id", "client-secret")
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "password", "username": "foo", "password": "ok"},
+        headers=headers,
+    )
+    resp = json.loads(rv.data)
+    assert ("refresh_token" in resp) is has_refresh_token
 
 
 def test_token_generator(test_client, server, app):
@@ -250,3 +274,50 @@ def test_id_token_extension(test_client, server):
     resp = json.loads(rv.data)
     assert "access_token" in resp
     assert "id_token" in resp
+
+
+def test_default_scope_given_once(test_client, server, client, monkeypatch):
+    """The password grant gives the default scope. An empty scope is not
+    given the default scope again by the token generator."""
+    register_password_grant(server)
+
+    def get_allowed_scope(scope):
+        if not scope:
+            return "openid profile"
+        return "" if scope == "disallowed" else scope
+
+    monkeypatch.setattr(client, "get_allowed_scope", get_allowed_scope)
+    headers = create_basic_header("client-id", "client-secret")
+
+    # Omitted scope gets the default scope
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "password", "username": "foo", "password": "ok"},
+        headers=headers,
+    )
+    resp = json.loads(rv.data)
+    assert resp["scope"] == "openid profile"
+
+    # Disallowed scope resolves once to "" and is not expanded back to default
+    rv = test_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "password",
+            "username": "foo",
+            "password": "ok",
+            "scope": "disallowed",
+        },
+        headers=headers,
+    )
+    resp = json.loads(rv.data)
+    assert "access_token" in resp
+    assert "scope" not in resp
+
+    # Returning None rejects with invalid_scope
+    monkeypatch.setattr(client, "get_allowed_scope", lambda scope: None)
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "password", "username": "foo", "password": "ok"},
+        headers=headers,
+    )
+    assert json.loads(rv.data)["error"] == "invalid_scope"

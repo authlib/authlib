@@ -126,6 +126,44 @@ separate setting. It defaults to 120 seconds and is passed to
 
     token = oauth.github.authorize_access_token(request, leeway=30)
 
+To send HTTP headers with every request to the provider, for instance through
+a gateway that requires them, pass ``headers``. They are also sent with the
+``server_metadata_url`` and ``jwks_uri`` requests. They are sent to every host
+the client contacts, so only put a secret there if all the endpoints are behind
+the gateway:
+
+.. code-block:: python
+
+    client_kwargs = {
+        'scope': 'profile',
+        'headers': {'X-Api-Key': '...'},
+    }
+
+To check the provider certificate against your own certificate authority, pass
+``verify``. It also applies to the ``server_metadata_url`` and ``jwks_uri``
+requests. With the Flask and Django integrations, give the path of the CA
+bundle:
+
+.. code-block:: python
+
+    client_kwargs = {
+        'scope': 'profile',
+        'verify': '/path/to/ca-bundle.pem',
+    }
+
+With the Starlette and FastAPI integrations, HTTPX expects an SSL context:
+
+.. skip: next "the CA bundle file does not exist"
+
+.. code-block:: python
+
+    import ssl
+
+    client_kwargs = {
+        'scope': 'profile',
+        'verify': ssl.create_default_context(cafile='/path/to/ca-bundle.pem'),
+    }
+
 Routes for Authorization
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -195,8 +233,8 @@ The two routes take part in this flow:
         App-->>User: 200 OK
 
 1. The user clicks a login button. The browser calls the ``login`` route.
-2. ``authorize_redirect()`` generates a ``state`` and saves it in the session,
-   with the ``redirect_uri``. It then redirects the browser to
+2. ``authorize_redirect()`` generates a ``state`` and saves it in the session
+   for one hour, with the ``redirect_uri``. It then redirects the browser to
    ``authorize_url``. With PKCE, it also saves a ``code_verifier``. With the
    ``openid`` scope, it also saves a ``nonce``.
 3. The browser opens the GitHub authorization page. The user logs in and
@@ -205,8 +243,9 @@ The two routes take part in this flow:
    ``state``.
 5. The browser calls the ``authorize`` route.
 6. ``authorize_access_token()`` checks the ``state`` against the session. It
-   raises ``MismatchingStateError`` if they do not match. It then sends the
-   ``code`` to ``access_token_url``, with the client credentials.
+   raises ``MismatchingStateError`` if they do not match, or if the ``state``
+   has expired. It then sends the ``code`` to ``access_token_url``, with the
+   client credentials.
 7. GitHub returns the access token. With the ``openid`` scope,
    ``authorize_access_token()`` also validates the ID Token.
 8. ``oauth.github.get('user', token=token)`` calls the API. The ``user`` path
@@ -543,6 +582,48 @@ And later, when the client has obtained the access token, we can call:
         user = oauth.google.userinfo(token=token)
         return '...'
 
+When the provider returns an ID token, the token returned by
+``authorize_access_token`` holds its claims in ``token["userinfo"]``. When
+``userinfo()`` uses this token, the ``sub`` of the response must be the
+``sub`` of the ID token (`OpenID Connect Core §5.3.2`_). Otherwise,
+``userinfo()`` raises an ``OAuthError``. This applies whether the token is
+passed with ``token=``, or found by the client.
+
+
+Signed UserInfo Responses
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A provider can return the UserInfo claims as a signed JWT, with the
+``application/jwt`` content type (`OpenID Connect Core §5.3.2`_).
+``userinfo()`` then verifies the signature with the provider JWK set, as for
+the ID token. It also checks that the ``sub``, ``iss`` and ``aud`` claims are
+present, and that ``iss`` and ``aud`` match the issuer and the client ID.
+
+The accepted algorithms come from ``userinfo_signing_alg_values_supported`` in
+the provider metadata. Without this metadata, the default algorithms of
+joserfc are accepted. The keys come from the provider JWK set, so HMAC
+signatures made with the client secret are not supported. A client that registered a
+``userinfo_signed_response_alg`` with the provider can pass it to
+``register``. Only this algorithm is then accepted, and a JSON response is
+refused:
+
+.. code-block:: python
+
+    oauth.register(
+        'example',
+        server_metadata_url='https://example.com/.well-known/openid-configuration',
+        userinfo_signed_response_alg='ES256',
+        client_kwargs={'scope': 'openid profile'},
+    )
+
+When the UserInfo response is invalid, ``userinfo()`` raises
+``InvalidUserInfoError``, an ``OAuthError``. Its ``description`` attribute
+tells what failed.
+
+Encrypted UserInfo responses are not supported.
+
+.. _`OpenID Connect Core §5.3.2`: https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse
+
 
 Parsing ``id_token``
 ~~~~~~~~~~~~~~~~~~~~
@@ -569,6 +650,46 @@ A simple solution is to provide the OpenID Connect Discovery Endpoint:
 The discovery endpoint provides all the information we need so that we don't
 have to add ``authorize_url`` and ``access_token_url``.
 
+The client checks that the ``issuer`` of the discovery document is the issuer
+the URL is built from, per :rfc:`RFC 8414 §3.3 <8414#section-3.3>` and
+`OpenID Connect Discovery §4.3`_. Otherwise, it raises
+``MismatchingIssuerError``. This stops a server from using the issuer of
+another provider. A URL without a ``/.well-known/`` path is not checked.
+
+Some providers serve another issuer:
+
+* the Microsoft multi-tenant endpoints, such as ``common`` and
+  ``organizations``, serve ``https://login.microsoftonline.com/{tenantid}/v2.0``;
+* a Microsoft tenant given by its domain name serves the issuer of the tenant
+  ID;
+* Azure AD v1 and Azure AD B2C serve an issuer on another path or host;
+* a server reached through an internal host name, for instance in Docker,
+  serves its public issuer.
+
+Pass this issuer to ``register``, or set ``{name}_ISSUER`` in the
+configuration. The document must then have exactly this issuer:
+
+.. code-block:: python
+
+    oauth.register(
+        'keycloak',
+        client_id='...',
+        client_secret='...',
+        issuer='http://localhost:8080/realms/example',
+        server_metadata_url='http://keycloak:8080/realms/example/.well-known/openid-configuration',
+        client_kwargs={'scope': 'openid email profile'},
+    )
+
+This issuer is also the expected ``iss`` claim of the ID token. With the
+Microsoft multi-tenant endpoints, the ``iss`` claim has the tenant ID, so check
+it yourself with the ``claims_options`` parameter of ``authorize_access_token``.
+
+Only pass the issuer of a provider you know. When the discovery URL comes from
+another server, for instance from the metadata of a protected resource
+(:rfc:`9728`), let the client check it.
+
+.. _`OpenID Connect Discovery §4.3`: https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfigurationValidation
+
 Check out our client example: https://github.com/authlib/demo-oauth-client
 
 Without a discovery endpoint, pass the missing values to ``register``:
@@ -592,6 +713,18 @@ Without a discovery endpoint, pass the missing values to ``register``:
         issuer='https://example.com',
         jwks={"keys": [...]}
     )
+
+When the ``id_token`` is invalid, ``authorize_access_token`` raises
+``InvalidIDTokenError``. It is an ``OAuthError``. Its ``error`` and
+``description`` attributes tell what failed, for instance ``expired_token`` or
+``invalid_claim``::
+
+    from authlib.integrations.base_client import InvalidIDTokenError
+
+    try:
+        token = oauth.google.authorize_access_token(request)
+    except InvalidIDTokenError as error:
+        return f"Login failed: {error.description}", 400
 
 
 Custom claims
@@ -629,6 +762,35 @@ when the matching scope is requested. In that case, add the scope to
 
 Check the provider's documentation for the scope names and the claims each
 endpoint returns.
+
+Validating the claims
+~~~~~~~~~~~~~~~~~~~~~
+
+Authlib validates the claims of the ``id_token``, with ``CodeIDToken`` for the
+authorization code flow. Some providers send a claim in a form that the
+specification does not allow. For instance, ``amr`` must be an array of
+strings (OpenID Connect Core §2), but a provider may send a single string. To
+accept it, subclass ``CodeIDToken`` and override the ``validate_`` method of
+this claim:
+
+.. code-block:: python
+
+    from joserfc.errors import InvalidClaimError
+    from authlib.oidc.core import CodeIDToken
+
+    class LenientIDToken(CodeIDToken):
+        def validate_amr(self):
+            amr = self.get('amr')
+            if amr and not isinstance(amr, (list, str)):
+                raise InvalidClaimError('amr')
+
+Then pass the class to ``authorize_access_token`` with ``claims_cls``:
+
+.. skip: next "fragment of the callback view"
+
+.. code-block:: python
+
+    token = oauth.example.authorize_access_token(request, claims_cls=LenientIDToken)
 
 
 RP-Initiated Logout

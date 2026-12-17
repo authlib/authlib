@@ -3,6 +3,7 @@ import json
 
 from authlib.common.hooks import Hookable
 from authlib.consts import default_json_headers
+from authlib.deprecate import call_with_accepted_arguments
 from authlib.deprecate import deprecate
 
 from ..authenticate_client import _validate_client
@@ -77,13 +78,16 @@ class BaseGrant(Hookable):
     ):
         if grant_type is None:
             grant_type = self.GRANT_TYPE
-        return self.server.generate_token(
+        return call_with_accepted_arguments(
+            self.server.generate_token,
+            ["request"],
             client=self.request.client,
             grant_type=grant_type,
             user=user,
             scope=scope,
             expires_in=expires_in,
             include_refresh_token=include_refresh_token,
+            request=self.request,
         )
 
     def authenticate_token_endpoint_client(self):
@@ -120,6 +124,18 @@ class BaseGrant(Hookable):
         """Validate if requested scope is supported by Authorization Server."""
         scope = self.request.payload.scope
         return self.server.validate_requested_scope(scope)
+
+    def resolve_scope(self, scope):
+        """Resolve ``scope`` with ``client.get_allowed_scope()``.
+
+        Per :rfc:`6749#section-3.3`, when ``client.get_allowed_scope()``
+        returns ``None``, the request is rejected with
+        :class:`InvalidScopeError`.
+        """
+        allowed = self.request.client.get_allowed_scope(scope)
+        if allowed is None:
+            raise InvalidScopeError()
+        return allowed
 
 
 class TokenEndpointMixin(Hookable):
@@ -202,7 +218,7 @@ class AuthorizationEndpointMixin(Hookable):
         if request.payload.redirect_uri:
             if not client.check_redirect_uri(request.payload.redirect_uri):
                 raise InvalidRequestError(
-                    f"Redirect URI {request.payload.redirect_uri} is not supported by client.",
+                    "Redirect URI is not supported by client.",
                 )
             return request.payload.redirect_uri
         else:
@@ -252,10 +268,7 @@ class AuthorizationEndpointMixin(Hookable):
     def validate_authorization_request_payload(self, redirect_uri):
         """Validate the requested scope of an authorization request."""
         self.validate_requested_scope()
-        scope = self.request.client.get_allowed_scope(self.request.payload.scope)
-        if scope is None:
-            raise InvalidScopeError()
-        self.request.scope = scope
+        self.request.scope = self.resolve_scope(self.request.payload.scope)
 
     def validate_consent_request(self):
         redirect_uri = self.validate_authorization_request()

@@ -209,6 +209,26 @@ def test_invalid_signature(test_client):
     assert resp["error"] == "invalid_grant"
 
 
+@pytest.mark.parametrize(
+    "cnf",
+    [
+        {"jkt": "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I"},
+        {"x5t#S256": "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2"},
+    ],
+)
+def test_key_bound_assertion(test_client, cnf):
+    """An ID-JAG bound to a DPoP key or a certificate is rejected."""
+    assertion = _sign(claims={"cnf": cnf})
+    rv = test_client.post(
+        "/oauth/token",
+        headers=create_basic_header("client-id", "client-secret"),
+        data={"grant_type": IDJAGGrant.GRANT_TYPE, "assertion": assertion},
+    )
+    resp = json.loads(rv.data)
+    assert resp["error"] == "invalid_grant"
+    assert "cnf" in resp["error_description"]
+
+
 def test_audience_mismatch(test_client):
     assertion = _sign(audience="https://evil.test/token")
     rv = test_client.post(
@@ -218,6 +238,38 @@ def test_audience_mismatch(test_client):
     )
     resp = json.loads(rv.data)
     assert resp["error"] == "invalid_grant"
+
+
+def test_single_audience_array(test_client):
+    """An 'aud' array with only this server is accepted."""
+    assertion = _sign(audience=["https://provider.test/token"])
+    rv = test_client.post(
+        "/oauth/token",
+        headers=create_basic_header("client-id", "client-secret"),
+        data={"grant_type": IDJAGGrant.GRANT_TYPE, "assertion": assertion},
+    )
+    resp = json.loads(rv.data)
+    assert "access_token" in resp
+
+
+@pytest.mark.parametrize(
+    "audience",
+    [
+        ["https://provider.test/token", "https://other.test/token"],
+        ["https://other.test/token", "https://provider.test/token"],
+    ],
+)
+def test_several_audiences(test_client, audience):
+    """An 'aud' array with several audiences is rejected."""
+    assertion = _sign(audience=audience)
+    rv = test_client.post(
+        "/oauth/token",
+        headers=create_basic_header("client-id", "client-secret"),
+        data={"grant_type": IDJAGGrant.GRANT_TYPE, "assertion": assertion},
+    )
+    resp = json.loads(rv.data)
+    assert resp["error"] == "invalid_grant"
+    assert "exactly one audience" in resp["error_description"]
 
 
 def test_unknown_client_claim(test_client):
@@ -503,6 +555,64 @@ def test_requested_scope_without_scope_claim(test_client, read_write_client):
     response = _request_token(test_client, _sign(), "read write")
     assert response.status_code == 200
     assert response.json["scope"] == "read write"
+
+
+@pytest.mark.parametrize("claim_scope", ["", "   "])
+def test_empty_scope_claim_not_expanded_to_default(
+    test_client, read_write_client, monkeypatch, claim_scope
+):
+    """An empty or whitespace-only scope claim must not be expanded to the
+    client's default scope."""
+
+    def get_allowed_scope(scope):
+        if not scope or not scope.strip():
+            return "openid profile"
+        return scope
+
+    monkeypatch.setattr(read_write_client, "get_allowed_scope", get_allowed_scope)
+
+    response = _request_token(test_client, _sign(claims={"scope": claim_scope}))
+    assert response.status_code == 200
+    assert "scope" not in response.json
+
+
+def test_disallowed_scope_claim_not_given_default(
+    test_client, read_write_client, monkeypatch
+):
+    """A scope claim that the client may not use is not given the default
+    scope."""
+
+    def get_allowed_scope(scope):
+        if not scope:
+            return "openid profile"
+        return ""
+
+    monkeypatch.setattr(read_write_client, "get_allowed_scope", get_allowed_scope)
+
+    response = _request_token(test_client, _sign(claims={"scope": "admin"}))
+    assert response.status_code == 200
+    assert "scope" not in response.json
+
+
+def test_without_scope_claim_filters_to_client_allowed_scope(
+    test_client, server, read_write_client
+):
+    """Without a scope claim, the requested scope is filtered by
+    client.get_allowed_scope() before check_id_jag_permission()."""
+    received = []
+
+    class RecordingGrant(IDJAGGrant):
+        def check_id_jag_permission(self, client, user, scopes, claims):
+            received.append(scopes)
+            return True
+
+    server._token_grants.clear()
+    server.register_grant(RecordingGrant)
+
+    response = _request_token(test_client, _sign(), "read admin")
+    assert response.status_code == 200
+    assert response.json["scope"] == "read"
+    assert received == [["read"]]
 
 
 @pytest.mark.parametrize("claim", [["read"], 42, None])

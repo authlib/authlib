@@ -1,3 +1,4 @@
+import base64
 import time
 from unittest import mock
 
@@ -10,6 +11,7 @@ from joserfc import jwt
 
 from authlib.common.urls import url_decode
 from authlib.common.urls import urlparse
+from authlib.integrations.base_client import MismatchingIssuerError
 from authlib.integrations.flask_client import FlaskOAuth2App
 from authlib.integrations.flask_client import OAuth
 from authlib.integrations.flask_client import OAuthError
@@ -345,6 +347,144 @@ class StrictCache(SimpleCache):
         raise ValueError(f"Invalid cache key: {key!r}")
 
 
+@pytest.mark.parametrize("cache", [None, SimpleCache()])
+def test_oauth2_authorize_expired_state(cache):
+    """A callback is refused once the state saved in the session has expired."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app, cache=cache)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+
+    with app.test_request_context():
+        client.authorize_redirect("https://client.test/callback", state="foo")
+        session_data = dict(session)
+
+    session_data["_state_dev_foo"]["exp"] = time.time() - 1
+    with app.test_request_context(path="/?code=a&state=foo"):
+        session.update(session_data)
+        with pytest.raises(OAuthError, match="mismatching_state"):
+            client.authorize_access_token()
+
+
+@pytest.mark.parametrize(("with_cache", "limit"), [(False, 5), (True, 10)])
+def test_oauth2_authorize_limits_pending_states(with_cache, limit):
+    """The session keeps the most recent logins of all the clients, and the data
+    of the application.
+    """
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app, cache=SimpleCache() if with_cache else None)
+    clients = [
+        oauth.register(
+            name,
+            client_id="dev",
+            client_secret="dev",
+            access_token_url="https://provider.test/token",
+            authorize_url="https://provider.test/authorize",
+        )
+        for name in ("dev", "dev_work")
+    ]
+    app_data = {"_state_app": "data", "_state_user": {"client": "acme", "exp": 0}}
+    logins = [("dev", "dev_work")[i % 2] + f"_s{i}" for i in range(14)]
+    expected = {f"_state_{login}" for login in logins[-limit:]} | set(app_data)
+
+    with app.test_request_context():
+        session.update(app_data)
+        for i in range(14):
+            clients[i % 2].authorize_redirect(
+                "https://client.test/callback", state=f"s{i}"
+            )
+
+        assert set(session) == expected
+
+
+def test_oauth2_authorize_limits_states_of_previous_versions():
+    """The limit also counts the states saved by Authlib 1.9, which did not
+    contain the name of the client.
+    """
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+
+    with app.test_request_context():
+        now = time.time()
+        for i in range(8):
+            session[f"_state_dev_old{i}"] = {"data": {}, "exp": now + i}
+
+        client.authorize_redirect("https://client.test/callback", state="new")
+        assert set(session) == {"_state_dev_new"} | {
+            f"_state_dev_old{i}" for i in range(4, 8)
+        }
+
+
+def test_oauth2_authorize_session_cookie_size():
+    """Abandoned logins fit in a session cookie, which browsers limit to 4096
+    bytes.
+    """
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    for name in ("provider1", "provider2", "provider3"):
+        oauth.register(
+            name,
+            client_id="a" * 72,
+            client_secret="dev",
+            access_token_url="https://provider.test/token",
+            authorize_url="https://provider.test/authorize",
+            client_kwargs={
+                "scope": "openid email profile",
+                "code_challenge_method": "S256",
+            },
+        )
+
+    @app.route("/login/<name>")
+    def login(name):
+        return oauth.create_client(name).authorize_redirect(
+            "https://www.client.test/auth/provider/callback"
+        )
+
+    test_client = app.test_client()
+    for _ in range(5):
+        for name in ("provider1", "provider2", "provider3"):
+            response = test_client.get(f"/login/{name}")
+
+    cookie = response.headers["Set-Cookie"].split(";")[0]
+    assert len(cookie) < 2500
+
+
+def test_oauth2_authorize_removes_expired_states():
+    """A new login removes the expired states of the same client."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+
+    with app.test_request_context():
+        client.authorize_redirect("https://client.test/callback", state="old")
+        session["_state_dev_old"]["exp"] = time.time() - 1
+        client.authorize_redirect("https://client.test/callback", state="new")
+        assert set(session) == {"_state_dev_new"}
+
+
 def test_oauth2_authorize_unknown_state_with_cache():
     """An unknown state is refused, and never reaches the cache."""
     app = Flask(__name__)
@@ -463,6 +603,7 @@ def test_oauth2_fetch_metadata():
             if req.url == "https://provider.test/.well-known/openid-configuration":
                 return mock_send_value(
                     {
+                        "issuer": "https://provider.test",
                         "authorization_endpoint": "https://provider.test/authorize",
                         "jwks_uri": "https://provider.test/.well-known/keys",
                     }
@@ -477,6 +618,46 @@ def test_oauth2_fetch_metadata():
             client.fetch_jwk_set()
 
         assert send.call_count == 2
+
+
+def test_oauth2_client_kwargs_headers():
+    """The client_kwargs headers are sent with the server metadata, JWKS and
+    token requests."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        server_metadata_url="https://provider.test/.well-known/openid-configuration",
+        client_kwargs={"headers": {"X-Api-Key": "secret"}},
+    )
+    sent = []
+
+    def fake_send(sess, req, **kwargs):
+        sent.append(req)
+        if req.url.endswith("/openid-configuration"):
+            return mock_send_value(
+                {
+                    "issuer": "https://provider.test",
+                    "token_endpoint": "https://provider.test/token",
+                    "jwks_uri": "https://provider.test/jwks",
+                }
+            )
+
+        if req.url.endswith("/jwks"):
+            return mock_send_value({"keys": []})
+
+        return mock_send_value(get_bearer_token())
+
+    with mock.patch("requests.sessions.Session.send", fake_send):
+        client.fetch_jwk_set()
+        client.fetch_access_token(code="a")
+
+    assert len(sent) == 3
+    assert all(req.headers["X-Api-Key"] == "secret" for req in sent)
+    assert all(req.headers["User-Agent"] == client._user_agent for req in sent)
 
 
 def test_oauth2_authorize_with_metadata():
@@ -503,12 +684,248 @@ def test_oauth2_authorize_with_metadata():
     )
     with mock.patch("requests.sessions.Session.send") as send:
         send.return_value = mock_send_value(
-            {"authorization_endpoint": "https://provider.test/authorize"}
+            {
+                "issuer": "https://provider.test",
+                "authorization_endpoint": "https://provider.test/authorize",
+            }
         )
 
         with app.test_request_context():
             resp = client.authorize_redirect("https://client.test/callback")
             assert resp.status_code == 302
+
+
+def test_oauth2_metadata_does_not_configure_client():
+    """The fetched server metadata does not change the client settings."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        api_base_url="https://resource.test/api",
+        server_metadata_url="https://provider.test/.well-known/openid-configuration",
+        client_kwargs={"scope": "openid", "verify": "/ca.pem"},
+    )
+    metadata = {
+        "issuer": "https://provider.test",
+        "authorization_endpoint": "https://provider.test/authorize",
+        "client_id": "other",
+        "scope": "admin",
+        "hooks": {"key": True},
+        "verify": False,
+    }
+
+    def fake_send(sess, req, **kwargs):
+        if req.url == "https://provider.test/.well-known/openid-configuration":
+            return mock_send_value(metadata)
+
+        assert kwargs["verify"] == "/ca.pem"
+        return mock_send_value({"sub": "123"})
+
+    with app.test_request_context():
+        with mock.patch("requests.sessions.Session.send", fake_send):
+            rv = client.create_authorization_url("https://client.test/callback")
+            resp = client.get("user", token=get_bearer_token())
+
+    params = dict(url_decode(urlparse.urlparse(rv["url"]).query))
+    assert params["client_id"] == "dev"
+    assert params["scope"] == "openid"
+    assert resp.json() == {"sub": "123"}
+    assert client.server_metadata["scope"] == "admin"
+
+
+def test_oauth2_refresh_token_with_metadata_token_endpoint():
+    """An expired token is refreshed at the token endpoint of the metadata."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        api_base_url="https://resource.test/api",
+        server_metadata_url="https://provider.test/.well-known/openid-configuration",
+    )
+    expired_token = {
+        "token_type": "Bearer",
+        "access_token": "expired-a",
+        "refresh_token": "expired-b",
+        "expires_at": 1566465749,
+    }
+    urls = []
+
+    def fake_send(sess, req, **kwargs):
+        urls.append(req.url)
+        if req.url == "https://provider.test/.well-known/openid-configuration":
+            return mock_send_value(
+                {
+                    "issuer": "https://provider.test",
+                    "token_endpoint": "https://provider.test/token",
+                }
+            )
+
+        if req.url == "https://provider.test/token":
+            return mock_send_value(get_bearer_token())
+
+        return mock_send_value({"sub": "123"})
+
+    with app.test_request_context():
+        with mock.patch("requests.sessions.Session.send", fake_send):
+            client.get("user", token=expired_token)
+
+    assert urls[1] == "https://provider.test/token"
+
+
+def load_metadata(metadata_url, metadata_issuer, **kwargs):
+    """Register a client and load its server metadata."""
+    app = Flask(__name__)
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev", client_id="dev", server_metadata_url=metadata_url, **kwargs
+    )
+    metadata = {"authorization_endpoint": "https://provider.test/authorize"}
+    if metadata_issuer:
+        metadata["issuer"] = metadata_issuer
+
+    with mock.patch("requests.sessions.Session.send") as send:
+        send.return_value = mock_send_value(metadata)
+        client.load_server_metadata()
+
+    return client
+
+
+@pytest.mark.parametrize(
+    "metadata_url,metadata_issuer",
+    [
+        (
+            "https://provider.test/.well-known/openid-configuration",
+            "https://provider.test",
+        ),
+        (
+            "https://provider.test/.well-known/openid-configuration",
+            "https://provider.test/",
+        ),
+        (
+            "https://provider.test/realms/x/.well-known/openid-configuration",
+            "https://provider.test/realms/x",
+        ),
+        (
+            "https://provider.test/.well-known/openid-configuration/tenant",
+            "https://provider.test/tenant",
+        ),
+        (
+            "https://provider.test/.well-known/oauth-authorization-server",
+            "https://provider.test",
+        ),
+        (
+            "https://provider.test/.well-known/oauth-authorization-server/tenant",
+            "https://provider.test/tenant",
+        ),
+        (
+            "https://provider.test/realms/x/.well-known/openid-configuration",
+            "https://provider.test/realms/x/",
+        ),
+        ("https://provider.test/metadata.json", "https://other.test"),
+    ],
+)
+def test_oauth2_metadata_issuer(metadata_url, metadata_issuer):
+    """The server metadata is accepted when its issuer matches the metadata
+    URL, or when the URL has no well-known path."""
+    client = load_metadata(metadata_url, metadata_issuer)
+    assert client.server_metadata["issuer"] == metadata_issuer
+
+
+@pytest.mark.parametrize(
+    "metadata_url,metadata_issuer",
+    [
+        (
+            "https://provider.test/.well-known/openid-configuration",
+            "https://attacker.test",
+        ),
+        ("https://provider.test/.well-known/openid-configuration", None),
+        (
+            "https://provider.test/realms/x/.well-known/openid-configuration",
+            "https://provider.test/realms/other",
+        ),
+        (
+            "https://provider.test/.well-known/oauth-authorization-server/tenant",
+            "https://provider.test",
+        ),
+        (
+            "https://provider.test/.well-known/openid-configuration?p=policy",
+            "https://provider.test",
+        ),
+    ],
+)
+def test_oauth2_metadata_issuer_mismatch(metadata_url, metadata_issuer):
+    """The server metadata is refused when its issuer does not match the
+    metadata URL (RFC 8414 §3.3, OpenID Connect Discovery §4.3)."""
+    with pytest.raises(MismatchingIssuerError):
+        load_metadata(metadata_url, metadata_issuer)
+
+
+def test_oauth2_metadata_issuer_from_config():
+    """The issuer can be set in the application config."""
+    app = Flask(__name__)
+    app.config.update(
+        {
+            "DEV_CLIENT_ID": "dev",
+            "DEV_ISSUER": "http://localhost:8080/realms/x",
+            "DEV_SERVER_METADATA_URL": (
+                "http://keycloak:8080/realms/x/.well-known/openid-configuration"
+            ),
+        }
+    )
+    oauth = OAuth(app)
+    client = oauth.register("dev")
+    with mock.patch("requests.sessions.Session.send") as send:
+        send.return_value = mock_send_value(
+            {"issuer": "http://localhost:8080/realms/x"}
+        )
+        client.load_server_metadata()
+
+    assert client.server_metadata["issuer"] == "http://localhost:8080/realms/x"
+
+
+def test_oauth2_metadata_issuer_not_cached():
+    """Refused server metadata is not kept."""
+    app = Flask(__name__)
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        server_metadata_url="https://provider.test/.well-known/openid-configuration",
+    )
+    with mock.patch("requests.sessions.Session.send") as send:
+        send.return_value = mock_send_value({"issuer": "https://attacker.test"})
+        with pytest.raises(MismatchingIssuerError):
+            client.load_server_metadata()
+
+        with pytest.raises(MismatchingIssuerError):
+            client.load_server_metadata()
+
+    assert send.call_count == 2
+    assert "_loaded_at" not in client.server_metadata
+
+
+def test_oauth2_metadata_registered_issuer():
+    """The issuer given to register replaces the issuer of the metadata URL."""
+    issuer = "https://login.microsoftonline.com/{tenantid}/v2.0"
+    client = load_metadata(
+        "https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration",
+        issuer,
+        issuer=issuer,
+    )
+    assert client.server_metadata["issuer"] == issuer
+
+    with pytest.raises(MismatchingIssuerError):
+        load_metadata(
+            "https://provider.test/.well-known/openid-configuration",
+            "https://provider.test/",
+            issuer="https://provider.test",
+        )
 
 
 @pytest.mark.parametrize("method", ["S256", "plain"])
@@ -626,11 +1043,51 @@ def test_oauth2_access_token_with_post():
     )
     payload = {"code": "a", "state": "b"}
     with app.test_request_context(data=payload, method="POST"):
-        session["_state_dev_b"] = {"data": payload}
+        session["_state_dev_b"] = {"data": {"flow": "authorize"}}
         with mock.patch("requests.sessions.Session.send") as send:
             send.return_value = mock_send_value(get_bearer_token())
             token = client.authorize_access_token()
             assert token["access_token"] == "a"
+
+
+@pytest.mark.parametrize(
+    "config,kwargs,credentials",
+    [
+        ({}, {}, b"dev:s%2B%2F%3D"),
+        ({}, {"encode_client_credentials": False}, b"dev:s+/="),
+        ({"DEV_ENCODE_CLIENT_CREDENTIALS": False}, {}, b"dev:s+/="),
+        ({"DEV_ENCODE_CLIENT_CREDENTIALS": "False"}, {}, b"dev:s+/="),
+        (
+            {"DEV_ENCODE_CLIENT_CREDENTIALS": False},
+            {"encode_client_credentials": True, "overwrite": True},
+            b"dev:s+/=",
+        ),
+    ],
+    ids=["default", "register", "config", "config-string", "overwrite"],
+)
+def test_oauth2_access_token_encoded_credentials(config, kwargs, credentials):
+    """The encoding of the client credentials can be disabled in register or
+    in the configuration.
+    """
+    app = Flask(__name__)
+    app.secret_key = "!"
+    app.config.update(DEV_CLIENT_ID="dev", DEV_CLIENT_SECRET="s+/=", **config)
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        **kwargs,
+    )
+    payload = {"code": "a", "state": "b"}
+    with app.test_request_context(data=payload, method="POST"):
+        session["_state_dev_b"] = {"data": {"flow": "authorize"}}
+        with mock.patch("requests.sessions.Session.send") as send:
+            send.return_value = mock_send_value(get_bearer_token())
+            client.authorize_access_token()
+            request = send.call_args[0][0]
+            expected = base64.b64encode(credentials).decode()
+            assert request.headers["Authorization"] == f"Basic {expected}"
 
 
 def test_oauth2_access_denied_with_post():
@@ -736,6 +1193,58 @@ def test_request_with_refresh_token():
         with mock.patch("requests.sessions.Session.send", fake_send):
             resp = client.get("/api/user", token=expired_token)
             assert resp.text == "hi"
+
+
+def test_request_with_expired_token_sends_access_token_params():
+    """A new token fetched on expiry is requested with access_token_params."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        api_base_url="https://resource.test/api",
+        access_token_url="https://provider.test/token",
+        access_token_params={"audience": "api"},
+        client_kwargs={"grant_type": "client_credentials"},
+    )
+    expired_token = {
+        "token_type": "Bearer",
+        "access_token": "expired",
+        "expires_at": 1566465749,
+    }
+    bodies = []
+
+    def fake_send(sess, req, **kwargs):
+        bodies.append(req.body)
+        resp = mock.MagicMock()
+        resp.json = get_bearer_token
+        resp.status_code = 200
+        return resp
+
+    with app.test_request_context():
+        with mock.patch("requests.sessions.Session.send", fake_send):
+            client.get("/api/user", token=expired_token)
+
+    assert "audience=api" in bodies[0]
+
+
+def test_client_kwargs_access_token_params():
+    """The access_token_params of client_kwargs are kept."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        client_kwargs={"access_token_params": {"audience": "api"}},
+    )
+
+    session = client._get_oauth_client()
+
+    assert session.access_token_params == {"audience": "api"}
 
 
 def test_request_without_token():
@@ -1061,3 +1570,59 @@ def test_validate_logout_response_invalid_state():
     with app.test_request_context(path="/?state=invalid-state"):
         with pytest.raises(OAuthError, match='Invalid "state" parameter'):
             client.validate_logout_response()
+
+
+def test_authorize_access_token_rejects_logout_state():
+    """The authorization callback refuses the state of a logout request."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    with app.test_request_context():
+        resp = client.logout_redirect(
+            post_logout_redirect_uri="https://client.test/logged-out"
+        )
+        url = resp.headers.get("Location")
+        state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+        session_data = session[f"_state_dev_{state}"]
+
+    with app.test_request_context(path=f"/?code=a&state={state}"):
+        session[f"_state_dev_{state}"] = session_data
+        with pytest.raises(OAuthError, match="mismatching_state"):
+            client.authorize_access_token()
+        assert f"_state_dev_{state}" in session
+
+
+def test_validate_logout_response_rejects_authorization_state():
+    """The logout callback refuses the state of an authorization request."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    with app.test_request_context():
+        resp = client.authorize_redirect("https://client.test/callback")
+        url = resp.headers.get("Location")
+        state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+        session_data = session[f"_state_dev_{state}"]
+
+    with app.test_request_context(path=f"/?state={state}"):
+        session[f"_state_dev_{state}"] = session_data
+        with pytest.raises(OAuthError, match='Invalid "state" parameter'):
+            client.validate_logout_response()
+        assert f"_state_dev_{state}" in session

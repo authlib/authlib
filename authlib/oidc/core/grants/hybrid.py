@@ -2,13 +2,16 @@ import logging
 
 from authlib.common.security import generate_token
 from authlib.oauth2.rfc6749 import InvalidScopeError
+from authlib.oauth2.rfc6749 import OAuth2Error
 from authlib.oauth2.rfc6749.grants.authorization_code import (
     validate_code_authorization_request,
 )
 
 from .implicit import OpenIDImplicitGrant
 from .util import is_openid_scope
+from .util import set_id_token_hint_sub
 from .util import validate_nonce
+from .util import validate_request_object_support
 from .util import validate_response_mode
 
 log = logging.getLogger(__name__)
@@ -43,6 +46,8 @@ class OpenIDHybridGrant(OpenIDImplicitGrant):
                     scope=request.scope,
                     nonce=request.payload.data.get("nonce"),
                     auth_time=request.auth_time,
+                    acr=request.acr,
+                    amr=request.amr,
                     user_id=request.user.id,
                 )
                 auth_code.save()
@@ -50,12 +55,6 @@ class OpenIDHybridGrant(OpenIDImplicitGrant):
         raise NotImplementedError()
 
     def validate_authorization_request(self):
-        self.register_hook(
-            lambda grant, redirect_uri: validate_nonce(
-                grant.request, grant.exists_nonce, required=True
-            ),
-            after=self.validate_authorization_request_payload,
-        )
         redirect_uri = validate_code_authorization_request(self)
         validate_response_mode(self, redirect_uri)
         if not is_openid_scope(self.request.scope):
@@ -64,6 +63,24 @@ class OpenIDHybridGrant(OpenIDImplicitGrant):
                 redirect_uri=redirect_uri,
                 redirect_fragment=True,
             )
+
+        # Per OpenID Connect Core §3.3.2.1, nonce is REQUIRED if the Response
+        # Type of the request is code id_token or code id_token token and
+        # OPTIONAL when the Response Type of the request is code token.
+        response_types = self.request.payload.response_type.split()
+        try:
+            validate_request_object_support(self.request)
+            validate_nonce(
+                self.request, self.exists_nonce, required="id_token" in response_types
+            )
+        except OAuth2Error as error:
+            error.redirect_uri = redirect_uri
+            error.redirect_fragment = True
+            raise error
+
+        set_id_token_hint_sub(
+            self.request, self, redirect_uri=redirect_uri, redirect_fragment=True
+        )
         return redirect_uri
 
     def create_granted_params(self, grant_user):

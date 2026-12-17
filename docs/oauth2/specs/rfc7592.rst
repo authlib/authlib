@@ -25,6 +25,12 @@ endpoint calls ``check_client`` on the token, as in
 :meth:`~authlib.oauth2.rfc6749.TokenMixin.check_client`. This is the only
 method the token needs.
 
+Per :rfc:`RFC 7592 §1.2 <7592#section-1.2>`, the registration access token is
+issued by the registration endpoint. Store it apart from the access tokens of
+the token endpoint, and only accept registration access tokens in
+``authenticate_token``. Otherwise, any access token of the client could read,
+update or delete its registration.
+
 Errors follow :rfc:`RFC 7592 §2.1 <7592#section-2.1>` and :rfc:`RFC 6750 §3 <6750#section-3>`:
 
 - a request without ``Authorization`` header gets an HTTP 401 response with a
@@ -49,7 +55,7 @@ Before registering the endpoint, implement the missing methods:
             # token returned by the RFC 7591 registration endpoint
             auth_header = request.headers.get('Authorization')
             bearer_token = auth_header.split()[1]
-            token = Token.get(bearer_token)
+            token = RegistrationToken.get(bearer_token)
             # an expired or revoked token is not valid
             if token is None or token.is_expired() or token.is_revoked():
                 return None
@@ -81,10 +87,10 @@ Before registering the endpoint, implement the missing methods:
             return client
 
         def generate_client_registration_info(self, client, request):
-            access_token = request.headers['Authorization'].split(' ')[1]
+            registration_token = request.headers['Authorization'].split(' ')[1]
             return {
                 'registration_client_uri': request.uri,
-                'registration_access_token': access_token,
+                'registration_access_token': registration_token,
             }
 
         def get_server_metadata(self):

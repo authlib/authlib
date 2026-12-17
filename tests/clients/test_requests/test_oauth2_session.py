@@ -1,3 +1,4 @@
+import base64
 import time
 from copy import deepcopy
 from unittest import mock
@@ -16,6 +17,7 @@ from authlib.integrations.base_client import MissingTokenError
 from authlib.integrations.requests_client import OAuth2Session
 from authlib.integrations.requests_client import OAuthError
 from authlib.oauth2.rfc6749 import MismatchingStateException
+from authlib.oauth2.rfc6749 import MissingCodeException
 from authlib.oauth2.rfc7523 import ClientSecretJWT
 from authlib.oauth2.rfc7523 import PrivateKeyJWT
 from tests.util import HMAC_SECRET
@@ -92,6 +94,19 @@ def test_add_token_to_header(token):
     sess = OAuth2Session(client_id="foo", token=token)
     sess.send = verifier
     sess.get("https://provider.test")
+
+
+def test_session_headers():
+    """The headers given to the session are sent with every request."""
+
+    def verifier(r, **kwargs):
+        assert r.headers["X-Api-Key"] == "secret"
+        assert r.headers["User-Agent"] == requests.utils.default_user_agent()
+        return mock.MagicMock()
+
+    sess = OAuth2Session(client_id="foo", headers={"X-Api-Key": "secret"})
+    sess.send = verifier
+    sess.get("https://provider.test", withhold_token=True)
 
 
 def test_add_token_to_body(token):
@@ -183,6 +198,17 @@ def test_token_from_fragment(token):
     assert sess.token_from_fragment(response_url) == token
     token = sess.fetch_token(authorization_response=response_url)
     assert token == token
+
+
+def test_fetch_token_from_fragment_is_expired():
+    """The token of an implicit response is an OAuth2Token, like the token of
+    the token endpoint."""
+    sess = OAuth2Session("foo")
+    token = sess.fetch_token(
+        authorization_response="https://provider.test/callback"
+        "#access_token=a&token_type=bearer&expires_at=100"
+    )
+    assert token.is_expired()
 
 
 def test_fetch_token_post(token):
@@ -300,6 +326,56 @@ def test_token_auth_method_client_secret_post(token):
     sess.send = fake_send
     token = sess.fetch_token(url, code="v")
     assert token == token
+
+
+@pytest.mark.parametrize(
+    "encode_client_credentials,credentials",
+    [
+        (True, "demo%3Afoo:s%2B%2F%3D%25%20"),
+        (False, "demo:foo:s+/=% "),
+    ],
+    ids=["encoded", "not-encoded"],
+)
+def test_token_auth_method_client_secret_basic(
+    token, encode_client_credentials, credentials
+):
+    """Per RFC 6749 §2.3.1, the credentials are encoded before they are
+    sent, unless the encoding is disabled.
+    """
+    url = "https://provider.test/token"
+    expected = "Basic " + base64.b64encode(credentials.encode()).decode()
+
+    def fake_send(r, **kwargs):
+        assert r.headers["Authorization"] == expected
+        resp = mock.MagicMock()
+        resp.status_code = 200
+        resp.json = lambda: token
+        return resp
+
+    sess = OAuth2Session(
+        client_id="demo:foo",
+        client_secret="s+/=% ",
+        encode_client_credentials=encode_client_credentials,
+    )
+    sess.send = fake_send
+    assert sess.fetch_token(url, code="v") == token
+
+
+def test_token_auth_method_client_secret_basic_integer_client_id(token):
+    """A client ID given as an integer is sent as text."""
+    url = "https://provider.test/token"
+    expected = "Basic " + base64.b64encode(b"12345:s").decode()
+
+    def fake_send(r, **kwargs):
+        assert r.headers["Authorization"] == expected
+        resp = mock.MagicMock()
+        resp.status_code = 200
+        resp.json = lambda: token
+        return resp
+
+    sess = OAuth2Session(client_id=12345, client_secret="s")
+    sess.send = fake_send
+    assert sess.fetch_token(url, code="v") == token
 
 
 def test_access_token_response_hook(token):
@@ -538,6 +614,113 @@ def test_auto_refresh_token_after_explicit_client_credentials(token):
     assert sess.token["access_token"] == token["access_token"]
 
 
+def _recording_urls(urls, token):
+    def fake_send(r, **kwargs):
+        urls.append(r.url)
+        return mock_json_response(token)(r)
+
+    return fake_send
+
+
+def test_auto_refresh_token_with_fetch_token_url(token):
+    """Without a token_endpoint, a new token is fetched from the fetch_token URL."""
+    urls = []
+    sess = OAuth2Session("foo")
+    sess.send = _recording_urls(urls, token)
+    sess.fetch_token("https://provider.test/token")
+
+    sess.token = dict(access_token="a", token_type="bearer", expires_at=100)
+    sess.get("https://resource.test/user")
+    assert urls == [
+        "https://provider.test/token",
+        "https://provider.test/token",
+        "https://resource.test/user",
+    ]
+
+
+def test_fetch_token_url_does_not_replace_token_endpoint(token):
+    urls = []
+    sess = OAuth2Session("foo", token_endpoint="https://provider.test/token")
+    sess.send = _recording_urls(urls, token)
+    sess.fetch_token("https://other.test/token")
+
+    sess.token = dict(access_token="a", token_type="bearer", expires_at=100)
+    sess.get("https://resource.test/user")
+    assert urls[1] == "https://provider.test/token"
+
+
+def test_authorization_code_fetch_token_url_is_not_remembered(token):
+    sess = OAuth2Session("foo")
+    sess.send = mock_json_response(token)
+    sess.fetch_token("https://provider.test/token", code="c")
+    assert sess.metadata.get("token_endpoint") is None
+
+
+def _recording_send(bodies, token):
+    def fake_send(r, **kwargs):
+        bodies.append(r.body)
+        resp = mock.MagicMock()
+        resp.status_code = 200
+        resp.json = lambda: token
+        return resp
+
+    return fake_send
+
+
+def test_auto_refresh_token_sends_access_token_params(token):
+    """A new token fetched on expiry is requested with access_token_params."""
+    bodies = []
+    sess = OAuth2Session(
+        "foo",
+        token=dict(access_token="a", token_type="bearer", expires_at=100),
+        token_endpoint="https://provider.test/token",
+        grant_type="client_credentials",
+        access_token_params={"audience": "api"},
+    )
+    sess.send = _recording_send(bodies, token)
+    sess.get("https://resource.test/user")
+    assert "audience=api" in bodies[0]
+
+
+def test_initial_token_fetch_sends_access_token_params(token):
+    """The first automatic token fetch is requested with access_token_params."""
+    bodies = []
+    sess = OAuth2Session(
+        "foo",
+        token_endpoint="https://provider.test/token",
+        grant_type="client_credentials",
+        access_token_params={"audience": "api"},
+    )
+    sess.send = _recording_send(bodies, token)
+    sess.get("https://resource.test/user")
+    assert "audience=api" in bodies[0]
+
+
+def test_fetch_token_arguments_override_access_token_params(token):
+    """The arguments of fetch_token take precedence over access_token_params."""
+    bodies = []
+    sess = OAuth2Session("foo", access_token_params={"audience": "api"})
+    sess.send = _recording_send(bodies, token)
+    sess.fetch_token(
+        "https://provider.test/token",
+        grant_type="client_credentials",
+        audience="other",
+    )
+    assert "audience=other" in bodies[0]
+    assert "audience=api" not in bodies[0]
+
+
+def test_access_token_params_grant_type(token):
+    """A grant_type in access_token_params is used when none is given."""
+    bodies = []
+    sess = OAuth2Session("foo", access_token_params={"grant_type": "urn:custom"})
+    sess.send = _recording_send(bodies, token)
+    sess.fetch_token("https://provider.test/token")
+    sess.fetch_token("https://provider.test/token", grant_type="client_credentials")
+    assert "grant_type=urn%3Acustom" in bodies[0]
+    assert "grant_type=client_credentials" in bodies[1]
+
+
 def test_explicit_authorization_code_grant_is_not_remembered(token):
     sess = OAuth2Session("foo", token_endpoint="https://provider.test/token")
     sess.send = mock_json_response(token)
@@ -607,6 +790,14 @@ def test_client_secret_jwt2(token):
     mock_assertion_response(token, sess)
     token = sess.fetch_token("https://provider.test/token")
     assert token == token
+
+
+def test_unregistered_client_auth_method():
+    sess = OAuth2Session(
+        "id", HMAC_SECRET, token_endpoint_auth_method="client_secret_jwt"
+    )
+    with pytest.raises(ValueError, match="client_secret_jwt"):
+        sess.fetch_token("https://provider.test/token")
 
 
 def test_private_key_jwt(token):
@@ -856,3 +1047,25 @@ def test_list_parameters(token):
         params = url_decode(sent)
         assert [value for key, value in params if key == "resource"] == ["a", "b"]
         assert [value for key, value in params if key == "audience"] == ["c"]
+
+
+CALLBACKS_WITHOUT_CODE = [
+    "https://client.test/cb?x=1",
+    "https://client.test/cb?state=other",
+    "https://client.test/cb?error=access_denied&state=saved",
+]
+
+
+@pytest.mark.parametrize("authorization_response", CALLBACKS_WITHOUT_CODE)
+def test_fetch_token_authorization_response_without_code(authorization_response):
+    """A callback without code never falls back to another grant."""
+    sess = OAuth2Session("foo", "secret")
+    sess.send = mock.Mock()
+    with pytest.raises(MissingCodeException):
+        sess.fetch_token(
+            "https://provider.test/token",
+            authorization_response=authorization_response,
+            state="saved",
+        )
+
+    sess.send.assert_not_called()

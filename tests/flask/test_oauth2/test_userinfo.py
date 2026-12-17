@@ -6,8 +6,11 @@ from joserfc.jwk import KeySet
 import authlib.oidc.core as oidc_core
 from authlib.deprecate import AuthlibDeprecationWarning
 from authlib.integrations.flask_oauth2 import ResourceProtector
+from authlib.integrations.flask_oauth2 import current_token
+from authlib.integrations.flask_oauth2 import token_authenticated
 from authlib.integrations.sqla_oauth2 import create_bearer_token_validator
 from authlib.oauth2.rfc6750 import FormEncodedBodyToken
+from authlib.oauth2.rfc6750 import InvalidTokenError
 from tests.util import read_file_path
 
 from .models import Token
@@ -19,8 +22,8 @@ def server(server, app, db):
         def get_issuer(self) -> str:
             return "https://provider.test"
 
-        def generate_user_info(self, user, scope):
-            return user.generate_user_info().filter(scope)
+        def generate_user_info(self, user, scope, claims):
+            return user.generate_user_info().filter(scope, claims)
 
         def resolve_private_key(self):
             return KeySet.import_key_set(read_file_path("jwks_private.json"))
@@ -110,6 +113,18 @@ def test_get(test_client, db, token):
         "website": "https://resource.test",
         "zoneinfo": "Europe/Paris",
     }
+
+
+def test_client_sub(test_client, monkeypatch):
+    """The sub claim of the UserInfo response comes from get_client_sub."""
+    monkeypatch.setattr(
+        oidc_core.UserInfoEndpoint,
+        "get_client_sub",
+        lambda self, client, sub: f"{client.client_id}:{sub}",
+    )
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert json.loads(rv.data)["sub"] == "client-id:1"
 
 
 def test_post(test_client, db, token):
@@ -466,3 +481,63 @@ def test_scope_signed_jwks_dict(test_client, client, token, db, server, monkeypa
     pub_key = KeySet.import_key_set(read_file_path("jwks_public.json"))
     token = jwt.decode(rv.data, pub_key)
     assert token.claims["sub"] == "1"
+
+
+def test_claims_parameter(test_client, db, token, monkeypatch):
+    """The response contains the claims that the userinfo member of the claims
+    parameter requests."""
+    token.claims_request = {"userinfo": {"email": None}, "id_token": {"name": None}}
+    db.session.add(token)
+    db.session.commit()
+    monkeypatch.setattr(
+        oidc_core.UserInfoEndpoint,
+        "get_token_claims_request",
+        lambda self, token: token.claims_request,
+    )
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert json.loads(rv.data) == {"sub": "1", "email": "janedoe@example.com"}
+
+
+def test_current_token(test_client, server, monkeypatch):
+    """'current_token' is available in the methods of the endpoint."""
+    endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
+    monkeypatch.setattr(
+        endpoint,
+        "generate_user_info",
+        lambda user, scope, claims: oidc_core.UserInfo(
+            sub="1", access_token=current_token.access_token
+        ),
+    )
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert json.loads(rv.data) == {"sub": "1", "access_token": "access-token"}
+
+
+def test_token_authenticated_signal(test_client):
+    """A UserInfo request sends the 'token_authenticated' signal."""
+    tokens = []
+
+    def on_token_authenticated(sender, token):
+        tokens.append(token.access_token)
+
+    headers = {"Authorization": "Bearer access-token"}
+    with token_authenticated.connected_to(on_token_authenticated):
+        test_client.get("/oauth/userinfo", headers=headers)
+
+    assert tokens == ["access-token"]
+
+
+def test_acquire_token_override(test_client, server, monkeypatch):
+    """The endpoint applies the checks added in 'acquire_token'."""
+    endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
+
+    def acquire_token(scopes=None, **kwargs):
+        assert scopes == ["openid"]
+        raise InvalidTokenError()
+
+    monkeypatch.setattr(endpoint.resource_protector, "acquire_token", acquire_token)
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert rv.status_code == 401
+    assert json.loads(rv.data)["error"] == "invalid_token"

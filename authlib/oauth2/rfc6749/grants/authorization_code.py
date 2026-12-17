@@ -220,6 +220,7 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         # code was issued to "client_id" in the request
         authorization_code = self.query_authorization_code(code, client)
         if not authorization_code:
+            self.revoke_authorization_code_tokens(code, client)
             raise InvalidGrantError("Invalid 'code' in request.")
 
         # validate redirect_uri parameter
@@ -271,12 +272,19 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         token = self.generate_token(
             user=user,
             scope=scope,
-            include_refresh_token=client.check_grant_type("refresh_token"),
+            include_refresh_token=self.should_issue_refresh_token(
+                client, authorization_code
+            ),
         )
         log.debug("Issue token %r to %r", token, client)
 
         self.save_token(token)
-        self.delete_authorization_code(authorization_code)
+        try:
+            self.delete_authorization_code(authorization_code)
+        except InvalidGrantError:
+            self.revoke_authorization_code_tokens(self.request.form["code"], client)
+            raise
+
         return JsonResponse(token, headers=self.TOKEN_RESPONSE_HEADER)
 
     def generate_authorization_code(self):
@@ -328,11 +336,46 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         implement it in subclass, e.g.::
 
             def delete_authorization_code(self, authorization_code):
-                authorization_code.delete()
+                deleted = AuthorizationCode.delete(code=self.request.form["code"])
+                if not deleted:
+                    raise InvalidGrantError()
+
+        Two requests can exchange the same code at the same time. Delete the
+        code in one atomic operation, and raise
+        :class:`~authlib.oauth2.rfc6749.InvalidGrantError` if it was already
+        deleted. Otherwise, both requests get a token.
+
+        With OpenID Connect, the attributes of ``authorization_code`` are read
+        after this method to create the ID token.
 
         :param authorization_code: the instance of authorization_code
+        :raises InvalidGrantError: if another request already used the code
         """
         raise NotImplementedError()
+
+    def revoke_authorization_code_tokens(self, code, client):
+        """Revoke the tokens issued with an authorization code that is used again.
+
+        The grant calls this method when :meth:`query_authorization_code`
+        returns ``None``, or when :meth:`delete_authorization_code` raises an
+        ``InvalidGrantError`` because another request used the code at the same
+        time. The request is then denied with ``invalid_grant``.
+        Per :rfc:`6749#section-4.1.2`, if the code was already used, the server
+        should revoke the tokens issued with it. By default, nothing is revoked.
+
+        To support it, store the code string with each token, then revoke the
+        tokens that carry it::
+
+            def revoke_authorization_code_tokens(self, code, client):
+                Token.query.filter_by(authorization_code=code).update({"revoked": True})
+
+        The method is also called for unknown or expired codes.
+        In that case, no token should match. The ``client`` is the client that
+        sent the code. It can differ from the client the code was issued to.
+
+        :param code: the ``code`` string sent by the client.
+        :param client: the authenticated client.
+        """
 
     def authenticate_user(self, authorization_code):
         """Authenticate the user related to this authorization_code. Developers
@@ -346,6 +389,25 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
         """
         raise NotImplementedError()
 
+    def should_issue_refresh_token(self, client, authorization_code):
+        """Tell whether the token response includes a refresh token.
+
+        By default, a refresh token is issued when the client may use the
+        ``refresh_token`` grant type. The server also needs a refresh token
+        generator. Developers MAY re-implement it in subclass, for example to
+        issue a refresh token only for an ``offline`` scope::
+
+            def should_issue_refresh_token(self, client, authorization_code):
+                if not client.check_grant_type("refresh_token"):
+                    return False
+                return "offline" in scope_to_list(authorization_code.get_scope())
+
+        :param client: the authenticated client.
+        :param authorization_code: the authorization code being exchanged.
+        :return: bool
+        """
+        return client.check_grant_type("refresh_token")
+
 
 def validate_code_authorization_request(grant):
     request = grant.request
@@ -357,6 +419,7 @@ def validate_code_authorization_request(grant):
         raise UnauthorizedClientError(
             f"The client is not authorized to use 'response_type={response_type}'",
             redirect_uri=redirect_uri,
+            redirect_fragment=grant.ERROR_RESPONSE_FRAGMENT,
         )
 
     grant.request.client = client
@@ -365,5 +428,6 @@ def validate_code_authorization_request(grant):
         grant.validate_authorization_request_payload(redirect_uri)
     except OAuth2Error as error:
         error.redirect_uri = redirect_uri
+        error.redirect_fragment = grant.ERROR_RESPONSE_FRAGMENT
         raise error
     return redirect_uri

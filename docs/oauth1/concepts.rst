@@ -24,7 +24,7 @@ concepts in OAuth 1.0, the authorization flow of OAuth 1.0, and etc.
 
 Here is an overview of a typical OAuth 1.0 authorization flow:
 
-.. figure:: https://user-images.githubusercontent.com/290496/48671968-2c316080-eb73-11e8-9e6a-9e895cd67262.png
+.. figure:: oauth1-flow.png
     :alt: OAuth 1.0 Flow
 
 OAuth 1.0 Flow

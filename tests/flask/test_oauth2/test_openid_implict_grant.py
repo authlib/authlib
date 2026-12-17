@@ -1,3 +1,4 @@
+import json
 import time
 from contextlib import nullcontext
 
@@ -11,12 +12,20 @@ from authlib.common.urls import urlparse
 from authlib.deprecate import AuthlibDeprecationWarning
 from authlib.oauth2.multiple_response_types import MultipleResponseTypes
 from authlib.oauth2.rfc6749 import AuthorizationServer
+from authlib.oidc.core import ClaimsParameter
 from authlib.oidc.core import ImplicitIDToken
 from authlib.oidc.core.grants import OpenIDImplicitGrant as _OpenIDImplicitGrant
+from authlib.oidc.unmet_authentication_requirements import (
+    UnmetAuthenticationRequirements,
+)
+from authlib.oidc.unmet_authentication_requirements import (
+    UnmetAuthenticationRequirementsError,
+)
 from tests.util import HMAC_SECRET
 from tests.util import parse_form
 
 from .models import AuthorizationSession
+from .models import User
 from .models import exists_nonce
 from .oauth2_server import SupportedPromptValues
 from .oauth2_server import register_form_post
@@ -38,7 +47,7 @@ def server(server):
         def get_client_claims(self, client):
             return {"iss": "Authlib", "aud": [client.get_client_id()]}
 
-        def generate_user_info(self, user, scopes):
+        def generate_user_info(self, user, scopes, claims):
             return user.generate_user_info(scopes)
 
         def exists_nonce(self, nonce, request):
@@ -125,6 +134,34 @@ def test_require_nonce(test_client):
     assert "nonce" in rv.location
 
 
+@pytest.mark.parametrize(
+    "parameter,error",
+    [
+        ("request", "request_not_supported"),
+        ("request_uri", "request_uri_not_supported"),
+    ],
+)
+def test_request_object_not_supported(test_client, parameter, error):
+    """Without the RFC 9101 extension, the request and request_uri
+    parameters are rejected."""
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token",
+            "client_id": "client-id",
+            "scope": "openid profile",
+            "state": "bar",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test/callback",
+            "user_id": "1",
+            parameter: "eyJhbGciOiJub25lIn0.e30.",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == error
+    assert params["state"] == "bar"
+
+
 def test_multiple_nonce(test_client):
     """A repeated nonce gives an invalid_request error."""
     rv = test_client.get(
@@ -133,6 +170,27 @@ def test_multiple_nonce(test_client):
     )
     assert rv.json["error"] == "invalid_request"
     assert rv.json["error_description"] == "Multiple 'nonce' in request."
+
+
+def test_missing_redirect_uri_not_redirected(test_client):
+    """Per OpenID Connect Core §3.2.2.1, redirect_uri is required. The error
+    is not redirected to the default redirect URI of the client."""
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token token",
+            "client_id": "client-id",
+            "scope": "openid profile",
+            "state": "bar",
+            "nonce": "abc",
+            "user_id": "1",
+        },
+    )
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == "invalid_request"
+    assert "redirect_uri" in rv.json["error_description"]
+    assert rv.json["state"] == "bar"
 
 
 def test_missing_openid_in_scope(test_client):
@@ -339,6 +397,29 @@ def test_authorize_id_token(test_client):
     validate_claims(params["id_token"], params)
 
 
+def test_client_sub(test_client, monkeypatch):
+    """The sub claim of the ID token comes from get_client_sub."""
+    monkeypatch.setattr(
+        _OpenIDImplicitGrant,
+        "get_client_sub",
+        lambda self, client, sub: f"{client.client_id}:{sub}",
+    )
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token",
+            "client_id": "client-id",
+            "scope": "openid profile",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test/callback",
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    claims = validate_claims(params["id_token"], params)
+    assert claims["sub"] == "client-id:1"
+
+
 @pytest.mark.parametrize("registered", [True, False])
 @pytest.mark.parametrize("response_mode", ["query", "unknown"])
 @pytest.mark.parametrize("user_id", ["1", None])
@@ -450,6 +531,30 @@ def test_response_mode_form_post(test_client, server, registered):
     assert form.values["state"] == "bar"
     assert "access_token" in form.values
     validate_claims(form.values["id_token"], form.values)
+
+
+def test_response_mode_form_post_missing_nonce(test_client, server):
+    """Per OAuth 2.0 Multiple Response Type Encoding Practices §5, the missing
+    nonce error uses the requested response mode."""
+    register_form_post(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token",
+            "response_mode": "form_post",
+            "client_id": "client-id",
+            "scope": "openid profile",
+            "state": "bar",
+            "redirect_uri": "https://client.test/callback",
+            "user_id": "1",
+        },
+    )
+
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.action == "https://client.test/callback"
+    assert form.values["error"] == "invalid_request"
+    assert form.values["state"] == "bar"
 
 
 @pytest.mark.parametrize("user_id", ["1", None])
@@ -771,3 +876,231 @@ def test_consent_required(test_client, monkeypatch):
     rv = test_client.get(add_params_to_uri("/oauth/authorize", query))
     params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
     assert params["error"] == "consent_required"
+
+
+def authentication_context(monkeypatch, acr="urn:mace:incommon:iap:silver"):
+    """Give the authorization sessions an acr and an amr."""
+    monkeypatch.setattr(
+        AuthorizationSession, "get_acr", lambda self, request: acr, raising=False
+    )
+    monkeypatch.setattr(
+        AuthorizationSession, "get_amr", lambda self: ["pwd", "otp"], raising=False
+    )
+
+
+def test_acr_amr_claims(test_client, monkeypatch):
+    """The acr and amr claims of the ID token come from the authorization
+    session."""
+    authentication_context(monkeypatch)
+    rv = test_client.post("/oauth/authorize", data=IMPLICIT_PARAMS)
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    claims = validate_claims(params["id_token"], params)
+    assert claims["acr"] == "urn:mace:incommon:iap:silver"
+    assert claims["amr"] == ["pwd", "otp"]
+
+
+def test_no_acr_amr_claims(test_client):
+    """Without acr and amr in the authorization session, the ID token has
+    none."""
+    rv = test_client.post("/oauth/authorize", data=IMPLICIT_PARAMS)
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    claims = validate_claims(params["id_token"], params)
+    assert "acr" not in claims
+    assert "amr" not in claims
+
+
+def test_acr_from_acr_values(test_client, monkeypatch):
+    """The session can choose the acr among the requested acr_values."""
+
+    def get_acr(self, request):
+        return request.payload.data["acr_values"].split()[-1]
+
+    monkeypatch.setattr(AuthorizationSession, "get_acr", get_acr, raising=False)
+    data = {**IMPLICIT_PARAMS, "acr_values": "gold silver"}
+    rv = test_client.post("/oauth/authorize", data=data)
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    claims = validate_claims(params["id_token"], params)
+    assert claims["acr"] == "silver"
+
+
+def test_unmet_authentication_requirements(test_client, monkeypatch):
+    """The session can refuse the request when it cannot meet the acr_values,
+    and the error is redirected to the client."""
+
+    def get_acr(self, request):
+        raise UnmetAuthenticationRequirementsError()
+
+    monkeypatch.setattr(AuthorizationSession, "get_acr", get_acr, raising=False)
+    data = {**IMPLICIT_PARAMS, "acr_values": "gold"}
+    rv = test_client.post("/oauth/authorize", data=data)
+    assert rv.location.startswith("https://client.test/callback#")
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "unmet_authentication_requirements"
+    assert params["state"] == "bar"
+
+
+def test_claims_parameter(test_client, server, monkeypatch):
+    """The ID token contains the claims that the id_token member of the
+    claims parameter requests."""
+    grant_cls = server._authorization_grants[0][0]
+    monkeypatch.setattr(
+        grant_cls,
+        "generate_user_info",
+        lambda self, user, scope, claims: user.generate_user_info().filter(
+            scope, claims
+        ),
+    )
+    server.register_extension(ClaimsParameter())
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token",
+            "client_id": "client-id",
+            "scope": "openid",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test/callback",
+            "claims": json.dumps({"id_token": {"email": None}}),
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    claims = validate_claims(params["id_token"], params)
+    assert claims["email"] == "janedoe@example.com"
+    assert "name" not in claims
+
+
+def test_invalid_claims_parameter(test_client, server):
+    """An invalid claims parameter is an invalid_request error, redirected in
+    the fragment."""
+    server.register_extension(ClaimsParameter())
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token",
+            "client_id": "client-id",
+            "scope": "openid",
+            "state": "bar",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test/callback",
+            "claims": "not json",
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "invalid_request"
+    assert params["state"] == "bar"
+
+
+def test_essential_acr_unmet(test_client, server, monkeypatch):
+    """An essential acr that the authentication does not satisfy is refused
+    with access_denied, redirected in the fragment."""
+    monkeypatch.setattr(
+        AuthorizationSession, "get_acr", lambda self, request: "silver", raising=False
+    )
+    server.register_extension(ClaimsParameter())
+    claims_request = {"id_token": {"acr": {"essential": True, "values": ["gold"]}}}
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token",
+            "client_id": "client-id",
+            "scope": "openid",
+            "state": "bar",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test/callback",
+            "claims": json.dumps(claims_request),
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "access_denied"
+    assert params["state"] == "bar"
+
+
+def test_essential_acr_unmet_extension(app, test_client, server):
+    """With the UnmetAuthenticationRequirements extension, the error is
+    unmet_authentication_requirements, redirected in the fragment."""
+
+    class AcrAuthorizationSession(AuthorizationSession):
+        def get_acr(self, request):
+            return "silver"
+
+    app.config["AUTHORIZATION_SESSION"] = AcrAuthorizationSession
+    server.register_extension(ClaimsParameter())
+    server.register_extension(UnmetAuthenticationRequirements())
+    claims_request = {"id_token": {"acr": {"essential": True, "values": ["gold"]}}}
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token",
+            "client_id": "client-id",
+            "scope": "openid",
+            "state": "bar",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test/callback",
+            "claims": json.dumps(claims_request),
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params["error"] == "unmet_authentication_requirements"
+    assert params["state"] == "bar"
+
+
+@pytest.mark.parametrize(
+    ("sub", "error"),
+    [("1", None), ("2", "login_required"), (None, "invalid_request")],
+)
+def test_id_token_hint(test_client, sub, error):
+    """An id_token_hint of another user is refused with login_required, and
+    an invalid one with invalid_request, redirected in the fragment."""
+    id_token_hint = jwt.encode(
+        {"alg": "HS256"},
+        {"iss": "Authlib", "aud": "client-id", "sub": sub},
+        OctKey.import_key(HMAC_SECRET),
+    )
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token",
+            "client_id": "client-id",
+            "scope": "openid",
+            "state": "bar",
+            "nonce": "abc",
+            "redirect_uri": "https://client.test/callback",
+            "id_token_hint": id_token_hint,
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    assert params.get("error") == error
+    assert params["state"] == "bar"
+
+
+def test_user_info_does_not_replace_protocol_claims(test_client, monkeypatch):
+    """The claims of the user info do not replace the claims set by the
+    server."""
+    generate_user_info = User.generate_user_info
+
+    def forged_user_info(self, scopes=None):
+        info = generate_user_info(self, scopes)
+        info.update({"iss": "forged", "nonce": "forged", "at_hash": "forged"})
+        return info
+
+    monkeypatch.setattr(User, "generate_user_info", forged_user_info)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "id_token token",
+            "client_id": "client-id",
+            "scope": "openid profile",
+            "nonce": "n",
+            "redirect_uri": "https://client.test/callback",
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).fragment))
+    claims = validate_claims(params["id_token"], params)
+    assert claims["iss"] == "Authlib"
+    assert claims["nonce"] == "n"
+    assert claims["name"] == "foo"

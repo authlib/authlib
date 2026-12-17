@@ -1,4 +1,5 @@
 import time
+from base64 import urlsafe_b64encode
 from contextlib import nullcontext
 
 import pytest
@@ -18,14 +19,24 @@ from authlib.oauth2.rfc6749.grants import (
     AuthorizationCodeGrant as _AuthorizationCodeGrant,
 )
 from authlib.oauth2.rfc9470 import StepUpAuthentication
+from authlib.oidc.core import ClaimsParameter
 from authlib.oidc.core import CodeIDToken
 from authlib.oidc.core.grants import OpenIDCode as _OpenIDCode
+from authlib.oidc.core.grants import OpenIDToken
 from authlib.oidc.prompt_create import PromptValues
+from authlib.oidc.unmet_authentication_requirements import (
+    UnmetAuthenticationRequirements,
+)
+from authlib.oidc.unmet_authentication_requirements import (
+    UnmetAuthenticationRequirementsError,
+)
 from tests.util import HMAC_SECRET
 from tests.util import read_file_path
 
+from .models import AuthorizationCode
 from .models import AuthorizationSession
 from .models import CodeGrantMixin
+from .models import User
 from .models import exists_nonce
 from .models import save_authorization_code
 from .oauth2_server import SupportedPromptValues
@@ -90,7 +101,7 @@ class OpenIDCode(_OpenIDCode):
     def exists_nonce(self, nonce, request):
         return exists_nonce(nonce, request)
 
-    def generate_user_info(self, user, scopes):
+    def generate_user_info(self, user, scopes, claims):
         return user.generate_user_info(scopes)
 
 
@@ -180,6 +191,18 @@ def exchange_code_for_id_token(test_client, extra=None):
     return jwt.decode(id_token, key=OctKey.import_key(HMAC_SECRET)).claims
 
 
+def test_client_sub(test_client, server, monkeypatch):
+    """The sub claim of the ID token comes from get_client_sub."""
+    monkeypatch.setattr(
+        OpenIDToken,
+        "get_client_sub",
+        lambda self, client, sub: f"{client.client_id}:{sub}",
+    )
+    register_oidc_code_grant(server)
+    claims = exchange_code_for_id_token(test_client)
+    assert claims["sub"] == "client-id:1"
+
+
 def test_auth_time_claim(test_client, server):
     """The auth_time claim of the ID token is the time of the user
     authentication, not the time the code was created."""
@@ -188,12 +211,93 @@ def test_auth_time_claim(test_client, server):
     assert claims["auth_time"] == 1000000000
 
 
+def test_default_aud_claim(test_client, server):
+    """Without aud from get_client_claims, the ID token aud is the client ID
+    as a single string, per OpenID Connect Core §2."""
+    register_oidc_code_grant(server)
+    claims = exchange_code_for_id_token(test_client)
+    assert claims["aud"] == "client-id"
+
+
+def test_user_info_does_not_replace_protocol_claims(test_client, server, monkeypatch):
+    """The claims of the user info do not replace the claims set by the
+    server."""
+    generate_user_info = User.generate_user_info
+
+    def forged_user_info(self, scopes=None):
+        info = generate_user_info(self, scopes)
+        info.update({"iss": "forged", "aud": "forged", "nonce": "forged"})
+        return info
+
+    monkeypatch.setattr(User, "generate_user_info", forged_user_info)
+    register_oidc_code_grant(server)
+    claims = exchange_code_for_id_token(test_client, {"nonce": "n"})
+    assert claims["iss"] == "Authlib"
+    assert claims["aud"] == "client-id"
+    assert claims["nonce"] == "n"
+    assert claims["name"] == "foo"
+
+
 def test_unknown_auth_time_claim(test_client, server, monkeypatch):
     """When the login time is unknown, the ID token has no auth_time."""
     unknown_auth_time(monkeypatch)
     register_oidc_code_grant(server)
     claims = exchange_code_for_id_token(test_client)
     assert "auth_time" not in claims
+
+
+def test_missing_redirect_uri_not_redirected(test_client, server):
+    """Per OpenID Connect Core §3.1.2.1, redirect_uri is required. The error
+    is not redirected to the default redirect URI of the client."""
+    register_oidc_code_grant(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "state": "bar",
+            "scope": "openid profile",
+            "user_id": "1",
+        },
+    )
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == "invalid_request"
+    assert "redirect_uri" in rv.json["error_description"]
+    assert rv.json["state"] == "bar"
+
+
+def test_missing_redirect_uri_invalid_client(test_client, server):
+    """An unknown client gets invalid_client, even without redirect_uri."""
+    register_oidc_code_grant(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "unknown",
+            "scope": "openid profile",
+            "user_id": "1",
+        },
+    )
+    assert rv.status_code == 400
+    assert rv.json["error"] == "invalid_client"
+
+
+def test_pure_code_flow_default_redirect_uri(test_client, server):
+    """Without the openid scope, the default redirect URI of the client is
+    used when redirect_uri is missing."""
+    register_oidc_code_grant(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "state": "bar",
+            "scope": "profile",
+            "user_id": "1",
+        },
+    )
+    assert rv.location.startswith("https://client.test?code=")
 
 
 def test_pure_code_flow(test_client, server):
@@ -230,6 +334,48 @@ def test_pure_code_flow(test_client, server):
     resp = json.loads(rv.data)
     assert "access_token" in resp
     assert "id_token" not in resp
+    assert "openid" not in resp.get("scope", "").split()
+
+
+@pytest.mark.parametrize(
+    ("scope", "allowed_scope"),
+    [
+        (None, "openid profile"),
+        ("profile", "openid profile"),
+        (None, "openid"),
+    ],
+)
+def test_default_openid_scope(
+    test_client, server, client, monkeypatch, scope, allowed_scope
+):
+    """A request without openid in its scope is not an OpenID request, even
+    when the client adds openid to its scope. It gets no ID token."""
+    monkeypatch.setattr(client, "get_allowed_scope", lambda scope: allowed_scope)
+    register_oidc_code_grant(server, require_nonce=True)
+    data = {
+        "response_type": "code",
+        "client_id": "client-id",
+        "redirect_uri": "https://client.test",
+        "user_id": "1",
+    }
+    if scope is not None:
+        data["scope"] = scope
+
+    rv = test_client.post("/oauth/authorize", data=data)
+    code = dict(url_decode(urlparse.urlparse(rv.location).query))["code"]
+    rv = test_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "redirect_uri": "https://client.test",
+            "code": code,
+        },
+        headers=create_basic_header("client-id", "client-secret"),
+    )
+    resp = json.loads(rv.data)
+    assert "access_token" in resp
+    assert "id_token" not in resp
+    assert "openid" not in resp.get("scope", "").split()
 
 
 def test_require_nonce(test_client, server):
@@ -248,6 +394,34 @@ def test_require_nonce(test_client, server):
     params = dict(url_decode(urlparse.urlparse(rv.location).query))
     assert params["error"] == "invalid_request"
     assert params["error_description"] == "Missing 'nonce' in request."
+
+
+@pytest.mark.parametrize(
+    "parameter,error",
+    [
+        ("request", "request_not_supported"),
+        ("request_uri", "request_uri_not_supported"),
+    ],
+)
+def test_request_object_not_supported(test_client, server, parameter, error):
+    """Without the RFC 9101 extension, the request and request_uri
+    parameters are rejected."""
+    register_oidc_code_grant(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "user_id": "1",
+            "state": "bar",
+            "scope": "openid profile",
+            "redirect_uri": "https://client.test",
+            parameter: "eyJhbGciOiJub25lIn0.e30.",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == error
+    assert params["state"] == "bar"
 
 
 def test_multiple_nonce(test_client, server):
@@ -1156,3 +1330,477 @@ def test_request_time_not_read_with_prompt_none_by_earlier_extension(
     rv = test_client.get("/oauth/authorize?" + url_encode(PROMPT_PARAMS + params))
     assert rv.data == b"ok"
     assert calls == []
+
+
+class AuthenticationContextCodeGrant(AuthorizationCodeGrant):
+    """Store the acr and amr of the request in the authorization code."""
+
+    def save_authorization_code(self, code, request):
+        item = save_authorization_code(code, request)
+        item.acr = request.acr
+        item.amr = " ".join(request.amr or [])
+        return item
+
+
+def test_acr_amr_claims(test_client, server, monkeypatch):
+    """The acr and amr of the authorization session reach
+    save_authorization_code, and the ID token."""
+    monkeypatch.setattr(
+        AuthorizationSession, "get_acr", lambda self, request: "gold", raising=False
+    )
+    monkeypatch.setattr(
+        AuthorizationSession, "get_amr", lambda self: ["hwk"], raising=False
+    )
+    register_oidc_code_grant(server, grant_cls=AuthenticationContextCodeGrant)
+    claims = exchange_code_for_id_token(test_client)
+    assert claims["acr"] == "gold"
+    assert claims["amr"] == ["hwk"]
+
+
+def test_unmet_authentication_requirements(test_client, server, monkeypatch):
+    """An error raised by get_acr is redirected to the client in the query."""
+
+    def get_acr(self, request):
+        raise UnmetAuthenticationRequirementsError()
+
+    monkeypatch.setattr(AuthorizationSession, "get_acr", get_acr, raising=False)
+    register_oidc_code_grant(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "scope": "openid profile",
+            "redirect_uri": "https://client.test",
+            "state": "bar",
+            "acr_values": "gold",
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == "unmet_authentication_requirements"
+    assert params["state"] == "bar"
+
+
+def test_acr_amr_without_openid_scope(test_client, server, monkeypatch):
+    """Without the openid scope, get_acr is not called."""
+
+    def get_acr(self, request):
+        raise UnmetAuthenticationRequirementsError()
+
+    monkeypatch.setattr(AuthorizationSession, "get_acr", get_acr, raising=False)
+    register_oidc_code_grant(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "scope": "profile",
+            "redirect_uri": "https://client.test",
+            "acr_values": "gold",
+            "user_id": "1",
+        },
+    )
+    assert "code" in dict(url_decode(urlparse.urlparse(rv.location).query))
+
+
+class ClaimsOpenIDCode(OpenIDCode):
+    def generate_user_info(self, user, scopes, claims):
+        return user.generate_user_info().filter(scopes, claims)
+
+
+def test_claims_parameter(test_client, server):
+    """The ID token contains the claims of the scope, and the claims that the
+    id_token member of the claims parameter requests."""
+    server.register_extension(ClaimsParameter())
+    register_oidc_code_grant(server, extension=ClaimsOpenIDCode)
+    claims_request = {"id_token": {"email": None}, "userinfo": {"locale": None}}
+    claims = exchange_code_for_id_token(
+        test_client, {"scope": "openid", "claims": json.dumps(claims_request)}
+    )
+    assert claims["sub"] == "1"
+    assert claims["email"] == "janedoe@example.com"
+    assert "locale" not in claims
+    assert "name" not in claims
+
+
+def test_claims_parameter_not_registered(test_client, server):
+    """Without the ClaimsParameter extension, the claims parameter is
+    ignored."""
+    register_oidc_code_grant(server, extension=ClaimsOpenIDCode)
+    claims = exchange_code_for_id_token(
+        test_client,
+        {"scope": "openid", "claims": json.dumps({"id_token": {"email": None}})},
+    )
+    assert "email" not in claims
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "not json",
+        "[]",
+        '{"id_token": null}',
+        '{"userinfo": []}',
+        "[" * 100000 + "]" * 100000,
+    ],
+)
+def test_invalid_claims_parameter(test_client, server, value):
+    """An invalid claims parameter is an invalid_request error, redirected to
+    the client."""
+    server.register_extension(ClaimsParameter())
+    register_oidc_code_grant(server, extension=ClaimsOpenIDCode)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "scope": "openid",
+            "redirect_uri": "https://client.test",
+            "state": "bar",
+            "claims": value,
+            "user_id": "1",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == "invalid_request"
+    assert params["state"] == "bar"
+
+
+def test_claims_parameter_unknown_members(test_client, server):
+    """The members that OIDC Core does not define are kept as they are."""
+    server.register_extension(ClaimsParameter())
+    register_oidc_code_grant(server, extension=ClaimsOpenIDCode)
+    claims_request = {
+        "id_token": {"verified_claims": {"claims": {"email": None}}},
+        "purpose": "test",
+    }
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "scope": "openid",
+            "redirect_uri": "https://client.test",
+            "claims": json.dumps(claims_request),
+            "user_id": "1",
+        },
+    )
+    code = dict(url_decode(urlparse.urlparse(rv.location).query))["code"]
+    authorization_code = AuthorizationCode.query.filter_by(code=code).one()
+    assert authorization_code.get_claims_request() == claims_request
+
+
+def test_claims_parameter_without_openid_scope(test_client, server):
+    """Without the openid scope, the claims parameter is ignored."""
+    server.register_extension(ClaimsParameter())
+    register_oidc_code_grant(server, extension=ClaimsOpenIDCode)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "scope": "profile",
+            "redirect_uri": "https://client.test",
+            "claims": "not json",
+            "user_id": "1",
+        },
+    )
+    code = dict(url_decode(urlparse.urlparse(rv.location).query))["code"]
+    authorization_code = AuthorizationCode.query.filter_by(code=code).one()
+    assert authorization_code.get_claims_request() is None
+
+
+def test_generate_user_info_without_claims(test_client, server):
+    """A generate_user_info method without a claims argument still works,
+    with a deprecation warning."""
+
+    class LegacyOpenIDCode(OpenIDCode):
+        def generate_user_info(self, user, scopes):
+            return user.generate_user_info(scopes)
+
+    server.register_extension(ClaimsParameter())
+    register_oidc_code_grant(server, extension=LegacyOpenIDCode)
+    with pytest.warns(AuthlibDeprecationWarning, match="'claims' argument"):
+        claims = exchange_code_for_id_token(
+            test_client,
+            {"scope": "openid", "claims": json.dumps({"id_token": {"email": None}})},
+        )
+
+    assert claims["sub"] == "1"
+
+
+def authorize_with_claims(test_client, claims_request):
+    """Send an authorization request with a claims parameter, and return the
+    parameters of the redirection."""
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "scope": "openid",
+            "redirect_uri": "https://client.test",
+            "state": "bar",
+            "claims": json.dumps(claims_request),
+            "user_id": "1",
+        },
+    )
+    return dict(url_decode(urlparse.urlparse(rv.location).query))
+
+
+@pytest.mark.parametrize(
+    "acr_request",
+    [
+        {"essential": True, "values": ["gold", "platinum"]},
+        {"essential": True, "value": "gold"},
+    ],
+)
+def test_essential_acr_unmet(test_client, server, monkeypatch, acr_request):
+    """An essential acr that the authentication does not satisfy is refused
+    with access_denied, redirected to the client."""
+    monkeypatch.setattr(
+        AuthorizationSession, "get_acr", lambda self, request: "silver", raising=False
+    )
+    server.register_extension(ClaimsParameter())
+    register_oidc_code_grant(server)
+    params = authorize_with_claims(test_client, {"id_token": {"acr": acr_request}})
+    assert params["error"] == "access_denied"
+    assert params["state"] == "bar"
+
+
+@pytest.mark.parametrize(
+    "acr_request",
+    [
+        {"essential": True, "values": ["gold", "platinum"]},
+        {"values": ["platinum"]},
+        {"essential": True},
+    ],
+)
+def test_essential_acr_met_or_voluntary(test_client, server, monkeypatch, acr_request):
+    """A satisfied essential acr, a voluntary acr or an essential acr without
+    values does not refuse the request."""
+    monkeypatch.setattr(
+        AuthorizationSession, "get_acr", lambda self, request: "gold", raising=False
+    )
+    server.register_extension(ClaimsParameter())
+    register_oidc_code_grant(server)
+    params = authorize_with_claims(test_client, {"id_token": {"acr": acr_request}})
+    assert "code" in params
+
+
+@pytest.mark.parametrize(
+    ("acr", "error"),
+    [("silver", "unmet_authentication_requirements"), ("gold", None)],
+)
+def test_essential_acr_unmet_extension(app, test_client, server, acr, error):
+    """With the UnmetAuthenticationRequirements extension, an essential acr
+    that is not met is refused with unmet_authentication_requirements."""
+
+    class AcrAuthorizationSession(AuthorizationSession):
+        def get_acr(self, request):
+            return acr
+
+    app.config["AUTHORIZATION_SESSION"] = AcrAuthorizationSession
+    server.register_extension(ClaimsParameter())
+    server.register_extension(UnmetAuthenticationRequirements())
+    register_oidc_code_grant(server)
+    claims_request = {"id_token": {"acr": {"essential": True, "values": ["gold"]}}}
+    params = authorize_with_claims(test_client, claims_request)
+    assert params.get("error") == error
+    assert params["state"] == "bar"
+
+
+def test_unmet_extension_without_claims_parameter(app, test_client, server):
+    """Without the claims parameter, the extension does not refuse the
+    requested acr_values."""
+
+    class AcrAuthorizationSession(AuthorizationSession):
+        def get_acr(self, request):
+            return "silver"
+
+    app.config["AUTHORIZATION_SESSION"] = AcrAuthorizationSession
+    server.register_extension(UnmetAuthenticationRequirements())
+    register_oidc_code_grant(server)
+    claims = exchange_code_for_id_token(test_client, {"acr_values": "gold"})
+    assert claims["sub"] == "1"
+
+
+def test_unmet_extension_with_plain_acr_mixin(app, test_client, server):
+    """A get_acr inherited from a plain class is checked too."""
+
+    class AcrMixin:
+        def get_acr(self, request):
+            return "silver"
+
+    class AcrAuthorizationSession(AcrMixin, AuthorizationSession):
+        pass
+
+    app.config["AUTHORIZATION_SESSION"] = AcrAuthorizationSession
+    server.register_extension(ClaimsParameter())
+    server.register_extension(UnmetAuthenticationRequirements())
+    register_oidc_code_grant(server)
+    claims_request = {"id_token": {"acr": {"essential": True, "values": ["gold"]}}}
+    params = authorize_with_claims(test_client, claims_request)
+    assert params["error"] == "unmet_authentication_requirements"
+
+
+def create_id_token_hint(sub="1", key=None, **claims):
+    """Return an ID token for the client, to send as id_token_hint."""
+    key = key or OctKey.import_key(HMAC_SECRET)
+    claims = {"iss": "Authlib", "aud": "client-id", "sub": sub, **claims}
+    return jwt.encode({"alg": "HS256"}, claims, key)
+
+
+def create_unsigned_jwt(payload):
+    """Return an unsigned JWT with the given payload."""
+    parts = ({"alg": "none"}, payload)
+    encoded = [urlsafe_b64encode(json.dumps(part).encode()) for part in parts]
+    return ".".join(part.decode().rstrip("=") for part in encoded) + "."
+
+
+def authorize_with_hint(test_client, id_token_hint, method="post", **params):
+    """Send an authorization request with an id_token_hint."""
+    data = {
+        "response_type": "code",
+        "client_id": "client-id",
+        "scope": "openid",
+        "redirect_uri": "https://client.test",
+        "state": "bar",
+        "id_token_hint": id_token_hint,
+        "user_id": "1",
+        **params,
+    }
+    if method == "get":
+        return test_client.get("/oauth/authorize?" + url_encode(data.items()))
+
+    return test_client.post("/oauth/authorize", data=data)
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [{}, {"exp": int(time.time()) - 3600}, {"sub": 1}],
+    ids=["valid", "expired", "integer-sub"],
+)
+def test_id_token_hint_of_the_user(test_client, server, claims):
+    """An id_token_hint of the user, even expired, does not change the
+    request."""
+    register_oidc_code_grant(server)
+    id_token_hint = create_id_token_hint(**claims)
+    rv = authorize_with_hint(test_client, id_token_hint, method="get")
+    assert rv.data == b"ok"
+
+    rv = authorize_with_hint(test_client, id_token_hint)
+    assert "code=" in rv.location
+
+
+def test_id_token_hint_of_another_user(test_client, server):
+    """An id_token_hint of another user asks for a login, and the request is
+    refused with login_required if the user does not change."""
+    register_oidc_code_grant(server)
+    id_token_hint = create_id_token_hint(sub="2")
+    rv = authorize_with_hint(test_client, id_token_hint, method="get")
+    assert rv.data == b"login"
+
+    rv = authorize_with_hint(test_client, id_token_hint)
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == "login_required"
+    assert params["state"] == "bar"
+
+
+def test_id_token_hint_after_login_of_another_user(test_client, server, request_time):
+    """When another user logged in after the request started, the request is
+    refused with login_required instead of asking for a login again."""
+    register_oidc_code_grant(server)
+    id_token_hint = create_id_token_hint(sub="2")
+    rv = authorize_with_hint(
+        test_client, id_token_hint, method="get", auth_time=int(time.time()) - 60
+    )
+    assert rv.data == b"login"
+
+    rv = authorize_with_hint(
+        test_client, id_token_hint, method="get", auth_time=int(time.time())
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == "login_required"
+    assert params["state"] == "bar"
+
+
+def test_id_token_hint_of_another_user_with_prompt_none(test_client, server):
+    """With prompt=none, an id_token_hint of another user gives
+    login_required."""
+    register_oidc_code_grant(server)
+    id_token_hint = create_id_token_hint(sub="2")
+    rv = authorize_with_hint(test_client, id_token_hint, method="get", prompt="none")
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == "login_required"
+
+
+@pytest.mark.parametrize("hint", ["not-a-jwt", "other-key", "no-sub"])
+def test_invalid_id_token_hint(test_client, server, hint):
+    """An id_token_hint that is not an ID token of the server is refused with
+    invalid_request, redirected to the client."""
+    register_oidc_code_grant(server)
+    id_token_hint = {
+        "not-a-jwt": "not-a-jwt",
+        "other-key": create_id_token_hint(key=OctKey.generate_key(256)),
+        "no-sub": create_id_token_hint(sub=None),
+    }[hint]
+    rv = authorize_with_hint(test_client, id_token_hint)
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == "invalid_request"
+    assert params["state"] == "bar"
+
+
+def test_id_token_hint_with_unsigned_id_tokens(test_client, server, client, db):
+    """When the ID tokens of the client are not signed, the sub of the
+    id_token_hint is read without a signature check."""
+    client.set_client_metadata(
+        {**client.client_metadata, "id_token_signed_response_alg": "none"}
+    )
+    db.session.commit()
+    register_oidc_code_grant(server)
+    claims = {"iss": "Authlib", "aud": "client-id", "sub": "1"}
+    rv = authorize_with_hint(test_client, create_unsigned_jwt(claims))
+    assert "code=" in rv.location
+
+    rv = authorize_with_hint(test_client, create_id_token_hint(sub="2"))
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == "login_required"
+
+    for id_token_hint in ("not-a-jwt", create_unsigned_jwt(["1"])):
+        rv = authorize_with_hint(test_client, id_token_hint)
+        params = dict(url_decode(urlparse.urlparse(rv.location).query))
+        assert params["error"] == "invalid_request"
+
+
+def test_id_token_hint_without_openid_scope(test_client, server):
+    """Without the openid scope, the id_token_hint is ignored."""
+    register_oidc_code_grant(server)
+    rv = authorize_with_hint(test_client, "not-a-jwt", scope="profile")
+    assert "code=" in rv.location
+
+
+@pytest.mark.parametrize(("sub", "error"), [("1", None), ("2", "login_required")])
+def test_claims_parameter_sub(test_client, server, sub, error):
+    """A sub requested with the claims parameter must be the sub of the
+    user."""
+    server.register_extension(ClaimsParameter())
+    register_oidc_code_grant(server)
+    params = authorize_with_claims(test_client, {"id_token": {"sub": {"value": sub}}})
+    assert params.get("error") == error
+    assert params["state"] == "bar"
+
+
+def test_claims_parameter_sub_and_id_token_hint(test_client, server):
+    """The sub of the claims parameter and of the id_token_hint must both be
+    the sub of the user."""
+    server.register_extension(ClaimsParameter())
+    register_oidc_code_grant(server)
+    claims_request = {"id_token": {"sub": {"value": "1"}}}
+    rv = authorize_with_hint(
+        test_client,
+        create_id_token_hint(sub="2"),
+        claims=json.dumps(claims_request),
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == "login_required"

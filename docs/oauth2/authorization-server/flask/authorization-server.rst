@@ -166,10 +166,14 @@ OAUTH2_ERROR_URIS                  A list of tuple for (``error``, ``error_uri``
 
     .. code-block:: python
 
-        def gen_access_token(client, grant_type, user, scope):
+        def gen_access_token(client, grant_type, user, scope, expires_in, request):
             return create_some_random_string()
 
-    ``OAUTH2_REFRESH_TOKEN_GENERATOR`` accepts the same parameters.
+    ``expires_in`` is the lifetime of the token, in seconds. A self-contained
+    token, such as a signed one, can use it to set its expiration time.
+    ``request`` is the current request.
+    ``OAUTH2_REFRESH_TOKEN_GENERATOR`` accepts the same parameters, except
+    ``expires_in``.
 
 Now define an endpoint for authorization. This endpoint is used by
 ``authorization_code`` and ``implicit`` grants. ``current_user`` comes from
@@ -214,6 +218,14 @@ the login system of your application:
 
         # denied by resource owner
         return server.create_authorization_response(grant=grant, grant_user=None)
+
+.. warning::
+
+    Protect the consent form against CSRF, per :rfc:`6749#section-10.12`.
+    Otherwise, another website can approve a request in the name of the user,
+    with any scope allowed for the client. Flask has no built-in protection. You
+    can use the ``CSRFProtect`` extension of Flask-WTF. Exempt the token endpoint
+    and the other endpoints that clients call directly.
 
 This is a simple demo, the real case should be more complex. There is a little
 more complex demo in https://github.com/authlib/example-oauth2-server.

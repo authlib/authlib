@@ -37,6 +37,9 @@ class JsonWebSignature:
 
     MAX_CONTENT_LENGTH: int = 256000
 
+    #: Maximum number of signatures in a JWS JSON Serialization
+    MAX_SIGNATURES: int = 16
+
     #: Defined available JWS algorithms in the registry
     ALGORITHMS_REGISTRY = {}
 
@@ -176,8 +179,12 @@ class JsonWebSignature:
         :param decode: a function to decode payload data
         :return: JWSObject
         :raise: BadSignatureError
+        :raise ExceededSizeError: if there are more than :attr:`MAX_SIGNATURES`
+            signatures
         """
         obj = ensure_dict(obj, "JWS")
+        if len(obj.get("signatures") or []) > self.MAX_SIGNATURES:
+            raise ExceededSizeError(description="Too many signatures.")
 
         payload_segment = obj.get("payload")
         if payload_segment is None:
@@ -246,6 +253,8 @@ class JsonWebSignature:
         :param decode: a function to decode payload data
         :return: dict
         :raise: BadSignatureError
+        :raise ExceededSizeError: if a JSON Serialization has more than
+            :attr:`MAX_SIGNATURES` signatures
 
         If key is not provided, it will still deserialize the serialization
         without verification.

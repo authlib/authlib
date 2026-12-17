@@ -68,6 +68,19 @@ list or is returned by ``get_request_object_signing_algorithms()``. Unsigned
 request objects remain supported when signatures are optional and the algorithm
 configuration permits ``none``.
 
+The keys from ``resolve_client_public_key()`` verify request objects signed with
+an asymmetric algorithm. Per OpenID Connect Core §10.1, request objects signed
+with ``HS256``, ``HS384`` or ``HS512`` use the client secret instead. Implement
+``resolve_client_secret()`` to accept them::
+
+    class JWTAuthenticationRequest(rfc9101.JWTAuthenticationRequest):
+        def resolve_client_secret(self, client):
+            return client.client_secret
+
+The server must be able to read the secret, so it cannot be stored as a hash.
+Return ``None`` when the secret has expired. Without this method, request
+objects signed with an HMAC algorithm are rejected.
+
 Retrieving request objects
 --------------------------
 
@@ -106,6 +119,26 @@ deadline and response size limit, and require the response media type
 below includes an example of HTTP response limits. These safeguards apply even
 to registered URIs, whose DNS records can change. JWT signature validation occurs
 after retrieval and cannot prevent SSRF from the retrieval itself.
+
+.. _jar-consent-retention:
+
+Request objects during consent
+------------------------------
+
+The authorization view usually calls ``get_consent_grant`` twice: once to show
+the consent page, and once to handle the answer of the user. With
+``request_uri``, each call fetches the request object again. The client can
+return a different document the second time, for instance with a wider scope.
+Both documents have a valid signature, but the user only approved the first
+one.
+
+Per OpenID Connect Core §6.2, servers may cache the request object. Keep the
+first request object, for instance in the session of the user, and return it
+from ``get_request_object`` when the same ``request_uri`` comes back. Remove
+it when the authorization ends. If it has expired, start a new authorization
+instead of fetching the document again.
+
+Authlib does not keep request objects yet, see :issue:`971`.
 
 API Reference
 -------------

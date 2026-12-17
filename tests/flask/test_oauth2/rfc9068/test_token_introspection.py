@@ -5,6 +5,7 @@ from flask import json
 from joserfc import jwt
 from joserfc.jwk import KeySet
 
+from authlib.common.encoding import urlsafe_b64encode
 from authlib.common.security import generate_token
 from authlib.oauth2.rfc6749.grants import (
     AuthorizationCodeGrant as _AuthorizationCodeGrant,
@@ -18,6 +19,7 @@ from ..models import User
 from ..models import db
 from ..models import save_authorization_code
 from ..oauth2_server import create_basic_header
+from ..oauth2_server import use_client_secret_jwt
 
 issuer = "https://provider.test/"
 resource_server = "resource-server-id"
@@ -241,16 +243,45 @@ def test_introspection_different_issuer(test_client, server, claims, client, jwk
     assert not resp["active"]
 
 
-def test_introspection_invalid_claim(test_client, claims, client, jwks):
-    claims["exp"] = "invalid"
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"exp": "invalid"},
+        {"auth_time": "invalid"},
+        {"client_id": None},
+        {"nbf": 4102444800},
+        {"scope": ["profile"]},
+        {"scope": 42},
+        {"scope": ""},
+    ],
+)
+def test_introspection_invalid_claim(test_client, claims, client, jwks, changes):
+    """Per RFC 7662 §2.3, an invalid token gets an inactive response."""
+    for key, value in changes.items():
+        if value is None:
+            del claims[key]
+        else:
+            claims[key] = value
+
     access_token = create_access_token(claims, jwks)
     headers = create_basic_header(client.client_id, client.client_secret)
     rv = test_client.post(
         "/oauth/introspect", data={"token": access_token}, headers=headers
     )
-    assert rv.status_code == 401
-    resp = json.loads(rv.data)
-    assert resp["error"] == "invalid_token"
+    assert rv.status_code == 200
+    assert rv.json == {"active": False}
+
+
+def test_introspection_without_scope(test_client, claims, client, jwks):
+    del claims["scope"]
+    access_token = create_access_token(claims, jwks)
+    headers = create_basic_header(client.client_id, client.client_secret)
+    rv = test_client.post(
+        "/oauth/introspect", data={"token": access_token}, headers=headers
+    )
+    assert rv.status_code == 200
+    assert rv.json["active"]
+    assert "scope" not in rv.json
 
 
 def test_introspection_unknown_hint(test_client, client, access_token):
@@ -303,3 +334,58 @@ def test_introspection_other_jwt_skipped(
     assert rv.status_code == 200
     resp = json.loads(rv.data)
     assert not resp["active"]
+
+
+def test_client_authenticated_once(test_client, server, client, introspection_endpoint):
+    """The client is authenticated once when the token goes to the next
+    endpoint, so the jti of its assertion is checked once."""
+
+    class MyIntrospectionEndpoint(IntrospectionEndpoint):
+        CLIENT_AUTH_METHODS = ["client_secret_jwt"]
+
+        def query_token(self, token, token_type_hint):
+            return None
+
+    server.register_endpoint(MyIntrospectionEndpoint)
+    introspection_endpoint.CLIENT_AUTH_METHODS = ["client_secret_jwt"]
+    jtis, data = use_client_secret_jwt(
+        server, client, "https://provider.test/oauth/introspect"
+    )
+    rv = test_client.post("/oauth/introspect", data={"token": "opaque-token", **data})
+    assert rv.status_code == 200
+    assert not rv.json["active"]
+    assert len(jtis) == 1
+
+
+def test_jwt_client_authenticated_once(
+    test_client, server, client, introspection_endpoint, access_token
+):
+    introspection_endpoint.CLIENT_AUTH_METHODS = ["client_secret_jwt"]
+    jtis, data = use_client_secret_jwt(
+        server, client, "https://provider.test/oauth/introspect"
+    )
+    rv = test_client.post("/oauth/introspect", data={"token": access_token, **data})
+    assert rv.status_code == 200
+    assert rv.json["active"]
+    assert len(jtis) == 1
+
+
+@pytest.mark.parametrize(
+    "header",
+    [b'{"alg":"RS256","typ":1}', b'{"alg":"RS256","typ":["at+jwt"]}', b'"alg"'],
+)
+def test_invalid_header_skipped(test_client, server, client, header):
+    """A token with an invalid header is passed to the next endpoint."""
+
+    class MyIntrospectionEndpoint(IntrospectionEndpoint):
+        def query_token(self, token, token_type_hint):
+            return None
+
+    server.register_endpoint(MyIntrospectionEndpoint)
+    token = b".".join([urlsafe_b64encode(header), urlsafe_b64encode(b"{}"), b"sig"])
+    headers = create_basic_header(client.client_id, client.client_secret)
+    rv = test_client.post(
+        "/oauth/introspect", data={"token": token.decode()}, headers=headers
+    )
+    assert rv.status_code == 200
+    assert not rv.json["active"]

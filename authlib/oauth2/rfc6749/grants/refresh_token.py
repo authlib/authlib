@@ -170,9 +170,19 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
         this method in subclass::
 
             def revoke_old_credential(self, refresh_token):
-                credential.revoked = True
-                credential.save()
+                revoked = Token.filter(id=refresh_token.id, revoked=False).update(
+                    revoked=True
+                )
+                if not revoked:
+                    raise InvalidGrantError()
+
+        Two requests can use the same refresh token at the same time. Revoke it
+        in one atomic operation, and raise
+        :class:`~authlib.oauth2.rfc6749.InvalidGrantError` if it was already
+        revoked. Otherwise, both requests get a new refresh token.
 
         :param refresh_token: Token object
+        :raises InvalidGrantError: if another request already used the refresh
+            token
         """
         raise NotImplementedError()

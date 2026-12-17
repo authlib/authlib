@@ -88,9 +88,8 @@ class ResourceProtector(_ResourceProtector):
         return self._exists_nonce(nonce, timestamp, client_id, token)
 
     def acquire_credential(self):
-        req = self.validate_request(
-            _req.method, _req.url, _req.form.to_dict(flat=True), _req.headers
-        )
+        body = list(_req.form.items(multi=True))
+        req = self.validate_request(_req.method, _req.url, body, _req.headers)
         g.authlib_server_oauth1_credential = req.credential
         return req.credential
 

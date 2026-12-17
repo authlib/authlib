@@ -97,6 +97,13 @@ class OAuth2Client:
     :param leeway: Time window in seconds before the actual expiration of the
         authentication token, that the token is considered expired and will
         be refreshed.
+    :param access_token_params: Extra parameters for ``fetch_token``, such as
+        ``audience``. They are also sent when a new token is fetched
+        automatically, but not when a token is refreshed with a refresh token.
+        The keyword arguments of ``fetch_token`` take precedence.
+    :param encode_client_credentials: Encode the client ID and secret before
+        they are sent with ``client_secret_basic``, as RFC 6749 §2.3.1
+        requires. Set it to ``False`` for a server that does not decode them.
     """
 
     client_auth_class = ClientAuth
@@ -121,6 +128,8 @@ class OAuth2Client:
         token_placement="header",
         update_token=None,
         leeway=60,
+        access_token_params=None,
+        encode_client_credentials=True,
         **metadata,
     ):
         self.session = session
@@ -143,10 +152,12 @@ class OAuth2Client:
                 revocation_endpoint_auth_method = "none"
 
         self.revocation_endpoint_auth_method = revocation_endpoint_auth_method
+        self.encode_client_credentials = encode_client_credentials
 
         self.scope = scope
         self.redirect_uri = redirect_uri
         self.code_challenge_method = code_challenge_method
+        self.access_token_params = dict(access_token_params or {})
 
         self.token_auth = self.token_auth_class(token, token_placement, self)
         self.update_token = update_token
@@ -183,11 +194,13 @@ class OAuth2Client:
     def client_auth(self, auth_method):
         if isinstance(auth_method, str) and auth_method in self._auth_methods:
             auth_method = self._auth_methods[auth_method]
-        return self.client_auth_class(
+        auth = self.client_auth_class(
             client_id=self.client_id,
             client_secret=self.client_secret,
             auth_method=auth_method,
         )
+        auth.encode_client_credentials = self.encode_client_credentials
+        return auth
 
     @property
     def redirect_uri(self):
@@ -281,6 +294,9 @@ class OAuth2Client:
         :return: A :class:`OAuth2Token` object (a dict too).
         """
         state = state or self.state
+        kwargs = {**self.access_token_params, **kwargs}
+        default_grant_type = kwargs.pop("grant_type", None)
+        grant_type = grant_type or default_grant_type
         # implicit  grant_type
         authorization_response = to_unicode(kwargs.pop("authorization_response", None))
         if "redirect_uri" in kwargs:
@@ -291,7 +307,7 @@ class OAuth2Client:
 
         session_kwargs = self._extract_session_request_params(kwargs)
 
-        if authorization_response and "code=" in authorization_response:
+        if authorization_response:
             grant_type = "authorization_code"
             params = parse_authorization_code_response(
                 authorization_response,
@@ -318,6 +334,10 @@ class OAuth2Client:
 
         if url is None:
             url = self.metadata.get("token_endpoint")
+        elif grant_type == "client_credentials" and not self.metadata.get(
+            "token_endpoint"
+        ):
+            self.metadata["token_endpoint"] = to_unicode(url)
 
         return self._fetch_token(
             to_unicode(url),
@@ -335,7 +355,7 @@ class OAuth2Client:
                 error=token["error"], description=token.get("error_description")
             )
         self.token = token
-        return token
+        return self.token
 
     def fetch_device_authorization(
         self, url=None, scope=None, body="", auth=None, headers=None, **kwargs
