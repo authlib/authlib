@@ -153,6 +153,27 @@ calls ``revoke_authorization_code_tokens``, as for any reused code. A lock taken
 in ``query_authorization_code`` is not enough if ``save_token`` commits the
 transaction, because the commit releases the lock.
 
+Refresh Tokens
+~~~~~~~~~~~~~~
+
+By default, the grant issues a refresh token to a client that may use the
+``refresh_token`` grant type. The server also needs
+``OAUTH2_REFRESH_TOKEN_GENERATOR``. To decide for each code, re-implement
+:meth:`~AuthorizationCodeGrant.should_issue_refresh_token`. For instance, to
+issue a refresh token only for an ``offline`` scope:
+
+.. code-block:: python
+
+    from authlib.oauth2.rfc6749.util import scope_to_list
+
+    class AuthorizationCodeGrant(grants.AuthorizationCodeGrant):
+        # ... the methods of the previous example
+
+        def should_issue_refresh_token(self, client, authorization_code):
+            if not client.check_grant_type("refresh_token"):
+                return False
+            return "offline" in scope_to_list(authorization_code.get_scope())
+
 Implicit Grant
 --------------
 
