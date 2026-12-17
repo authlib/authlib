@@ -4,6 +4,7 @@ from joserfc import jwt
 
 from authlib._joserfc_helpers import import_any_key
 from authlib.deprecate import deprecate
+from authlib.oauth2.rfc6750 import BearerTokenGenerator
 
 
 class JWTBearerTokenGenerator:
@@ -46,9 +47,8 @@ class JWTBearerTokenGenerator:
 
     @staticmethod
     def get_allowed_scope(client, scope):
-        if scope:
-            scope = client.get_allowed_scope(scope)
-        return scope
+        """Remove the scopes that the client may not use."""
+        return BearerTokenGenerator.get_allowed_scope(client, scope)
 
     @staticmethod
     def get_sub_value(user):
@@ -85,6 +85,7 @@ class JWTBearerTokenGenerator:
         :param scope: current requested scope.
         :return: Token dict
         """
+        scope = self.get_allowed_scope(client, scope)
         if expires_in is None:
             expires_in = self.DEFAULT_EXPIRES_IN
 

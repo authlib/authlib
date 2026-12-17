@@ -2,6 +2,7 @@ import pytest
 
 from authlib.deprecate import AuthlibDeprecationWarning
 from authlib.oauth2.rfc6749 import InvalidRequestError
+from authlib.oauth2.rfc6749 import InvalidScopeError
 from authlib.oauth2.rfc6749 import JsonRequest
 from authlib.oauth2.rfc6749 import MissingAuthorizationError
 from authlib.oauth2.rfc6749 import OAuth2Request
@@ -328,9 +329,8 @@ def test_no_access_token_generator():
     assert generator.access_token_generator is None
 
 
-def test_generator_does_not_resolve_scope():
-    """BearerTokenGenerator uses the already-resolved scope without calling
-    client.get_allowed_scope()."""
+def test_generator_keeps_empty_scope():
+    """An empty scope is not given the default scope of the client."""
 
     class StrictClient:
         def get_allowed_scope(self, scope):
@@ -347,12 +347,51 @@ def test_generator_does_not_resolve_scope():
     assert received == [""]
     assert "scope" not in token
 
-    token = generator.generate("authorization_code", StrictClient(), scope="profile")
-    assert received == ["", "profile"]
+
+def test_generator_filters_scope():
+    """The scopes that the client may not use are removed from the token."""
+
+    class FilterClient:
+        def get_allowed_scope(self, scope):
+            return " ".join(s for s in scope.split() if s == "profile")
+
+    generator = BearerTokenGenerator(lambda **kwargs: "token")
+    token = generator.generate(
+        "client_credentials", FilterClient(), scope="profile admin"
+    )
     assert token["scope"] == "profile"
 
 
-def test_get_allowed_scope_deprecated():
-    """BearerTokenGenerator.get_allowed_scope is deprecated."""
-    with pytest.warns(AuthlibDeprecationWarning, match="get_allowed_scope"):
-        assert BearerTokenGenerator.get_allowed_scope(ScopeClient(), "read") == "read"
+def test_generator_does_not_add_scope():
+    """A scope that the client adds is not added to the token."""
+
+    class AddingClient:
+        def get_allowed_scope(self, scope):
+            return "openid " + scope
+
+    generator = BearerTokenGenerator(lambda **kwargs: "token")
+    token = generator.generate("authorization_code", AddingClient(), scope="profile")
+    assert token["scope"] == "profile"
+
+
+def test_generator_keeps_blank_scope():
+    """A scope with only spaces is not given the default scope of the client."""
+
+    class StrictClient:
+        def get_allowed_scope(self, scope):
+            raise AssertionError("get_allowed_scope should not be called")
+
+    generator = BearerTokenGenerator(lambda **kwargs: "token")
+    generator.generate("refresh_token", StrictClient(), scope="   ")
+
+
+def test_generator_rejects_scope():
+    """The token is refused when the client gives no allowed scope."""
+
+    class RejectClient:
+        def get_allowed_scope(self, scope):
+            return None
+
+    generator = BearerTokenGenerator(lambda **kwargs: "token")
+    with pytest.raises(InvalidScopeError):
+        generator.generate("client_credentials", RejectClient(), scope="admin")

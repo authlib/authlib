@@ -276,8 +276,9 @@ def test_id_token_extension(test_client, server):
     assert "id_token" in resp
 
 
-def test_scope_resolved_once(test_client, server, client, monkeypatch):
-    """Password grant resolves scope once via get_allowed_scope()."""
+def test_default_scope_given_once(test_client, server, client, monkeypatch):
+    """The password grant gives the default scope. An empty scope is not
+    given the default scope again by the token generator."""
     register_password_grant(server)
     calls = []
 
@@ -298,7 +299,7 @@ def test_scope_resolved_once(test_client, server, client, monkeypatch):
     )
     resp = json.loads(rv.data)
     assert resp["scope"] == "openid profile"
-    assert calls == [None]
+    assert calls == [None, "openid profile"]
 
     # Disallowed scope resolves once to "" and is not expanded back to default
     calls.clear()

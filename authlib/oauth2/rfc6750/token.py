@@ -1,8 +1,9 @@
 from authlib.deprecate import call_with_accepted_arguments
-from authlib.deprecate import deprecate
 from authlib.deprecate import deprecate_missing_arguments
 
 from ..rfc6749.errors import InvalidScopeError
+from ..rfc6749.util import list_to_scope
+from ..rfc6749.util import scope_to_list
 
 
 class BearerTokenGenerator:
@@ -76,26 +77,28 @@ class BearerTokenGenerator:
 
     @staticmethod
     def get_allowed_scope(client, scope):
-        """Get the allowed scope for token generation.
+        """Remove the scopes that the client may not use.
 
-        .. deprecated:: 1.10
-            Grants resolve the scope with ``client.get_allowed_scope()``
-            before calling the token generator.
+        The scopes that ``client.get_allowed_scope()`` does not return are
+        removed. No scope is added. The grant gives the default scope of a
+        request without scope, per :rfc:`6749#section-3.3`. An empty scope is
+        returned as is.
 
         :param client: the client making the request
-        :param scope: the requested scope (may be None if omitted)
+        :param scope: the scope resolved by the grant
         :return: the allowed scope string
         :raises InvalidScopeError: if client.get_allowed_scope returns None
         """
-        deprecate(
-            "'BearerTokenGenerator.get_allowed_scope' is deprecated. "
-            "Grants resolve the scope before calling the token generator.",
-            version="1.11",
-        )
-        scope = client.get_allowed_scope(scope)
-        if scope is None:
+        scopes = scope_to_list(scope)
+        if not scopes:
+            return scope
+
+        allowed = client.get_allowed_scope(scope)
+        if allowed is None:
             raise InvalidScopeError()
-        return scope
+
+        allowed = scope_to_list(allowed)
+        return list_to_scope([s for s in scopes if s in allowed])
 
     def generate(
         self,
@@ -118,6 +121,7 @@ class BearerTokenGenerator:
         :param request: the current request.
         :return: Token dict
         """
+        scope = self.get_allowed_scope(client, scope)
         if expires_in is None:
             expires_in = self._get_expires_in(client, grant_type)
 

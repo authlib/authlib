@@ -1,16 +1,15 @@
 Fixed
 ~~~~~
 
-- Resolve the requested scope once via ``client.get_allowed_scope()`` in each
-  grant (and in ``DeviceAuthorizationEndpoint``) instead of resolving it again
-  in ``BearerTokenGenerator`` and ``JWTBearerTokenGenerator``. Clients whose
-  ``get_allowed_scope()`` returns a default scope for an empty value no longer
-  expand an already-resolved empty scope back into the default scope at token
-  generation time. :issue:`1066`
+- The grants resolve the requested scope once, with
+  ``client.get_allowed_scope()``. The token generators only remove the scopes
+  that the client may not use. They no longer give the default scope to an
+  empty scope, for instance after a refresh, and no longer add back ``openid``
+  after OpenID Connect removed it. :issue:`1066`
 
-Deprecated
-~~~~~~~~~~
+Breaking changes
+~~~~~~~~~~~~~~~~
 
-- ``BearerTokenGenerator.get_allowed_scope()`` is deprecated and will be
-  removed in 1.11. Grants now resolve the scope before calling the token
-  generator.
+- Custom grants must resolve the scope with ``BaseGrant.resolve_scope()``. The
+  token generators no longer give a default scope or add the scopes that
+  ``client.get_allowed_scope()`` adds.

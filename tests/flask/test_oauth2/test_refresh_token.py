@@ -316,3 +316,19 @@ def test_refresh_empty_scope_not_re_resolved(test_client, client, token, monkeyp
     assert "access_token" in resp
     assert "scope" not in resp
     assert calls == []
+
+
+def test_refresh_drops_scope_removed_from_client(test_client, client, token, db):
+    """A scope that the client may no longer use is removed from the new token."""
+    token.scope = "profile email"
+    db.session.add(token)
+    db.session.commit()
+
+    headers = create_basic_header("client-id", "client-secret")
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "refresh_token": "r1"},
+        headers=headers,
+    )
+    resp = json.loads(rv.data)
+    assert resp["scope"] == "profile"
