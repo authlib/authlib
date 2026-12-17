@@ -110,9 +110,6 @@ We close these reports:
   that it is risky. The application made this choice. If the attacker sends the
   value, in a request, client metadata, provider metadata or a token, this rule
   does not apply.
-- A missing check on a token that a trusted provider signs, when the attacker
-  cannot get such a token from it. For instance, an ID token without ``aud``:
-  the attacker cannot forge it, and the provider does not issue it.
 - A call to the Authlib API that does not follow its documentation. The
   documentation defines what Authlib expects, and the application controls its
   own calls.
