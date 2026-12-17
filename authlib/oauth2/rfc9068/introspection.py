@@ -44,8 +44,8 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
     #: Endpoint name to be registered
     ENDPOINT_NAME = "introspection"
 
-    def __init__(self, issuer, server=None, *args, **kwargs):
-        super().__init__(*args, server=server, **kwargs)
+    def __init__(self, issuer, server=None, **kwargs):
+        super().__init__(server=server, **kwargs)
         self.issuer = issuer
 
     def create_endpoint_response(self, request):
