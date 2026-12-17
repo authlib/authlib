@@ -94,7 +94,7 @@ class CodeChallenge:
         request: OAuth2Request = grant.request
         challenge = request.payload.data.get("code_challenge")
         method = request.payload.data.get("code_challenge_method")
-        if not challenge and not method:
+        if challenge is None and method is None:
             # Per RFC 7636 §4.4.1, a server that requires PKCE for public
             # clients rejects a request without code_challenge.
             if self.is_code_challenge_required(request):
@@ -112,7 +112,9 @@ class CodeChallenge:
             raise InvalidRequestError("Invalid 'code_challenge'")
 
         # Per RFC 7636 §4.3, a missing code_challenge_method means "plain".
-        method = method or self.DEFAULT_CODE_CHALLENGE_METHOD
+        # An empty value is not a missing value, and is rejected.
+        if method is None:
+            method = self.DEFAULT_CODE_CHALLENGE_METHOD
         if method not in self.SUPPORTED_CODE_CHALLENGE_METHOD:
             raise InvalidRequestError("Unsupported 'code_challenge_method'")
 

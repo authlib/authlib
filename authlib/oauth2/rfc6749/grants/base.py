@@ -206,7 +206,7 @@ class AuthorizationEndpointMixin(Hookable):
         if request.payload.redirect_uri:
             if not client.check_redirect_uri(request.payload.redirect_uri):
                 raise InvalidRequestError(
-                    f"Redirect URI {request.payload.redirect_uri} is not supported by client.",
+                    "Redirect URI is not supported by client.",
                 )
             return request.payload.redirect_uri
         else:

@@ -221,6 +221,16 @@ def test_code_used_by_concurrent_request(test_client, monkeypatch):
     assert revoked == [(params["code"], "client-id")]
 
 
+def test_unregistered_redirect_uri_with_forbidden_characters(test_client):
+    """An unregistered redirect_uri with characters that are not allowed in
+    error_description gives an invalid_request error."""
+    uri = authorize_url + "&redirect_uri=https%3A%2F%2Fa.c%2F%22%5C"
+    rv = test_client.post(uri, data={"user_id": "1"})
+    resp = json.loads(rv.data)
+    assert resp["error"] == "invalid_request"
+    assert resp["error_description"] == "Redirect URI is not supported by client."
+
+
 def test_invalid_redirect_uri(test_client):
     uri = authorize_url + "&redirect_uri=https%3A%2F%2Fa.c"
     rv = test_client.post(uri, data={"user_id": "1"})

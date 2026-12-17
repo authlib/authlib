@@ -108,6 +108,40 @@ def test_invalid_code_challenge_method(test_client):
     assert "Unsupported" in rv.location
 
 
+def test_empty_code_challenge_method(test_client):
+    """An empty code_challenge_method is not a missing one, and is rejected."""
+    suffix = "&code_challenge=Zhs2POMonIVVHZteWfoU7cSXQSm0YjghikFGJSDI2_s&code_challenge_method="
+    rv = test_client.get(authorize_url + suffix + "&user_id=1")
+    assert rv.location, f"request was accepted: {rv.data!r}"
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == "invalid_request"
+    assert params["error_description"] == "Unsupported 'code_challenge_method'"
+
+
+def test_empty_code_challenge(test_client, server, monkeypatch):
+    """An empty code_challenge is rejected, even when PKCE is not required."""
+    _, extensions = server._authorization_grants[0]
+    monkeypatch.setattr(
+        extensions[0], "is_code_challenge_required", lambda request: False
+    )
+    rv = test_client.get(authorize_url + "&code_challenge=&user_id=1")
+    assert rv.location, f"request was accepted: {rv.data!r}"
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == "invalid_request"
+    assert params["error_description"] == "Missing 'code_challenge'"
+
+
+def test_empty_code_challenge_method_issues_no_code(test_client):
+    """An empty code_challenge_method gets no authorization code, so the token
+    endpoint never sees a code with an empty method."""
+    code_verifier = generate_token(48)
+    url = authorize_url + "&code_challenge=" + code_verifier + "&code_challenge_method="
+    rv = test_client.post(url, data={"user_id": "1"})
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert "code" not in params
+    assert params["error"] == "invalid_request"
+
+
 def test_supported_code_challenge_method(test_client):
     suffix = "&code_challenge=Zhs2POMonIVVHZteWfoU7cSXQSm0YjghikFGJSDI2_s&code_challenge_method=plain"
     rv = test_client.get(authorize_url + suffix)

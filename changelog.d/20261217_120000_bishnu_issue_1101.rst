@@ -1,0 +1,11 @@
+Fixed
+~~~~~
+
+- The authorization endpoint responds with ``invalid_request`` to an
+  unregistered ``redirect_uri`` that contains characters not allowed in
+  ``error_description``, such as ``"``. It used to raise ``ValueError``.
+  The error description no longer repeats the ``redirect_uri``. :issue:`1101`
+- The authorization endpoint rejects an empty ``code_challenge`` or
+  ``code_challenge_method``, per :rfc:`7636#section-4.3`. An empty
+  ``code_challenge_method`` used to be accepted as ``plain``, and the token
+  endpoint then raised ``RuntimeError``. :issue:`1101`
