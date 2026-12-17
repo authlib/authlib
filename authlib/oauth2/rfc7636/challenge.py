@@ -112,6 +112,7 @@ class CodeChallenge:
             raise InvalidRequestError("Invalid 'code_challenge'")
 
         # Per RFC 7636 §4.3, a missing code_challenge_method means "plain".
+        # Per RFC 6749 §3.1, an empty parameter is a missing one.
         method = method or self.DEFAULT_CODE_CHALLENGE_METHOD
         if method not in self.SUPPORTED_CODE_CHALLENGE_METHOD:
             raise InvalidRequestError("Unsupported 'code_challenge_method'")
@@ -151,8 +152,7 @@ class CodeChallenge:
 
         # 4.6. Server Verifies code_verifier before Returning the Tokens
         method = self.get_authorization_code_challenge_method(authorization_code)
-        if method is None:
-            method = self.DEFAULT_CODE_CHALLENGE_METHOD
+        method = method or self.DEFAULT_CODE_CHALLENGE_METHOD
 
         func = self.CODE_CHALLENGE_METHODS.get(method)
         if not func:
