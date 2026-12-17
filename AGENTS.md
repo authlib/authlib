@@ -65,3 +65,14 @@ Follow the security policy in `.github/SECURITY.md` and `docs/community/security
 Report vulnerabilities through GitHub private vulnerability reporting.
 A human must check every finding before it is reported.
 Each report needs a proof of concept that uses the public Authlib API.
+
+Before you write a report, try to prove that the finding is not a vulnerability:
+
+- Check that the attacker only controls what the attacker model of
+  `docs/community/security.rst` allows.
+- Check that the finding is not in the list of what is not a vulnerability.
+- Run the proof of concept with the latest stable release and with the `main` branch.
+
+If one of these checks fails, do not write a report.
+If the finding is only hardening, suggest a public issue instead.
+If you are not sure, suggest a private report.
