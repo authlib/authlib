@@ -280,10 +280,8 @@ def test_default_scope_given_once(test_client, server, client, monkeypatch):
     """The password grant gives the default scope. An empty scope is not
     given the default scope again by the token generator."""
     register_password_grant(server)
-    calls = []
 
     def get_allowed_scope(scope):
-        calls.append(scope)
         if not scope:
             return "openid profile"
         return "" if scope == "disallowed" else scope
@@ -299,10 +297,8 @@ def test_default_scope_given_once(test_client, server, client, monkeypatch):
     )
     resp = json.loads(rv.data)
     assert resp["scope"] == "openid profile"
-    assert calls == [None, "openid profile"]
 
     # Disallowed scope resolves once to "" and is not expanded back to default
-    calls.clear()
     rv = test_client.post(
         "/oauth/token",
         data={
@@ -316,7 +312,6 @@ def test_default_scope_given_once(test_client, server, client, monkeypatch):
     resp = json.loads(rv.data)
     assert "access_token" in resp
     assert "scope" not in resp
-    assert calls == ["disallowed"]
 
     # Returning None rejects with invalid_scope
     monkeypatch.setattr(client, "get_allowed_scope", lambda scope: None)

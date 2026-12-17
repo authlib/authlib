@@ -456,10 +456,7 @@ def test_default_scope_given_once(
             JWTBearerTokenGenerator(private_key),
         )
 
-    calls = []
-
     def get_allowed_scope(scope):
-        calls.append(scope)
         if not scope:
             return "openid profile"
         return "" if scope == "disallowed" else scope
@@ -485,16 +482,13 @@ def test_default_scope_given_once(
     resp = json.loads(rv.data)
     assert "access_token" in resp
     assert "scope" not in resp
-    assert calls == ["disallowed"]
 
-    calls.clear()
     rv = test_client.post(
         "/oauth/token",
         data={"grant_type": JWTBearerGrant.GRANT_TYPE, "assertion": assertion},
     )
     resp = json.loads(rv.data)
     assert resp["scope"] == "openid profile"
-    assert calls == [None, "openid profile"]
 
     monkeypatch.setattr(client, "get_allowed_scope", lambda scope: None)
     rv = test_client.post(

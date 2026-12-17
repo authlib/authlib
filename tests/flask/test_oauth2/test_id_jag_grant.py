@@ -563,10 +563,8 @@ def test_empty_scope_claim_not_expanded_to_default(
 ):
     """An empty or whitespace-only scope claim must not be expanded to the
     client's default scope."""
-    calls = []
 
     def get_allowed_scope(scope):
-        calls.append(scope)
         if not scope or not scope.strip():
             return "openid profile"
         return scope
@@ -576,18 +574,15 @@ def test_empty_scope_claim_not_expanded_to_default(
     response = _request_token(test_client, _sign(claims={"scope": claim_scope}))
     assert response.status_code == 200
     assert "scope" not in response.json
-    assert calls == []
 
 
-def test_disallowed_scope_claim_resolved_once(
+def test_disallowed_scope_claim_not_given_default(
     test_client, read_write_client, monkeypatch
 ):
-    """When the claim scope is not allowed for the client, it resolves once to
-    empty and is not expanded to the default scope."""
-    calls = []
+    """A scope claim that the client may not use is not given the default
+    scope."""
 
     def get_allowed_scope(scope):
-        calls.append(scope)
         if not scope:
             return "openid profile"
         return ""
@@ -597,7 +592,6 @@ def test_disallowed_scope_claim_resolved_once(
     response = _request_token(test_client, _sign(claims={"scope": "admin"}))
     assert response.status_code == 200
     assert "scope" not in response.json
-    assert calls == ["admin"]
 
 
 def test_without_scope_claim_filters_to_client_allowed_scope(

@@ -329,7 +329,8 @@ def test_no_access_token_generator():
     assert generator.access_token_generator is None
 
 
-def test_generator_keeps_empty_scope():
+@pytest.mark.parametrize("scope", ["", "   "])
+def test_generator_keeps_empty_scope(scope):
     """An empty scope is not given the default scope of the client."""
 
     class StrictClient:
@@ -343,7 +344,7 @@ def test_generator_keeps_empty_scope():
         return "token"
 
     generator = BearerTokenGenerator(access_token_generator)
-    token = generator.generate("authorization_code", StrictClient(), scope="")
+    token = generator.generate("refresh_token", StrictClient(), scope=scope)
     assert received == [""]
     assert "scope" not in token
 
@@ -372,17 +373,6 @@ def test_generator_does_not_add_scope():
     generator = BearerTokenGenerator(lambda **kwargs: "token")
     token = generator.generate("authorization_code", AddingClient(), scope="profile")
     assert token["scope"] == "profile"
-
-
-def test_generator_keeps_blank_scope():
-    """A scope with only spaces is not given the default scope of the client."""
-
-    class StrictClient:
-        def get_allowed_scope(self, scope):
-            raise AssertionError("get_allowed_scope should not be called")
-
-    generator = BearerTokenGenerator(lambda **kwargs: "token")
-    generator.generate("refresh_token", StrictClient(), scope="   ")
 
 
 def test_generator_rejects_scope():

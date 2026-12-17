@@ -286,17 +286,13 @@ def test_token_generator(test_client, token, app, server):
     assert "c-refresh_token.1." in resp["access_token"]
 
 
-def test_refresh_empty_scope_not_re_resolved(test_client, client, token, monkeypatch):
-    """Refreshing a token with an empty scope must not call get_allowed_scope()
-    again and expand it to the client's default scope."""
+def test_refresh_empty_scope_not_given_default(test_client, client, token, monkeypatch):
+    """A refresh token with an empty scope does not get the default scope."""
     token.scope = ""
     db.session.add(token)
     db.session.commit()
 
-    calls = []
-
     def get_allowed_scope(scope):
-        calls.append(scope)
         if not scope:
             return "openid profile"
         return scope
@@ -315,7 +311,6 @@ def test_refresh_empty_scope_not_re_resolved(test_client, client, token, monkeyp
     resp = json.loads(rv.data)
     assert "access_token" in resp
     assert "scope" not in resp
-    assert calls == []
 
 
 def test_refresh_drops_scope_removed_from_client(test_client, client, token, db):

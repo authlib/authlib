@@ -81,17 +81,20 @@ class BearerTokenGenerator:
 
         The scopes that ``client.get_allowed_scope()`` does not return are
         removed. No scope is added. The grant gives the default scope of a
-        request without scope, per :rfc:`6749#section-3.3`. An empty scope is
-        returned as is.
+        request without scope, per :rfc:`6749#section-3.3`. An empty scope stays
+        empty.
 
         :param client: the client making the request
         :param scope: the scope resolved by the grant
         :return: the allowed scope string
         :raises InvalidScopeError: if client.get_allowed_scope returns None
         """
+        if scope is None:
+            return None
+
         scopes = scope_to_list(scope)
         if not scopes:
-            return scope
+            return ""
 
         allowed = client.get_allowed_scope(scope)
         if allowed is None:
