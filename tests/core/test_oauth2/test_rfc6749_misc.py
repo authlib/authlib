@@ -146,6 +146,39 @@ def test_extract_basic_authorization_not_utf8():
         )
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Basic ",
+        "Basic   ",
+        "Bearer ",
+        "   ",
+        " ",
+    ],
+)
+def test_extract_basic_authorization_missing_token_or_whitespace(header):
+    """Whitespace-only or tokenless Authorization headers return (None, None)."""
+    assert util.extract_basic_authorization({"Authorization": header}) == (
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Basic café",
+        "Basic \u00e9",
+    ],
+)
+def test_extract_basic_authorization_non_ascii_token(header):
+    """Non-ASCII Basic auth tokens return (None, None) instead of ValueError."""
+    assert util.extract_basic_authorization({"Authorization": header}) == (
+        None,
+        None,
+    )
+
+
 def test_oauth2token_is_expired_with_expires_at_zero():
     """Token with expires_at=0 (epoch) should be considered expired."""
     token = OAuth2Token({"access_token": "a", "expires_at": 0})
