@@ -29,7 +29,7 @@ def token_validator(jwks):
             return jwks
 
     validator = MyJWTBearerTokenValidator(
-        issuer=issuer, resource_server=resource_server
+        issuer=issuer, resource_server=resource_server, realm="example"
     )
     return validator
 
@@ -307,7 +307,7 @@ def test_scope_restriction(test_client, claims, jwks):
     more considerations about the relationship between scope strings and resources
     indicated by the 'aud' claim.
     """
-    claims["scope"] = ["invalid-scope"]
+    claims["scope"] = "invalid-scope"
     access_token = create_access_token(claims, jwks)
 
     headers = {"Authorization": f"Bearer {access_token}"}
@@ -318,6 +318,7 @@ def test_scope_restriction(test_client, claims, jwks):
     rv = test_client.get("/protected-by-scope", headers=headers)
     resp = json.loads(rv.data)
     assert resp["error"] == "insufficient_scope"
+    assert rv.headers["WWW-Authenticate"].startswith('Bearer realm="example"')
 
 
 def test_entitlements_restriction(test_client, client, user, jwks):
@@ -342,8 +343,10 @@ def test_entitlements_restriction(test_client, client, user, jwks):
         assert resp["username"] == "foo"
 
         rv = test_client.get(f"/protected-by-{claim}", headers=headers)
+        assert rv.status_code == 403
         resp = json.loads(rv.data)
-        assert resp["error"] == "invalid_token"
+        assert resp["error"] == "insufficient_scope"
+        assert rv.headers["WWW-Authenticate"].startswith('Bearer realm="example"')
 
 
 def test_extra_attributes(test_client, claims, jwks):
@@ -394,3 +397,15 @@ def test_jwks_dict(access_token, user):
     with pytest.warns(AuthlibDeprecationWarning, match="KeySet.import_key_set"):
         token = validator.authenticate_token(access_token)
     assert token["sub"] == str(user.id)
+
+
+@pytest.mark.parametrize("scope", [["profile"], 42])
+def test_invalid_scope_type(test_client, claims, jwks, scope):
+    """Per RFC 8693 §4.2, the scope claim is a JSON string."""
+    claims["scope"] = scope
+    access_token = create_access_token(claims, jwks)
+
+    headers = {"Authorization": f"Bearer {access_token}"}
+    rv = test_client.get("/protected-by-scope", headers=headers)
+    assert rv.status_code == 401
+    assert rv.json["error"] == "invalid_token"

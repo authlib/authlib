@@ -5,6 +5,7 @@ from authlib.common.hooks import Hookable
 from authlib.deprecate import call_with_accepted_arguments
 from authlib.deprecate import deprecate
 from authlib.deprecate import deprecate_missing_arguments
+from authlib.oauth2.base import invalid_error_characters
 
 from .authenticate_client import ClientAuthentication
 from .endpoint import Endpoint
@@ -212,6 +213,18 @@ class AuthorizationServer(Hookable):
         """Return a URI for the given error, framework may implement this method."""
         return None
 
+    def set_error_response_mode(self, request, grant, error):
+        """Set the response mode of an error of an authorization request. The
+        error uses the response mode of the grant.
+
+        :param request: the authorization request
+        :param grant: the grant of the request, or ``None`` when the error is
+            raised by :meth:`get_authorization_grant` or its hooks
+        :param error: the :class:`~authlib.oauth2.OAuth2Error` of the request
+        """
+        if error.response_mode is None:
+            error.response_mode = getattr(grant, "response_mode", None)
+
     def send_signal(self, name, *args, **kwargs):
         """Framework integration can re-implement this method to support
         signal system.
@@ -294,17 +307,11 @@ class AuthorizationServer(Hookable):
             if grant_cls.check_authorization_endpoint(request):
                 return _create_grant(grant_cls, extensions, request, self)
 
-        # Per RFC 6749 §4.1.2.1, only redirect with the error if the client
-        # exists and the redirect_uri has been validated against it.
         redirect_uri = None
         if client_id := request.payload.client_id:
             if client := self.query_client(client_id):
                 request.client = client
-                if requested_uri := request.payload.redirect_uri:
-                    if client.check_redirect_uri(requested_uri):
-                        redirect_uri = requested_uri
-                else:
-                    redirect_uri = client.get_default_redirect_uri()
+                redirect_uri = _get_error_redirect_uri(request, client)
 
         response_type = request.payload.response_type
         if not response_type:
@@ -312,9 +319,15 @@ class AuthorizationServer(Hookable):
                 "Missing 'response_type' parameter.", redirect_uri=redirect_uri
             )
 
+        description = (
+            f"The response type '{response_type}' is not supported by the server."
+        )
+        if invalid_error_characters(response_type):
+            description = "The response type is not supported by the server."
+
         raise UnsupportedResponseTypeError(
             response_type,
-            description=f"The response type '{response_type}' is not supported by the server.",
+            description=description,
             redirect_uri=redirect_uri,
         )
 
@@ -359,7 +372,7 @@ class AuthorizationServer(Hookable):
             # authorization request.  The exact value received from the
             # client.
             error.state = request.payload.state
-            _set_error_response_mode(error, grant)
+            self.set_error_response_mode(request, grant, error)
             if self._is_deferred(request, grant, error):
                 error.redirect_uri = None
                 if grant is not None:
@@ -470,25 +483,46 @@ class AuthorizationServer(Hookable):
             except OAuth2Error as error:
                 return self.handle_error_response(endpoint_request, error)
 
-    def create_authorization_response(self, request=None, grant_user=None, grant=None):
+    def create_authorization_response(
+        self, request=None, grant_user=None, grant=None, error=None
+    ):
         """Validate authorization request and create authorization response.
 
         :param request: HTTP request instance.
         :param grant_user: if granted, it is resource owner. If denied,
             it is None.
         :param grant: the grant returned by :meth:`get_consent_grant`
+        :param error: an :class:`~authlib.oauth2.OAuth2Error` that ends the
+            request instead of the authorization response
         :returns: Response
-        :raises TypeError: without ``grant``
+        :raises TypeError: without ``grant``, or with both ``grant_user`` and
+            ``error``
         :raises ValueError: if ``grant_user`` is not the user of the
             authorization session
 
         When :meth:`get_consent_grant` deferred an error until the login of
         the user, the error is returned without redirection.
+
+        Pass ``error`` instead of ``grant_user`` to end the request with an
+        error of the application, for instance from the consent page. It is
+        sent like the errors of the grant, with the ``state`` of the request,
+        to the redirect URI of the grant, and with its response mode::
+
+            error = AccessDeniedError(description="The account is locked.")
+            return server.create_authorization_response(grant=grant, error=error)
+
+        An error that :meth:`get_consent_grant` deferred is returned instead.
         """
         if grant is None:
             raise TypeError(
                 "create_authorization_response() requires the 'grant' returned "
                 "by get_consent_grant()."
+            )
+
+        if error is not None and grant_user is not None:
+            raise TypeError(
+                "create_authorization_response() takes 'grant_user' or 'error', "
+                "not both."
             )
 
         session = grant.authorization_session
@@ -505,7 +539,9 @@ class AuthorizationServer(Hookable):
             except OAuth2Error as error:
                 response = self.handle_error_response(request, error)
             else:
-                response = self._create_grant_response(request, grant, grant_user)
+                response = self._create_grant_response(
+                    request, grant, grant_user, error
+                )
 
             grant.execute_hook("after_authorization_response", response)
         finally:
@@ -514,18 +550,21 @@ class AuthorizationServer(Hookable):
 
         return response
 
-    def _create_grant_response(self, request, grant, grant_user):
+    def _create_grant_response(self, request, grant, grant_user, error=None):
         """Return the authorization response of a grant, or its error."""
         if grant._deferred_error is not None:
             return self.handle_error_response(request, grant._deferred_error)
 
         try:
+            if error is not None:
+                raise _application_error(error, grant)
+
             redirect_uri = grant.validate_authorization_request()
             result = grant.create_authorization_response(redirect_uri, grant_user)
             return self._send_response(result)
         except OAuth2Error as error:
             error.state = grant.request.payload.state
-            _set_error_response_mode(error, grant)
+            self.set_error_response_mode(grant.request, grant, error)
             _check_error_redirect(grant.authorization_session, grant.request, error)
             return self.handle_error_response(request, error)
 
@@ -592,10 +631,39 @@ class AuthorizationServer(Hookable):
         return self.handle_response(*self.encode_response(result))
 
 
-def _set_error_response_mode(error, grant):
-    """Send the error with the response mode chosen for the request."""
-    if error.response_mode is None:
-        error.response_mode = getattr(grant, "response_mode", None)
+def _get_error_redirect_uri(request, client):
+    """Return the redirect URI for the errors of an authorization request, or
+    None when the errors must not be redirected."""
+    # Per RFC 6749 §4.1.2.1, if the request fails due to a missing, invalid,
+    # or mismatching redirection URI, the authorization server MUST NOT
+    # automatically redirect the user-agent to the invalid redirection URI.
+    try:
+        return AuthorizationEndpointMixin.validate_authorization_redirect_uri(
+            request, client
+        )
+    except InvalidRequestError:
+        return None
+
+
+def _get_error_response_fragment(server, request):
+    """Tell if the errors of an authorization request go in the fragment,
+    before its grant is created."""
+    for grant_cls, _ in server._authorization_grants:
+        if grant_cls.check_authorization_endpoint(request):
+            return grant_cls.ERROR_RESPONSE_FRAGMENT
+
+    return False
+
+
+def _application_error(error, grant):
+    """Return a copy of an application error, redirected like the errors of
+    the grant."""
+    copied = type(error).__new__(type(error))
+    copied.__dict__.update(error.__dict__)
+    copied.args = error.args
+    copied.redirect_uri = grant.redirect_uri or grant.validate_authorization_request()
+    copied.redirect_fragment = grant.ERROR_RESPONSE_FRAGMENT
+    return copied
 
 
 def _create_grant(grant_cls, extensions, request, server):

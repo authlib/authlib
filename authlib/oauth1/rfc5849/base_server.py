@@ -63,7 +63,7 @@ class BaseServer:
             if timestamp < 0:
                 raise InvalidRequestError('Invalid "oauth_timestamp" value')
 
-            if self.EXPIRY_TIME and time.time() - timestamp > self.EXPIRY_TIME:
+            if self.EXPIRY_TIME and abs(time.time() - timestamp) > self.EXPIRY_TIME:
                 raise InvalidRequestError('Invalid "oauth_timestamp" value')
         except (ValueError, TypeError) as exc:
             raise InvalidRequestError('Invalid "oauth_timestamp" value') from exc

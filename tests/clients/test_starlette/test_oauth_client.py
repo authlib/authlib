@@ -1,10 +1,13 @@
 import json
+import time
+from itertools import cycle
 
 import httpx2
 import pytest
 from httpx2 import ASGITransport
 from starlette.config import Config
 from starlette.datastructures import URL
+from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
 
 from authlib.common.urls import url_decode
@@ -203,6 +206,173 @@ async def test_oauth2_authorize_csrf_with_cache():
 class _StrictAsyncCache(_FakeAsyncCache):
     async def delete(self, key):
         raise ValueError(f"Invalid cache key: {key!r}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_cache", [False, True])
+async def test_oauth2_authorize_expired_state(with_cache):
+    """A callback is refused once the state saved in the session has expired."""
+    oauth = OAuth(cache=AsyncDummyCache() if with_cache else None)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+    request = Request({"type": "http", "session": {}})
+    await client.authorize_redirect(
+        request, "https://client.test/callback", state="foo"
+    )
+    request.session["_state_dev_foo"]["exp"] = time.time() - 1
+
+    callback = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "query_string": b"code=a&state=foo",
+            "session": request.session,
+        }
+    )
+    with pytest.raises(OAuthError, match="mismatching_state"):
+        await client.authorize_access_token(callback)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("with_cache", "limit"), [(False, 5), (True, 10)])
+async def test_oauth2_authorize_limits_pending_states(with_cache, limit):
+    """The session keeps the most recent logins of all the clients, and the data
+    of the application.
+    """
+    oauth = OAuth(cache=AsyncDummyCache() if with_cache else None)
+    clients = [
+        oauth.register(
+            name,
+            client_id="dev",
+            client_secret="dev",
+            access_token_url="https://provider.test/token",
+            authorize_url="https://provider.test/authorize",
+        )
+        for name in ("dev", "dev_work")
+    ]
+    app_data = {"_state_app": "data", "_state_user": {"client": "acme", "exp": 0}}
+    logins = [("dev", "dev_work")[i % 2] + f"_s{i}" for i in range(14)]
+    expected = {f"_state_{login}" for login in logins[-limit:]} | set(app_data)
+
+    request = Request({"type": "http", "session": dict(app_data)})
+    for i in range(14):
+        await clients[i % 2].authorize_redirect(
+            request, "https://client.test/callback", state=f"s{i}"
+        )
+
+    assert set(request.session) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_cache", [False, True])
+async def test_oauth2_authorize_simultaneous_logins(with_cache):
+    """Logins started in several tabs can all finish, in any order."""
+    oauth = OAuth(cache=AsyncDummyCache() if with_cache else None)
+    transport = ASGITransport(
+        AsyncPathMapDispatch({"/token": {"body": get_bearer_token()}})
+    )
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        client_kwargs={"transport": transport},
+    )
+    session = {}
+    for state in ("first", "second"):
+        await client.authorize_redirect(
+            Request({"type": "http", "session": session}),
+            "https://client.test/callback",
+            state=state,
+        )
+
+    for state in ("first", "second"):
+        callback = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "query_string": f"code=a&state={state}".encode(),
+                "session": session,
+            }
+        )
+        token = await client.authorize_access_token(callback)
+        assert token["access_token"] == "a"
+
+    assert session == {}
+
+
+@pytest.mark.asyncio
+async def test_oauth2_authorize_removes_expired_states():
+    """A new login removes the expired states of the same client."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+    request = Request({"type": "http", "session": {}})
+    await client.authorize_redirect(
+        request, "https://client.test/callback", state="old"
+    )
+    request.session["_state_dev_old"]["exp"] = time.time() - 1
+    await client.authorize_redirect(
+        request, "https://client.test/callback", state="new"
+    )
+    assert set(request.session) == {"_state_dev_new"}
+
+
+@pytest.mark.asyncio
+async def test_oauth2_authorize_session_cookie_size():
+    """Abandoned logins fit in a session cookie, which browsers limit to 4096
+    bytes.
+    """
+    sent = []
+
+    async def login(scope, receive, send):
+        request = Request(scope, receive)
+        client = next(clients)
+        response = await client.authorize_redirect(
+            request, "https://www.client.test/auth/provider/callback"
+        )
+        await response(scope, receive, send)
+
+    async def send(message):
+        sent.append(message)
+
+    oauth = OAuth()
+    clients = cycle(
+        [
+            oauth.register(
+                name,
+                client_id="a" * 72,
+                client_secret="dev",
+                access_token_url="https://provider.test/token",
+                authorize_url="https://provider.test/authorize",
+                client_kwargs={
+                    "scope": "openid email profile",
+                    "code_challenge_method": "S256",
+                },
+            )
+            for name in ("provider1", "provider2", "provider3")
+        ]
+    )
+    app = SessionMiddleware(login, secret_key="secret")
+    cookie = b""
+    for _ in range(15):
+        headers = [(b"cookie", cookie)]
+        await app({"type": "http", "headers": headers}, None, send)
+        start = [m for m in sent if m["type"] == "http.response.start"][-1]
+        cookie = dict(start["headers"])[b"set-cookie"].split(b";")[0]
+
+    assert len(cookie) < 2500
 
 
 @pytest.mark.asyncio
@@ -902,6 +1072,64 @@ async def test_validate_logout_response_invalid_state():
     )
     with pytest.raises(OAuthError, match='Invalid "state" parameter'):
         await client.validate_logout_response(req)
+
+
+@pytest.mark.asyncio
+async def test_authorize_access_token_rejects_logout_state():
+    """The authorization callback refuses the state of a logout request."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    req = Request({"type": "http", "session": {}})
+    resp = await client.logout_redirect(
+        req, post_logout_redirect_uri="https://client.test/logged-out"
+    )
+    url = resp.headers.get("Location")
+    state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+
+    req2 = Request(
+        {
+            "type": "http",
+            "session": req.session,
+            "query_string": f"code=a&state={state}",
+        }
+    )
+    with pytest.raises(OAuthError, match="mismatching_state"):
+        await client.authorize_access_token(req2)
+    assert f"_state_dev_{state}" in req2.session
+
+
+@pytest.mark.asyncio
+async def test_validate_logout_response_rejects_authorization_state():
+    """The logout callback refuses the state of an authorization request."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    req = Request({"type": "http", "session": {}})
+    resp = await client.authorize_redirect(req, "https://client.test/callback")
+    url = resp.headers.get("Location")
+    state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+
+    req2 = Request(
+        {"type": "http", "session": req.session, "query_string": f"state={state}"}
+    )
+    with pytest.raises(OAuthError, match='Invalid "state" parameter'):
+        await client.validate_logout_response(req2)
+    assert f"_state_dev_{state}" in req2.session
 
 
 @pytest.mark.asyncio

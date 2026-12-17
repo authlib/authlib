@@ -12,7 +12,10 @@ from authlib._joserfc_helpers import import_any_key
 from ..rfc6749 import AuthorizationServer
 from ..rfc6749 import ClientMixin
 from ..rfc6749 import InvalidRequestError
+from ..rfc6749 import OAuth2Error
 from ..rfc6749.authenticate_client import _validate_client
+from ..rfc6749.authorization_server import _get_error_redirect_uri
+from ..rfc6749.authorization_server import _get_error_response_fragment
 from ..rfc6749.requests import BasicOAuth2Payload
 from ..rfc6749.requests import OAuth2Request
 from .errors import InvalidRequestObjectError
@@ -108,19 +111,27 @@ class JWTAuthenticationRequest:
         client = _validate_client(
             authorization_server.query_client, request.payload.client_id
         )
+        request.client = client
+        try:
+            if not self._shoud_proceed_with_request_object(request, client):
+                return
 
-        if not self._shoud_proceed_with_request_object(request, client):
-            return
+            raw_request_object = self._get_raw_request_object(request, client)
+            request_object = self._decode_request_object(
+                request, client, raw_request_object
+            )
+            _validate_parameter_types(
+                request_object.claims,
+                authorization_server.authorization_parameters,
+                request.payload.state,
+            )
+        except OAuth2Error as error:
+            error.redirect_uri = _get_error_redirect_uri(request, client)
+            error.redirect_fragment = _get_error_response_fragment(
+                authorization_server, request
+            )
+            raise
 
-        raw_request_object = self._get_raw_request_object(request, client)
-        request_object = self._decode_request_object(
-            request, client, raw_request_object
-        )
-        _validate_parameter_types(
-            request_object.claims,
-            authorization_server.authorization_parameters,
-            request.payload.state,
-        )
         request.payload = _RequestObjectPayload(request_object.claims)
 
     def validate_grant_parameter_types(self, authorization_server, grant):
@@ -132,10 +143,19 @@ class JWTAuthenticationRequest:
         :raises InvalidRequestObjectError: if a parameter has an invalid type
         """
         payload = grant.request.payload
-        if isinstance(payload, _RequestObjectPayload):
+        if not isinstance(payload, _RequestObjectPayload):
+            return
+
+        try:
             _validate_parameter_types(
                 payload.data, grant.authorization_parameters, payload.state
             )
+        except OAuth2Error as error:
+            error.redirect_uri = _get_error_redirect_uri(
+                grant.request, grant.request.client
+            )
+            error.redirect_fragment = grant.ERROR_RESPONSE_FRAGMENT
+            raise
 
     def _shoud_proceed_with_request_object(
         self,
@@ -227,6 +247,7 @@ class JWTAuthenticationRequest:
         ):
             # Algorithm customization must not weaken the signature requirement.
             algorithms = [algorithm for algorithm in algorithms if algorithm != "none"]
+        algorithms = self._restrict_signing_algorithms(client, algorithms)
 
         try:
             if not algorithms:
@@ -278,6 +299,13 @@ class JWTAuthenticationRequest:
             )
 
         return request_object
+
+    def _restrict_signing_algorithms(
+        self, client: ClientMixin, algorithms: list[str]
+    ) -> list[str]:
+        """Narrow the accepted signing algorithms for this client. Extensions
+        for other specifications can override it to add their own rules."""
+        return algorithms
 
     def validate_request_uri(self, request_uri: str, client: ClientMixin) -> bool:
         """Return whether ``request_uri`` may be retrieved for this client.
@@ -354,13 +382,19 @@ class JWTAuthenticationRequest:
             class JWTAuthenticationRequest(rfc9101.JWTAuthenticationRequest):
                 def resolve_client_public_key(self, client):
                     if client.jwks_uri:
-                        data = requests.get(client.jwks_uri).json()
-                        return KeySet.import_key_set(data)
+                        response = requests.get(
+                            client.jwks_uri, timeout=5, allow_redirects=False
+                        )
+                        return KeySet.import_key_set(response.json())
 
                     if client.jwks:
                         return KeySet.import_key_set(client.jwks)
 
                     return None
+
+        This method runs at the authorization endpoint, before the client and
+        the user are authenticated. Fetch ``jwks_uri`` with a timeout, without
+        following redirects, and preferably from a cache.
 
         These keys verify the Request Objects signed with an asymmetric
         algorithm. :meth:`resolve_client_secret` handles HMAC algorithms.

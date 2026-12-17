@@ -13,7 +13,6 @@ from authlib.common.encoding import to_unicode
 from authlib.common.urls import urlparse
 
 from .util import escape
-from .util import unescape
 
 SIGNATURE_HMAC_SHA1 = "HMAC-SHA1"
 SIGNATURE_RSA_SHA1 = "RSA-SHA1"
@@ -55,19 +54,11 @@ def construct_base_string(method, uri, params, host=None):
     base_string_uri = normalize_base_string_uri(uri, host)
 
     # Cleanup parameter sources per Section 3.4.1.3.1
-    unescaped_params = []
-    for k, v in params:
-        # The "oauth_signature" parameter MUST be excluded from the signature
-        if k in ("oauth_signature", "realm"):
-            continue
-
-        # ensure oauth params are unescaped
-        if k.startswith("oauth_"):
-            v = unescape(v)
-        unescaped_params.append((k, v))
+    # The "oauth_signature" parameter MUST be excluded from the signature
+    signed_params = [(k, v) for k, v in params if k != "oauth_signature"]
 
     # Normalize parameters per Section 3.4.1.3.2
-    normalized_params = normalize_parameters(unescaped_params)
+    normalized_params = normalize_parameters(signed_params)
 
     # construct base string
     return "&".join(
@@ -359,16 +350,25 @@ def verify_hmac_sha1(request):
 
     base_string = generate_signature_base_string(request)
     sig = hmac_sha1_signature(base_string, client_secret, request.token_secret)
-    return hmac.compare_digest(sig, request.signature)
+    return hmac.compare_digest(to_bytes(sig), to_bytes(request.signature))
 
 
 def verify_rsa_sha1(request):
-    """Verify a RSASSA-PKCS #1 v1.5 base64 encoded signature."""
+    """Verify a RSASSA-PKCS #1 v1.5 base64 encoded signature. It fails
+    without an RSA public key."""
     from .rsa import verify_sha1
 
+    rsa_public_key = request.rsa_public_key
+    if not rsa_public_key:
+        return False
+
+    try:
+        sig = binascii.a2b_base64(to_bytes(request.signature))
+    except binascii.Error:
+        return False
+
     base_string = generate_signature_base_string(request)
-    sig = binascii.a2b_base64(to_bytes(request.signature))
-    return verify_sha1(sig, to_bytes(base_string), request.rsa_public_key)
+    return verify_sha1(sig, to_bytes(base_string), rsa_public_key)
 
 
 def verify_plaintext(request):
@@ -378,4 +378,4 @@ def verify_plaintext(request):
         return False
 
     sig = plaintext_signature(client_secret, request.token_secret)
-    return hmac.compare_digest(sig, request.signature)
+    return hmac.compare_digest(to_bytes(sig), to_bytes(request.signature))

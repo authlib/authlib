@@ -830,3 +830,35 @@ def test_pairwise_redirect_uris_hosts(test_client, metadata, body, valid):
         assert rv.status_code == 201, resp
     else:
         assert resp["error"] == "invalid_client_metadata"
+
+
+@pytest.mark.parametrize(
+    "document,valid",
+    [
+        (["https://a.test/cb", "https://b.test/cb"], True),
+        (["https://a.test/cb"], False),
+    ],
+)
+def test_sector_identifier_uri_document(test_client, monkeypatch, document, valid):
+    """Per OpenID Connect Registration §5, the sector identifier document
+    must list every redirect_uri, or registration fails."""
+    monkeypatch.setattr(
+        OIDCClientMetadataClaims,
+        "fetch_sector_identifier_document",
+        lambda self, uri: document,
+    )
+    rv = test_client.post(
+        "/create_client",
+        json={
+            "client_name": "Authlib",
+            "subject_type": "pairwise",
+            "redirect_uris": ["https://a.test/cb", "https://b.test/cb"],
+            "sector_identifier_uri": "https://a.test/sector.json",
+        },
+        headers={"Authorization": "bearer abc"},
+    )
+    resp = json.loads(rv.data)
+    if valid:
+        assert rv.status_code == 201, resp
+    else:
+        assert resp["error"] == "invalid_client_metadata"

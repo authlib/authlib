@@ -88,7 +88,7 @@ class AsyncOAuth1Client(_OAuth1Client, httpx2.AsyncClient):
         return token
 
     async def _fetch_token(self, url, **kwargs):
-        resp = await self.post(url, **kwargs)
+        resp = await self.post(to_unicode(url), **kwargs)
         text = await resp.aread()
         token = self.parse_response_token(resp.status_code, to_unicode(text))
         self.token = token

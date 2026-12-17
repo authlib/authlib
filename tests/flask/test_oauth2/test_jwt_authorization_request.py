@@ -15,16 +15,19 @@ from authlib.oauth2.multiple_response_types import MultipleResponseTypes
 from authlib.oauth2.rfc6749.grants import (
     AuthorizationCodeGrant as _AuthorizationCodeGrant,
 )
+from authlib.oauth2.rfc6749.grants import ImplicitGrant as _ImplicitGrant
 from authlib.oauth2.rfc7636 import CodeChallenge as _CodeChallenge
 from authlib.oidc.core import OpenIDCode as _OpenIDCode
 from authlib.oidc.core import OpenIDJWTAuthenticationRequest
 from authlib.oidc.prompt_create import PromptValues
+from tests.util import parse_form
 from tests.util import read_file_path
 
 from .models import Client
 from .models import CodeGrantMixin
 from .models import exists_nonce
 from .models import save_authorization_code
+from .oauth2_server import register_form_post
 
 authorize_url = "/oauth/authorize"
 
@@ -540,6 +543,318 @@ def test_request_param_in_request_object(test_client, server):
     )
 
 
+def _signed_request_object(**claims):
+    payload = {"response_type": "code", "client_id": "client-id", **claims}
+    return jwt.encode(
+        {"alg": "RS256"}, payload, jwk.import_key(read_file_path("jwk_private.json"))
+    )
+
+
+def _error_request_params(name):
+    """Return the query parameters of an authorization request that triggers
+    the error of the same name, and the extension to register."""
+    if name == "request_not_supported":
+        return {"request": _signed_request_object()}, {"support_request": False}
+    if name == "request_uri_not_supported":
+        return (
+            {"request_uri": "https://client.test/request_object"},
+            {"support_request_uri": False},
+        )
+    if name == "invalid_request_uri":
+        return {"request_uri": "https://client.test/other"}, {}
+    if name == "invalid_request_object":
+        return {"request": "invalid"}, {}
+    if name == "invalid_request":
+        return {
+            "request": _signed_request_object(),
+            "request_uri": "https://client.test/request_object",
+        }, {}
+    raise ValueError(name)
+
+
+ERROR_NAMES = [
+    "request_not_supported",
+    "request_uri_not_supported",
+    "invalid_request_uri",
+    "invalid_request_object",
+    "invalid_request",
+]
+
+
+@pytest.mark.parametrize("error", ERROR_NAMES)
+def test_error_redirected_with_state_without_redirect_uri(test_client, server, error):
+    """The error goes to the registered redirect URI of the client with the
+    state, when the request has no redirect_uri parameter."""
+    params, extension_kwargs = _error_request_params(error)
+    register_request_object_extension(server, **extension_kwargs)
+    url = add_params_to_uri(
+        authorize_url,
+        {"client_id": "client-id", "state": "foo", "user_id": "1", **params},
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 303
+    location = urlparse.urlparse(rv.location)
+    assert f"{location.scheme}://{location.netloc}{location.path}" == (
+        "https://client.test"
+    )
+    query = dict(url_decode(location.query))
+    assert query["error"] == error
+    assert query["state"] == "foo"
+
+
+@pytest.mark.parametrize("error", ERROR_NAMES)
+def test_error_redirected_to_registered_redirect_uri(test_client, server, error):
+    """The redirect_uri parameter is used when the client registered it."""
+    params, extension_kwargs = _error_request_params(error)
+    register_request_object_extension(server, **extension_kwargs)
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "redirect_uri": "https://client.test",
+            "state": "foo",
+            "user_id": "1",
+            **params,
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 303
+    query = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert query["error"] == error
+    assert query["state"] == "foo"
+
+
+def test_error_after_request_object_decoding_redirected(test_client, server):
+    """Errors about the content of the request object are redirected too."""
+    register_request_object_extension(server)
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "request": _signed_request_object(client_id="other-code-client"),
+            "state": "foo",
+            "user_id": "1",
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 303
+    query = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert query["error"] == "invalid_request"
+    assert query["state"] == "foo"
+
+
+def test_parameter_type_error_redirected(test_client, server):
+    """The type errors of the parameters that the grant declares are redirected
+    too."""
+    register_request_object_extension(server)
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "request": _signed_request_object(code_challenge=123, state="foo"),
+            "user_id": "1",
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 303
+    query = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert query["error"] == "invalid_request_object"
+    assert query["state"] == "foo"
+
+
+@pytest.mark.parametrize("error", ERROR_NAMES)
+def test_error_uses_query_response_mode(test_client, server, error):
+    """An error about the request object uses the response_mode of the
+    query."""
+    register_form_post(server)
+    params, extension_kwargs = _error_request_params(error)
+    register_request_object_extension(server, **extension_kwargs)
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "response_mode": "form_post",
+            "state": "foo",
+            "user_id": "1",
+            **params,
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.action == "https://client.test"
+    assert form.values["error"] == error
+    assert form.values["state"] == "foo"
+
+
+def test_error_after_request_object_decoding_uses_query_response_mode(
+    test_client, server
+):
+    """An error about the content of the request object uses the
+    response_mode of the query, not the one of the request object."""
+    register_form_post(server)
+    register_request_object_extension(server)
+    request_object = _signed_request_object(
+        client_id="other-code-client", response_mode="query"
+    )
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "request": request_object,
+            "response_mode": "form_post",
+            "state": "foo",
+            "user_id": "1",
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.values["error"] == "invalid_request"
+    assert form.values["state"] == "foo"
+
+
+def test_parameter_type_error_uses_request_object_response_mode(test_client, server):
+    """A type error of a parameter that the grant declares uses the
+    response_mode of the request object."""
+    register_form_post(server)
+    register_request_object_extension(server)
+    request_object = _signed_request_object(
+        code_challenge=123, response_mode="form_post", state="foo"
+    )
+    url = add_params_to_uri(
+        authorize_url,
+        {"client_id": "client-id", "request": request_object, "user_id": "1"},
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 200
+    form = parse_form(rv.data)
+    assert form.values["error"] == "invalid_request_object"
+    assert form.values["state"] == "foo"
+
+
+def test_implicit_error_redirected_in_fragment(test_client, server, client, db):
+    """Per RFC 6749 §4.2.2.1, the errors of the implicit grant are added to the
+    fragment."""
+
+    class ImplicitGrant(_ImplicitGrant):
+        pass
+
+    server.register_grant(ImplicitGrant)
+    client.set_client_metadata(
+        {
+            **client.client_metadata,
+            "response_types": ["code", "token"],
+            "grant_types": ["authorization_code", "implicit"],
+            "token_endpoint_auth_method": "none",
+        }
+    )
+    db.session.add(client)
+    db.session.commit()
+    register_request_object_extension(server, support_request=False)
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "response_type": "token",
+            "request": "x",
+            "state": "foo",
+            "user_id": "1",
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 303
+    location = urlparse.urlparse(rv.location)
+    assert location.query == ""
+    fragment = dict(url_decode(location.fragment))
+    assert fragment["error"] == "request_not_supported"
+    assert fragment["state"] == "foo"
+
+
+def test_error_redirected_for_anonymous_user_without_deferral(test_client, server):
+    """Without deferral of the errors of anonymous users, they are redirected."""
+    server.defer_anonymous_errors = False
+    register_request_object_extension(server, support_request=False)
+    url = add_params_to_uri(
+        authorize_url,
+        {"client_id": "client-id", "request": "x", "state": "foo"},
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 303
+    query = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert query["error"] == "request_not_supported"
+    assert query["state"] == "foo"
+
+
+def test_error_not_redirected_for_anonymous_user(test_client, server):
+    """With the default defer_anonymous_errors, the errors of anonymous users
+    are not redirected."""
+    register_request_object_extension(server, support_request=False)
+    url = add_params_to_uri(
+        authorize_url,
+        {"client_id": "client-id", "request": "x", "state": "foo"},
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == "request_not_supported"
+    assert rv.json["state"] == "foo"
+
+
+@pytest.mark.parametrize("error", ERROR_NAMES)
+def test_error_not_redirected_to_unregistered_redirect_uri(test_client, server, error):
+    """The error is not redirected to a redirect URI that the client did not
+    register."""
+    params, extension_kwargs = _error_request_params(error)
+    register_request_object_extension(server, **extension_kwargs)
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "redirect_uri": "https://attacker.test/callback",
+            "state": "foo",
+            "user_id": "1",
+            **params,
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == error
+    assert rv.json["state"] == "foo"
+
+
+def test_error_not_redirected_without_default_redirect_uri(
+    test_client, server, client, db
+):
+    """The error is not redirected when the client has no redirect URI."""
+    client.set_client_metadata({**client.client_metadata, "redirect_uris": []})
+    db.session.add(client)
+    db.session.commit()
+    register_request_object_extension(server, support_request=False)
+    url = add_params_to_uri(
+        authorize_url,
+        {"client_id": "client-id", "request": "x", "state": "foo", "user_id": "1"},
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == "request_not_supported"
+
+
+@pytest.mark.parametrize("redirect_uri", [None, "https://client.test"])
+def test_invalid_client_not_redirected(test_client, server, redirect_uri):
+    """The error of an unknown client is never redirected."""
+    register_request_object_extension(server, support_request=False)
+    params = {"client_id": "invalid", "request": "x", "state": "foo", "user_id": "1"}
+    if redirect_uri:
+        params["redirect_uri"] = redirect_uri
+    rv = test_client.get(add_params_to_uri(authorize_url, params))
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == "invalid_client"
+
+
 def test_registration(test_client, server):
     """The 'require_signed_request_object' parameter should be available for client registration."""
     register_request_object_extension(server)
@@ -923,11 +1238,33 @@ def test_request_object_unsupported_prompt(test_client, server):
     server.register_extension(LimitedPromptValues())
     register_request_object_extension(server)
     rv = authorize_with_request_object(
-        test_client, {"scope": "openid", "prompt": "consent"}
+        test_client,
+        {"scope": "openid", "prompt": "consent", "redirect_uri": "https://client.test"},
     )
     assert rv.status_code == 400
     assert rv.json["error"] == "invalid_request"
     assert "prompt" in rv.json["error_description"]
+
+
+def test_request_object_redirect_uri(test_client, server):
+    """The redirect_uri of the request object meets the OpenID Connect
+    requirement."""
+    register_request_object_extension(server)
+    rv = authorize_with_request_object(
+        test_client, {"scope": "openid", "redirect_uri": "https://client.test"}
+    )
+    assert rv.data == b"login"
+
+
+def test_request_object_missing_redirect_uri(test_client, server):
+    """A request object with the openid scope and no redirect_uri is rejected.
+    The error is not redirected."""
+    register_request_object_extension(server)
+    rv = authorize_with_request_object(test_client, {"scope": "openid"})
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == "invalid_request"
+    assert "redirect_uri" in rv.json["error_description"]
 
 
 def test_request_object_openid_parameters_without_openid_scope(test_client, server):
@@ -1096,3 +1433,140 @@ def test_callable_public_key(test_client, server):
     )
     rv = test_client.get(url)
     assert rv.data == b"login"
+
+
+def _signed_or_unsigned_request(test_client, alg):
+    payload = {"response_type": "code", "client_id": "client-id"}
+    if alg == "none":
+        request_obj = jwt.encode({"alg": "none"}, payload, None, algorithms=["none"])
+    elif alg == "RS256":
+        request_obj = jwt.encode(
+            {"alg": alg}, payload, jwk.import_key(read_file_path("jwk_private.json"))
+        )
+    else:
+        request_obj = jwt.encode(
+            {"alg": alg}, payload, jwk.import_key(HMAC_SECRET, "oct"), algorithms=[alg]
+        )
+    return test_client.get(
+        add_params_to_uri(
+            authorize_url, {"client_id": "client-id", "request": request_obj}
+        )
+    )
+
+
+class _RegisteredAlgExtension(_OpenIDSecretExtension):
+    registered_alg = None
+
+    def get_client_request_object_signing_alg(self, client):
+        return self.registered_alg
+
+
+def _register_registered_alg_extension(server, registered_alg, metadata=None):
+    class Extension(_RegisteredAlgExtension):
+        pass
+
+    Extension.registered_alg = registered_alg
+    return register_request_object_extension(
+        server, metadata=metadata, extension_cls=Extension
+    )
+
+
+@ignore_alg_none_warning
+@pytest.mark.parametrize("alg", ["none", "RS256", "HS256"])
+def test_oidc_request_object_without_registered_alg(test_client, server, alg):
+    """Without a registered alg, any algorithm accepted by the server works."""
+    _register_registered_alg_extension(server, None)
+    assert _signed_or_unsigned_request(test_client, alg).data == b"login"
+
+
+@ignore_alg_none_warning
+def test_oidc_request_object_default_hook(test_client, server):
+    """A client without a registered alg is not restricted by default."""
+    register_request_object_extension(server, extension_cls=_OpenIDSecretExtension)
+    assert _signed_or_unsigned_request(test_client, "none").data == b"login"
+    assert _signed_or_unsigned_request(test_client, "RS256").data == b"login"
+
+
+def test_oidc_request_object_matching_registered_alg(test_client, server):
+    _register_registered_alg_extension(server, "RS256")
+    assert _signed_or_unsigned_request(test_client, "RS256").data == b"login"
+
+
+@ignore_alg_none_warning
+@pytest.mark.parametrize("alg", ["none", "HS256"])
+def test_oidc_request_object_mismatching_registered_alg(test_client, server, alg):
+    """A request object signed with another alg than the registered one,
+    including an unsigned one, is rejected."""
+    _register_registered_alg_extension(server, "RS256")
+    rv = _signed_or_unsigned_request(test_client, alg)
+    assert rv.status_code == 400
+    assert rv.json["error"] == "invalid_request_object"
+    assert rv.json["error_description"] == (
+        "The 'alg' of the request object is not accepted."
+    )
+
+
+@ignore_alg_none_warning
+def test_oidc_request_object_registered_alg_none(test_client, server):
+    """A client that registered the none alg can only send unsigned objects."""
+    _register_registered_alg_extension(server, "none")
+    assert _signed_or_unsigned_request(test_client, "none").data == b"login"
+    rv = _signed_or_unsigned_request(test_client, "RS256")
+    assert rv.json["error"] == "invalid_request_object"
+
+
+@ignore_alg_none_warning
+def test_oidc_request_object_registered_alg_none_when_signature_required(
+    test_client, server
+):
+    """Registering none does not bypass a signature requirement."""
+    _register_registered_alg_extension(
+        server, "none", metadata={"require_signed_request_object": True}
+    )
+    rv = _signed_or_unsigned_request(test_client, "none")
+    assert rv.json["error"] == "invalid_request_object"
+
+
+def test_oidc_request_object_registered_alg_not_supported_by_server(
+    test_client, server
+):
+    """The registered alg cannot widen the algorithms of the server."""
+    _register_registered_alg_extension(
+        server,
+        "RS256",
+        metadata={"request_object_signing_alg_values_supported": ["ES256"]},
+    )
+    rv = _signed_or_unsigned_request(test_client, "RS256")
+    assert rv.json["error"] == "invalid_request_object"
+
+
+def test_jar_ignores_registered_alg(test_client, server, client, db):
+    """The generic JAR extension has no OpenID registered alg."""
+    client.set_client_metadata(
+        {**client.client_metadata, "request_object_signing_alg": "HS256"}
+    )
+    db.session.add(client)
+    db.session.commit()
+    register_request_object_extension(server)
+    assert _signed_or_unsigned_request(test_client, "RS256").data == b"login"
+
+
+def test_oidc_request_object_registered_alg_from_metadata(
+    test_client, server, client, db
+):
+    """By default, the registered alg is read from the client metadata."""
+    client.set_client_metadata(
+        {**client.client_metadata, "request_object_signing_alg": "RS256"}
+    )
+    db.session.add(client)
+    db.session.commit()
+    register_request_object_extension(server, extension_cls=_OpenIDSecretExtension)
+    assert _signed_or_unsigned_request(test_client, "RS256").data == b"login"
+    rv = _signed_or_unsigned_request(test_client, "HS256")
+    assert rv.json["error"] == "invalid_request_object"
+
+
+def test_oidc_request_object_client_without_metadata():
+    """A client without client_metadata has no registered alg."""
+    extension = OpenIDJWTAuthenticationRequest()
+    assert extension.get_client_request_object_signing_alg(object()) is None

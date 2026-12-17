@@ -33,6 +33,7 @@ Implement this grant by subclassing :class:`AuthorizationCodeGrant`:
 
 .. code-block:: python
 
+    from authlib.oauth2.rfc6749 import InvalidGrantError
     from authlib.oauth2.rfc6749 import grants
 
     class AuthorizationCodeGrant(grants.AuthorizationCodeGrant):
@@ -56,7 +57,11 @@ Implement this grant by subclassing :class:`AuthorizationCodeGrant`:
                 return item
 
         def delete_authorization_code(self, authorization_code):
-            db.session.delete(authorization_code)
+            query = AuthorizationCode.query.filter_by(code=self.request.form['code'])
+            # load the code before it is deleted: OpenID Connect reads it later
+            if not query.first() or not query.delete():
+                raise InvalidGrantError()
+
             db.session.commit()
 
         def authenticate_user(self, authorization_code):
@@ -140,9 +145,34 @@ The codes can be stored anywhere, for instance in a database or in a cache.
 A used code can be deleted, or kept with a ``used`` flag. If it is kept,
 ``query_authorization_code`` must not return it.
 
-Two requests that exchange the same code at the same time can both get a
-token. To prevent it, lock the code while it is exchanged, for instance with
-``SELECT ... FOR UPDATE`` in ``query_authorization_code``.
+Two requests can exchange the same code at the same time. Both find the code,
+but only one of them can delete it. In the previous example,
+``delete_authorization_code`` raises an ``InvalidGrantError`` when the code is
+already deleted, so the second request does not get a token. The grant also
+calls ``revoke_authorization_code_tokens``, as for any reused code. A lock taken
+in ``query_authorization_code`` is not enough if ``save_token`` commits the
+transaction, because the commit releases the lock.
+
+Refresh Tokens
+~~~~~~~~~~~~~~
+
+By default, the grant issues a refresh token to a client that may use the
+``refresh_token`` grant type. The server also needs
+``OAUTH2_REFRESH_TOKEN_GENERATOR``. To decide for each code, re-implement
+:meth:`~AuthorizationCodeGrant.should_issue_refresh_token`. For instance, to
+issue a refresh token only for an ``offline`` scope:
+
+.. code-block:: python
+
+    from authlib.oauth2.rfc6749.util import scope_to_list
+
+    class AuthorizationCodeGrant(grants.AuthorizationCodeGrant):
+        # ... the methods of the previous example
+
+        def should_issue_refresh_token(self, client, authorization_code):
+            if not client.check_grant_type("refresh_token"):
+                return False
+            return "offline" in scope_to_list(authorization_code.get_scope())
 
 Implicit Grant
 --------------
@@ -230,6 +260,7 @@ provides it as a grant type; implement it with a subclass of
 
     import time
 
+    from authlib.oauth2.rfc6749 import InvalidGrantError
     from authlib.oauth2.rfc6749 import grants
 
     class RefreshTokenGrant(grants.RefreshTokenGrant):
@@ -244,13 +275,18 @@ provides it as a grant type; implement it with a subclass of
 
         def revoke_old_credential(self, credential):
             now = int(time.time())
-            credential.access_token_revoked_at = now
-            credential.refresh_token_revoked_at = now
-            db.session.add(credential)
+            revoked = Token.query.filter_by(
+                id=credential.id, refresh_token_revoked_at=0
+            ).update({'access_token_revoked_at': now, 'refresh_token_revoked_at': now})
             db.session.commit()
+            if not revoked:
+                raise InvalidGrantError()
 
     # register it to grant endpoint
     server.register_grant(RefreshTokenGrant)
+
+Two requests can use the same refresh token at the same time. Only one of them
+can revoke it. The other one gets an ``invalid_grant`` error.
 
 Default allowed :ref:`client_auth_methods`: ``client_secret_basic``.
 You can add more in the subclass:

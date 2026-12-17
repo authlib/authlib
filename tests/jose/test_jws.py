@@ -375,3 +375,32 @@ def test_non_canonical_last_character():
     altered = s[:-1] + (b"B" if s[-1:] != b"B" else b"C")
     with pytest.raises(errors.DecodeError):
         jws.deserialize_compact(altered, "secret")
+
+
+def test_deserialize_json_too_many_signatures():
+    jws = JsonWebSignature()
+    header = {"protected": {"alg": "HS256"}}
+    data = jws.serialize_json([header], "hello", "secret")
+    signature = data["signatures"][0]
+    data["signatures"] = [
+        dict(signature) for _ in range(JsonWebSignature.MAX_SIGNATURES + 1)
+    ]
+
+    with pytest.raises(errors.ExceededSizeError, match="Too many signatures"):
+        jws.deserialize_json(data, "secret")
+
+    with pytest.raises(ValueError, match="Too many signatures"):
+        jws.deserialize(json.dumps(data), "secret")
+
+
+def test_deserialize_json_max_signatures():
+    jws = JsonWebSignature()
+    header = {"protected": {"alg": "HS256"}}
+    data = jws.serialize_json([header], "hello", "secret")
+    signature = data["signatures"][0]
+    data["signatures"] = [
+        dict(signature) for _ in range(JsonWebSignature.MAX_SIGNATURES)
+    ]
+
+    rv = jws.deserialize_json(data, "secret")
+    assert rv["payload"] == b"hello"

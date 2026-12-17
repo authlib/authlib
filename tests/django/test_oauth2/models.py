@@ -11,6 +11,7 @@ from django.db.models import TextField
 from authlib.common.security import generate_token
 from authlib.oauth2.rfc6749 import AuthorizationCodeMixin
 from authlib.oauth2.rfc6749 import ClientMixin
+from authlib.oauth2.rfc6749 import InvalidGrantError
 from authlib.oauth2.rfc6749 import TokenMixin
 from authlib.oauth2.rfc6749.util import list_to_scope
 from authlib.oauth2.rfc6749.util import scope_to_list
@@ -131,7 +132,9 @@ class CodeGrantMixin:
             return item
 
     def delete_authorization_code(self, authorization_code):
-        authorization_code.delete()
+        deleted, _ = authorization_code.delete()
+        if not deleted:
+            raise InvalidGrantError()
 
     def authenticate_user(self, authorization_code):
         return authorization_code.user

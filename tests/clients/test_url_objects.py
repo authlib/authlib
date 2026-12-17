@@ -6,6 +6,7 @@ from starlette.datastructures import URL as StarletteURL
 
 from authlib.common.urls import url_decode
 from authlib.common.urls import urlparse
+from authlib.integrations.httpx_client import AsyncOAuth1Client
 from authlib.integrations.httpx_client import AsyncOAuth2Client
 from authlib.integrations.httpx_client import OAuth1Client as HttpxOAuth1Client
 from authlib.integrations.httpx_client import OAuth2Client as HttpxOAuth2Client
@@ -182,6 +183,20 @@ def test_httpx_oauth1_fetch_request_token(url_type):
         "client-id", "secret", transport=_httpx_transport(sent)
     ) as client:
         token = client.fetch_request_token(url_type("https://provider.test/request"))
+
+    assert token["oauth_token"] == "t"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url_type", URL_TYPES)
+async def test_async_httpx_oauth1_fetch_request_token(url_type):
+    """The async client accepts a URL object for the request token endpoint."""
+    async with AsyncOAuth1Client(
+        "client-id", "secret", transport=_httpx_transport([])
+    ) as client:
+        token = await client.fetch_request_token(
+            url_type("https://provider.test/request")
+        )
 
     assert token["oauth_token"] == "t"
 

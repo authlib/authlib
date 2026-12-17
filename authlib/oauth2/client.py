@@ -293,7 +293,7 @@ class OAuth2Client:
 
         session_kwargs = self._extract_session_request_params(kwargs)
 
-        if authorization_response and "code=" in authorization_response:
+        if authorization_response:
             grant_type = "authorization_code"
             params = parse_authorization_code_response(
                 authorization_response,
@@ -320,6 +320,10 @@ class OAuth2Client:
 
         if url is None:
             url = self.metadata.get("token_endpoint")
+        elif grant_type == "client_credentials" and not self.metadata.get(
+            "token_endpoint"
+        ):
+            self.metadata["token_endpoint"] = to_unicode(url)
 
         return self._fetch_token(
             to_unicode(url),
@@ -337,7 +341,7 @@ class OAuth2Client:
                 error=token["error"], description=token.get("error_description")
             )
         self.token = token
-        return token
+        return self.token
 
     def refresh_token(
         self, url=None, refresh_token=None, body="", auth=None, headers=None, **kwargs

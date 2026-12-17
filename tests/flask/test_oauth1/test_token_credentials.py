@@ -96,6 +96,8 @@ def test_invalid_token_and_verifiers(app, test_client):
             "oauth_consumer_key": "client",
             "oauth_token": "abc",
             "oauth_verifier": "abc",
+            "oauth_signature_method": "PLAINTEXT",
+            "oauth_signature": "secret&abc-secret",
         },
     )
     data = decode_response(rv.data)
@@ -219,3 +221,40 @@ def test_rsa_sha1_signature(app, test_client):
     rv = test_client.post(url, headers=headers)
     data = decode_response(rv.data)
     assert data["error"] == "invalid_signature"
+
+
+@pytest.mark.parametrize("use_cache", [True, False])
+def test_temporary_credential_of_another_client(app, test_client, db, user, use_cache):
+    """A client cannot exchange the temporary credential of another client.
+
+    Per RFC 5849 §2.3, the server must ensure that the resource owner has
+    authorized the client.
+    """
+    server = create_authorization_server(app, use_cache=use_cache)
+    db.session.add(
+        Client(user_id=user.id, client_id="other", client_secret="other-secret")
+    )
+    db.session.commit()
+    credential = server._hooks["create_temporary_credential"](
+        {"oauth_token": "abc", "oauth_token_secret": "abc-secret"}, "client", "oob"
+    )
+    server._hooks["create_authorization_verifier"](credential, user, "abc-verifier")
+
+    params = [
+        ("oauth_consumer_key", "other"),
+        ("oauth_token", "abc"),
+        ("oauth_verifier", "abc-verifier"),
+        ("oauth_signature_method", "RSA-SHA1"),
+        ("oauth_timestamp", str(int(time.time()))),
+        ("oauth_nonce", "other-client-nonce"),
+    ]
+    base_string = signature.construct_base_string(
+        "POST", "http://localhost/oauth/token", params
+    )
+    sig = signature.rsa_sha1_signature(base_string, read_file_path("rsa_private.pem"))
+    params.append(("oauth_signature", sig))
+    auth_header = "OAuth " + ",".join([f'{k}="{v}"' for k, v in params])
+
+    rv = test_client.post("/oauth/token", headers={"Authorization": auth_header})
+    data = decode_response(rv.data)
+    assert data["error"] == "invalid_token"

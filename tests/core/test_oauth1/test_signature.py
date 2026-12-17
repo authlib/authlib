@@ -1,5 +1,6 @@
 import pytest
 
+from authlib.oauth1 import ClientAuth
 from authlib.oauth1.rfc5849.signature import normalize_base_string_uri
 
 
@@ -46,3 +47,15 @@ def test_normalize_base_string_uri_uses_host_header():
 def test_normalize_base_string_uri_requires_scheme_and_netloc():
     with pytest.raises(ValueError):
         normalize_base_string_uri("/relative/path")
+
+
+def test_client_cannot_sign_malformed_request():
+    """A client that signs a malformed request gets a ValueError."""
+    client = ClientAuth("client-id", "client-secret")
+    with pytest.raises(ValueError, match=r"Found invalid characters: \{'\$'\}"):
+        client.prepare("GET", "https://provider.test/?$top=1", {}, b"")
+
+    client = ClientAuth("client-id", "client-secret", signature_type="QUERY")
+    headers = {"Authorization": "Basic Y2xpZW50OnNlY3JldA=="}
+    with pytest.raises(ValueError, match="Malformed authorization header"):
+        client.prepare("GET", "https://provider.test/", headers, b"")

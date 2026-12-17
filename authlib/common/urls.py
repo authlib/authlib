@@ -118,17 +118,16 @@ def extract_params(raw):
     empty list of parameters. Any other input will result in a return
     value of None.
     """
+    if isinstance(raw, dict):
+        raw = list(raw.items())
+
     if isinstance(raw, (list, tuple)):
         try:
-            raw = dict(raw)
+            pairs = [(k, v) for k, v in raw]
         except (TypeError, ValueError):
             return None
 
-    if isinstance(raw, dict):
-        params = []
-        for k, v in raw.items():
-            params.append((to_unicode(k), to_unicode(v)))
-        return params
+        return [(to_unicode(k), to_unicode(v)) for k, v in pairs]
 
     if not isinstance(raw, str):
         return None

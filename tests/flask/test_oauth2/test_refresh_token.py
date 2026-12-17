@@ -3,6 +3,7 @@ import time
 import pytest
 from flask import json
 
+from authlib.oauth2.rfc6749 import InvalidGrantError
 from authlib.oauth2.rfc6749.grants import RefreshTokenGrant as _RefreshTokenGrant
 
 from .models import Token
@@ -24,10 +25,12 @@ def server(server):
 
         def revoke_old_credential(self, credential):
             now = int(time.time())
-            credential.access_token_revoked_at = now
-            credential.refresh_token_revoked_at = now
-            db.session.add(credential)
+            revoked = Token.query.filter_by(
+                id=credential.id, refresh_token_revoked_at=0
+            ).update({"access_token_revoked_at": now, "refresh_token_revoked_at": now})
             db.session.commit()
+            if not revoked:
+                raise InvalidGrantError()
 
     server.register_grant(RefreshTokenGrant)
     return server
@@ -241,6 +244,27 @@ def test_revoke_old_credential(test_client, token):
     assert rv.status_code == 400
     resp = json.loads(rv.data)
     assert resp["error"] == "invalid_grant"
+
+
+def test_refresh_token_revoked_by_concurrent_request(test_client, token, monkeypatch):
+    """A refresh token that another request revokes in the meantime is refused."""
+
+    def issue_token(self, user, refresh_token):
+        Token.query.filter_by(id=refresh_token.id).update(
+            {"refresh_token_revoked_at": int(time.time())}, synchronize_session=False
+        )
+        return self.generate_token(user=user, scope="profile")
+
+    monkeypatch.setattr(_RefreshTokenGrant, "issue_token", issue_token)
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "refresh_token": "r1"},
+        headers=create_basic_header("client-id", "client-secret"),
+    )
+    assert rv.status_code == 400
+    resp = json.loads(rv.data)
+    assert resp["error"] == "invalid_grant"
+    assert "access_token" not in resp
 
 
 def test_token_generator(test_client, token, app, server):

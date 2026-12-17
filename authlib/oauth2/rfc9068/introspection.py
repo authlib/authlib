@@ -1,5 +1,4 @@
-from joserfc.errors import ExpiredTokenError
-from joserfc.errors import InvalidClaimError
+from joserfc.errors import ClaimError
 
 from authlib.common.errors import ContinueIteration
 from authlib.oauth2.rfc6750.errors import InvalidTokenError
@@ -8,6 +7,7 @@ from ..rfc6749 import JsonResponse
 from ..rfc7662 import IntrospectionEndpoint
 from .claims import JWTAccessTokenClaims
 from .claims import _is_access_token
+from .claims import _read_unverified_access_token
 from .token_validator import JWTBearerTokenValidator
 
 
@@ -50,16 +50,29 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
 
     def create_endpoint_response(self, request):
         """"""
-        # The authorization server first validates the client credentials
+        self._skip_other_tokens(request)
+
         client = self.authenticate_endpoint_client(request)
-
-        # then verifies whether the token was issued to the client making
-        # the revocation request
         token = self.authenticate_token(request, client)
-
-        # the authorization server invalidates the token
         body = self.create_introspection_payload(token)
         return JsonResponse(body)
+
+    def _skip_other_tokens(self, request):
+        """Pass the other tokens to the next endpoint before the client is
+        authenticated, so that the next endpoint authenticates it only once.
+        The signature is verified after the client authentication.
+        """
+        if "token" not in request.form:
+            return
+
+        token = _read_unverified_access_token(request.form["token"])
+        if token is None:
+            raise ContinueIteration()
+
+        # Per RFC 9068 §4, the issuer identifier MUST exactly match the
+        # value of the iss claim.
+        if token.claims.get("iss") != self.issuer:
+            raise ContinueIteration()
 
     def authenticate_token(self, request, client):
         """"""
@@ -85,26 +98,26 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
         if not token:
             return {"active": False}
 
+        # Per RFC 7662 §2.3, an invalid token is not an error response. The
+        # authorization server MUST respond with the active field set to false.
         try:
             token.validate()
-        except ExpiredTokenError:
+        except ClaimError:
             return {"active": False}
-        except InvalidClaimError as exc:
-            if exc.claim == "iss":
-                raise ContinueIteration() from exc
-            raise InvalidTokenError() from exc
 
         payload = {
             "active": True,
             "token_type": "Bearer",
             "client_id": token["client_id"],
-            "scope": token["scope"],
             "sub": token["sub"],
             "aud": token["aud"],
             "iss": token["iss"],
             "exp": token["exp"],
             "iat": token["iat"],
         }
+
+        if "scope" in token:
+            payload["scope"] = token["scope"]
 
         if username := self.get_username(token["sub"]):
             payload["username"] = username

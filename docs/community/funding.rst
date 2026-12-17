@@ -85,5 +85,9 @@ Our Sponsors
 
 Here is our current sponsors, we keep a full list of our sponsors in the Authors page.
 
-.. raw:: html
-  :file: ../_templates/funding.html
+.. figure:: auth0.png
+    :alt: Auth0
+    :height: 100px
+    :target: https://auth0.com/overview?utm_source=authlib&utm_medium=devsponsor&utm_campaign=authlib
+
+    Auth0

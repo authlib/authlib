@@ -63,8 +63,8 @@ class AuthorizationServer(BaseServer):
         if not client:
             raise InvalidClientError()
 
-        self.validate_timestamp_and_nonce(request)
         self.validate_oauth_signature(request)
+        self.validate_timestamp_and_nonce(request)
         return request
 
     def create_temporary_credentials_response(self, request=None):
@@ -186,16 +186,23 @@ class AuthorizationServer(BaseServer):
         if not token:
             raise InvalidTokenError()
 
+        # Per RFC 5849 §2.3, the server MUST ensure that the resource owner has
+        # authorized the provisioning of token credentials to the client.
+        if token.get_client_id() != request.client_id:
+            raise InvalidTokenError()
+
         verifier = request.oauth_params.get("oauth_verifier")
         if not verifier:
             raise MissingRequiredParameterError("oauth_verifier")
 
+        request.credential = token
+        self.validate_oauth_signature(request)
+        self.validate_timestamp_and_nonce(request)
+
         if not token.check_verifier(verifier):
+            self.delete_temporary_credential(request)
             raise InvalidRequestError('Invalid "oauth_verifier"')
 
-        request.credential = token
-        self.validate_timestamp_and_nonce(request)
-        self.validate_oauth_signature(request)
         return request
 
     def create_token_response(self, request):
@@ -240,7 +247,6 @@ class AuthorizationServer(BaseServer):
         try:
             self.validate_token_request(request)
         except OAuth1Error as error:
-            self.delete_temporary_credential(request)
             return self.handle_error_response(error)
 
         credential = self.create_token_credential(request)

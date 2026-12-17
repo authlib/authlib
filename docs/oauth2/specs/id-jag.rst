@@ -133,17 +133,18 @@ after subclassing it to implement all required hooks:
             ).first()
 
         def check_jti(self, claims, jti):
-            if UsedJTI.query.filter_by(issuer=claims["iss"], jti=jti).first():
-                return False
-
-            UsedJTI.create(issuer=claims["iss"], jti=jti, exp=claims["exp"])
-            return True
+            key = "jti:{}-{}".format(claims["iss"], jti)
+            timeout = claims["exp"] - int(time.time()) + self.LEEWAY
+            return cache.add(key, 1, timeout=max(timeout, 1))
 
         def check_id_jag_permission(self, client, user, scopes, claims):
             return AccessPolicy.is_allowed(client, user, scopes)
 
     # Register the grant
     authorization_server.register_grant(IDJAGGrant)
+
+``check_jti`` keeps the ``jti`` until the ID-JAG expires. ``cache.add`` only sets
+the key when it is absent, so two requests with the same ID-JAG cannot both pass.
 
 
 Client Authentication

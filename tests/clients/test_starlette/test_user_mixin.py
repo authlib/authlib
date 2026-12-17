@@ -14,6 +14,7 @@ from starlette.requests import Request
 
 from authlib.integrations.starlette_client import OAuth
 from authlib.integrations.starlette_client import OAuthError
+from authlib.oidc.core import CodeIDToken
 from authlib.oidc.core.grants.util import create_half_hash
 
 from ..asgi_helper import AsyncPathMapDispatch
@@ -238,6 +239,44 @@ async def test_parse_id_token_refused_algorithm(alg, key, algorithms):
     )
     with pytest.raises(UnsupportedAlgorithmError):
         await client.parse_id_token({"id_token": id_token}, nonce="n")
+
+
+@pytest.mark.asyncio
+async def test_parse_id_token_claims_cls_at_hash():
+    """The at_hash claim is checked with a custom claims class."""
+
+    class CustomIDToken(CodeIDToken):
+        pass
+
+    token = get_bearer_token()
+    now = int(time.time())
+    claims = {
+        "sub": "123",
+        "iss": "https://provider.test",
+        "aud": "dev",
+        "iat": now,
+        "exp": now + 3600,
+        "nonce": "n",
+        "at_hash": create_half_hash(token["access_token"], "HS256").decode("utf-8"),
+    }
+
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        jwks={"keys": [secret_key.as_dict()]},
+        issuer="https://provider.test",
+        id_token_signing_alg_values_supported=["HS256"],
+    )
+    token["id_token"] = jwt.encode({"alg": "HS256"}, claims, secret_key)
+    user = await client.parse_id_token(token, nonce="n", claims_cls=CustomIDToken)
+    assert user.sub == "123"
+
+    claims["at_hash"] = "wrong"
+    token["id_token"] = jwt.encode({"alg": "HS256"}, claims, secret_key)
+    with pytest.raises(InvalidClaimError, match="at_hash"):
+        await client.parse_id_token(token, nonce="n", claims_cls=CustomIDToken)
 
 
 @pytest.mark.asyncio

@@ -346,6 +346,144 @@ class StrictCache(SimpleCache):
         raise ValueError(f"Invalid cache key: {key!r}")
 
 
+@pytest.mark.parametrize("cache", [None, SimpleCache()])
+def test_oauth2_authorize_expired_state(cache):
+    """A callback is refused once the state saved in the session has expired."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app, cache=cache)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+
+    with app.test_request_context():
+        client.authorize_redirect("https://client.test/callback", state="foo")
+        session_data = dict(session)
+
+    session_data["_state_dev_foo"]["exp"] = time.time() - 1
+    with app.test_request_context(path="/?code=a&state=foo"):
+        session.update(session_data)
+        with pytest.raises(OAuthError, match="mismatching_state"):
+            client.authorize_access_token()
+
+
+@pytest.mark.parametrize(("with_cache", "limit"), [(False, 5), (True, 10)])
+def test_oauth2_authorize_limits_pending_states(with_cache, limit):
+    """The session keeps the most recent logins of all the clients, and the data
+    of the application.
+    """
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app, cache=SimpleCache() if with_cache else None)
+    clients = [
+        oauth.register(
+            name,
+            client_id="dev",
+            client_secret="dev",
+            access_token_url="https://provider.test/token",
+            authorize_url="https://provider.test/authorize",
+        )
+        for name in ("dev", "dev_work")
+    ]
+    app_data = {"_state_app": "data", "_state_user": {"client": "acme", "exp": 0}}
+    logins = [("dev", "dev_work")[i % 2] + f"_s{i}" for i in range(14)]
+    expected = {f"_state_{login}" for login in logins[-limit:]} | set(app_data)
+
+    with app.test_request_context():
+        session.update(app_data)
+        for i in range(14):
+            clients[i % 2].authorize_redirect(
+                "https://client.test/callback", state=f"s{i}"
+            )
+
+        assert set(session) == expected
+
+
+def test_oauth2_authorize_limits_states_of_previous_versions():
+    """The limit also counts the states saved by Authlib 1.9, which did not
+    contain the name of the client.
+    """
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+
+    with app.test_request_context():
+        now = time.time()
+        for i in range(8):
+            session[f"_state_dev_old{i}"] = {"data": {}, "exp": now + i}
+
+        client.authorize_redirect("https://client.test/callback", state="new")
+        assert set(session) == {"_state_dev_new"} | {
+            f"_state_dev_old{i}" for i in range(4, 8)
+        }
+
+
+def test_oauth2_authorize_session_cookie_size():
+    """Abandoned logins fit in a session cookie, which browsers limit to 4096
+    bytes.
+    """
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    for name in ("provider1", "provider2", "provider3"):
+        oauth.register(
+            name,
+            client_id="a" * 72,
+            client_secret="dev",
+            access_token_url="https://provider.test/token",
+            authorize_url="https://provider.test/authorize",
+            client_kwargs={
+                "scope": "openid email profile",
+                "code_challenge_method": "S256",
+            },
+        )
+
+    @app.route("/login/<name>")
+    def login(name):
+        return oauth.create_client(name).authorize_redirect(
+            "https://www.client.test/auth/provider/callback"
+        )
+
+    test_client = app.test_client()
+    for _ in range(5):
+        for name in ("provider1", "provider2", "provider3"):
+            response = test_client.get(f"/login/{name}")
+
+    cookie = response.headers["Set-Cookie"].split(";")[0]
+    assert len(cookie) < 2500
+
+
+def test_oauth2_authorize_removes_expired_states():
+    """A new login removes the expired states of the same client."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+
+    with app.test_request_context():
+        client.authorize_redirect("https://client.test/callback", state="old")
+        session["_state_dev_old"]["exp"] = time.time() - 1
+        client.authorize_redirect("https://client.test/callback", state="new")
+        assert set(session) == {"_state_dev_new"}
+
+
 def test_oauth2_authorize_unknown_state_with_cache():
     """An unknown state is refused, and never reaches the cache."""
     app = Flask(__name__)
@@ -904,7 +1042,7 @@ def test_oauth2_access_token_with_post():
     )
     payload = {"code": "a", "state": "b"}
     with app.test_request_context(data=payload, method="POST"):
-        session["_state_dev_b"] = {"data": payload}
+        session["_state_dev_b"] = {"data": {"flow": "authorize"}}
         with mock.patch("requests.sessions.Session.send") as send:
             send.return_value = mock_send_value(get_bearer_token())
             token = client.authorize_access_token()
@@ -1391,3 +1529,59 @@ def test_validate_logout_response_invalid_state():
     with app.test_request_context(path="/?state=invalid-state"):
         with pytest.raises(OAuthError, match='Invalid "state" parameter'):
             client.validate_logout_response()
+
+
+def test_authorize_access_token_rejects_logout_state():
+    """The authorization callback refuses the state of a logout request."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    with app.test_request_context():
+        resp = client.logout_redirect(
+            post_logout_redirect_uri="https://client.test/logged-out"
+        )
+        url = resp.headers.get("Location")
+        state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+        session_data = session[f"_state_dev_{state}"]
+
+    with app.test_request_context(path=f"/?code=a&state={state}"):
+        session[f"_state_dev_{state}"] = session_data
+        with pytest.raises(OAuthError, match="mismatching_state"):
+            client.authorize_access_token()
+        assert f"_state_dev_{state}" in session
+
+
+def test_validate_logout_response_rejects_authorization_state():
+    """The logout callback refuses the state of an authorization request."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    with app.test_request_context():
+        resp = client.authorize_redirect("https://client.test/callback")
+        url = resp.headers.get("Location")
+        state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+        session_data = session[f"_state_dev_{state}"]
+
+    with app.test_request_context(path=f"/?state={state}"):
+        session[f"_state_dev_{state}"] = session_data
+        with pytest.raises(OAuthError, match='Invalid "state" parameter'):
+            client.validate_logout_response()
+        assert f"_state_dev_{state}" in session
