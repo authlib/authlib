@@ -1,7 +1,9 @@
 from joserfc import jwt
 from joserfc.errors import DecodeError
 from joserfc.errors import JoseError
+from joserfc.errors import MissingKeyError
 from joserfc.errors import UnsupportedAlgorithmError
+from joserfc.jwk import OctKey
 from joserfc.jws import JWSRegistry
 
 from authlib._joserfc_helpers import audience_matches
@@ -9,8 +11,11 @@ from authlib._joserfc_helpers import import_any_key
 
 from ..rfc6749 import AuthorizationServer
 from ..rfc6749 import ClientMixin
-from ..rfc6749 import InvalidClientError
 from ..rfc6749 import InvalidRequestError
+from ..rfc6749 import OAuth2Error
+from ..rfc6749.authenticate_client import _validate_client
+from ..rfc6749.authorization_server import _get_error_redirect_uri
+from ..rfc6749.authorization_server import _get_error_response_fragment
 from ..rfc6749.requests import BasicOAuth2Payload
 from ..rfc6749.requests import OAuth2Request
 from .errors import InvalidRequestObjectError
@@ -103,32 +108,30 @@ class JWTAuthenticationRequest:
     def parse_authorization_request(
         self, authorization_server: AuthorizationServer, request: OAuth2Request
     ):
-        client_id = request.payload.client_id
-        if client_id is None:
-            raise InvalidClientError(
-                status_code=404,
-                description="Missing 'client_id' parameter.",
-            )
-
-        client = authorization_server.query_client(client_id)
-        if not client:
-            raise InvalidClientError(
-                status_code=404,
-                description="The client does not exist on this server.",
-            )
-
-        if not self._shoud_proceed_with_request_object(request, client):
-            return
-
-        raw_request_object = self._get_raw_request_object(request, client)
-        request_object = self._decode_request_object(
-            request, client, raw_request_object
+        client = _validate_client(
+            authorization_server.query_client, request.payload.client_id
         )
-        _validate_parameter_types(
-            request_object.claims,
-            authorization_server.authorization_parameters,
-            request.payload.state,
-        )
+        request.client = client
+        try:
+            if not self._shoud_proceed_with_request_object(request, client):
+                return
+
+            raw_request_object = self._get_raw_request_object(request, client)
+            request_object = self._decode_request_object(
+                request, client, raw_request_object
+            )
+            _validate_parameter_types(
+                request_object.claims,
+                authorization_server.authorization_parameters,
+                request.payload.state,
+            )
+        except OAuth2Error as error:
+            error.redirect_uri = _get_error_redirect_uri(request, client)
+            error.redirect_fragment = _get_error_response_fragment(
+                authorization_server, request
+            )
+            raise
+
         request.payload = _RequestObjectPayload(request_object.claims)
 
     def validate_grant_parameter_types(self, authorization_server, grant):
@@ -140,10 +143,19 @@ class JWTAuthenticationRequest:
         :raises InvalidRequestObjectError: if a parameter has an invalid type
         """
         payload = grant.request.payload
-        if isinstance(payload, _RequestObjectPayload):
+        if not isinstance(payload, _RequestObjectPayload):
+            return
+
+        try:
             _validate_parameter_types(
                 payload.data, grant.authorization_parameters, payload.state
             )
+        except OAuth2Error as error:
+            error.redirect_uri = _get_error_redirect_uri(
+                grant.request, grant.request.client
+            )
+            error.redirect_fragment = grant.ERROR_RESPONSE_FRAGMENT
+            raise
 
     def _shoud_proceed_with_request_object(
         self,
@@ -206,8 +218,28 @@ class JWTAuthenticationRequest:
     def _decode_request_object(
         self, request, client: ClientMixin, raw_request_object: str
     ):
-        jwks = self.resolve_client_public_key(client)
-        key = import_any_key(jwks)
+        def resolve_key(obj):
+            # Per RFC 9101 §6.2, the signature is validated with a key
+            # associated with the client and the algorithm of the alg header.
+            if JWSRegistry.algorithms[obj.headers()["alg"]].key_type == "oct":
+                secret = self.resolve_client_secret(client)
+                if not secret:
+                    raise MissingKeyError(
+                        "No client secret to verify a Request Object signed "
+                        "with an HMAC algorithm."
+                    )
+
+                return OctKey.import_key(secret)
+
+            key = import_any_key(self.resolve_client_public_key(client))
+            if key is None:
+                raise MissingKeyError(
+                    "No public key to verify a Request Object signed with an "
+                    "asymmetric algorithm."
+                )
+
+            return key(obj) if callable(key) else key
+
         algorithms = self.get_request_object_signing_algorithms(client)
         metadata = self.get_server_metadata() or {}
         if self.get_client_require_signed_request_object(client) or metadata.get(
@@ -215,15 +247,18 @@ class JWTAuthenticationRequest:
         ):
             # Algorithm customization must not weaken the signature requirement.
             algorithms = [algorithm for algorithm in algorithms if algorithm != "none"]
+        algorithms = self._restrict_signing_algorithms(client, algorithms)
 
         try:
             if not algorithms:
                 raise UnsupportedAlgorithmError()
-            request_object = jwt.decode(raw_request_object, key, algorithms=algorithms)
+            request_object = jwt.decode(
+                raw_request_object, resolve_key, algorithms=algorithms
+            )
             self.claims_validator.validate(request_object.claims)
         except UnsupportedAlgorithmError as error:
-            raise InvalidRequestError(
-                "Authorization requests must be signed with supported algorithms.",
+            raise InvalidRequestObjectError(
+                description="The 'alg' of the request object is not accepted.",
                 state=request.payload.state,
             ) from error
         except DecodeError as error:
@@ -264,6 +299,13 @@ class JWTAuthenticationRequest:
             )
 
         return request_object
+
+    def _restrict_signing_algorithms(
+        self, client: ClientMixin, algorithms: list[str]
+    ) -> list[str]:
+        """Narrow the accepted signing algorithms for this client. Extensions
+        for other specifications can override it to add their own rules."""
+        return algorithms
 
     def validate_request_uri(self, request_uri: str, client: ClientMixin) -> bool:
         """Return whether ``request_uri`` may be retrieved for this client.
@@ -340,12 +382,41 @@ class JWTAuthenticationRequest:
             class JWTAuthenticationRequest(rfc9101.JWTAuthenticationRequest):
                 def resolve_client_public_key(self, client):
                     if client.jwks_uri:
-                        data = requests.get(client.jwks_uri).json()
-                        return KeySet.import_key_set(data)
+                        response = requests.get(
+                            client.jwks_uri, timeout=5, allow_redirects=False
+                        )
+                        return KeySet.import_key_set(response.json())
 
-                    return KeySet.import_key_set(client.jwks)
+                    if client.jwks:
+                        return KeySet.import_key_set(client.jwks)
+
+                    return None
+
+        This method runs at the authorization endpoint, before the client and
+        the user are authenticated. Fetch ``jwks_uri`` with a timeout, without
+        following redirects, and preferably from a cache.
+
+        These keys verify the Request Objects signed with an asymmetric
+        algorithm. :meth:`resolve_client_secret` handles HMAC algorithms.
+        Return ``None`` for a client without keys. Then only unsigned request
+        objects are accepted, if ``none`` is an accepted algorithm.
         """
         raise NotImplementedError()
+
+    def resolve_client_secret(self, client: ClientMixin) -> str | bytes | None:
+        """Return the secret of the client, in plain text, to verify the
+        Request Objects signed with ``HS256``, ``HS384`` or ``HS512``. Per
+        OpenID Connect Core §10.1, the key is the ``client_secret``.
+        Developers MAY implement this method::
+
+            def resolve_client_secret(self, client):
+                return client.client_secret
+
+        Return ``None`` when the client has no usable secret, for instance
+        when it has expired. By default, it returns ``None``, and Request
+        Objects signed with an HMAC algorithm are rejected.
+        """
+        return None
 
     def get_server_metadata(self) -> dict:
         """Return server metadata which includes supported grant types,

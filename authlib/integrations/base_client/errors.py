@@ -32,3 +32,25 @@ class MismatchingStateError(OAuthError):
 
 class MismatchingIssuerError(OAuthError):
     error = "mismatching_issuer"
+
+
+class InvalidIDTokenError(OAuthError):
+    """Raised when an ID token cannot be decoded or validated.
+
+    The ``error`` and ``description`` attributes describe the failure, such as
+    ``invalid_claim`` or ``expired_token``. The original error is available as
+    ``__cause__``.
+    """
+
+    error = "invalid_id_token"
+
+
+class InvalidUserInfoError(OAuthError):
+    """Raised when a signed UserInfo response cannot be decoded or validated.
+
+    The ``error`` and ``description`` attributes describe the failure, such as
+    ``invalid_claim`` or ``bad_signature``. The original error is available as
+    ``__cause__``.
+    """
+
+    error = "invalid_userinfo"

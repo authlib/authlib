@@ -28,6 +28,9 @@ class MyClientConfigurationEndpoint(ClientConfigurationEndpoint):
     def check_permission(self, client, request):
         return True
 
+    def delete_client(self, client, request):
+        pass
+
     def get_server_metadata(self):
         return {}
 
@@ -73,3 +76,13 @@ def test_update_body_not_json_object(factory, server, token, body):
     resp = server.create_endpoint_response("client_configuration", request)
     assert resp.status_code == 400
     assert json.loads(resp.content)["error"] == "invalid_request"
+
+
+def test_delete_client(factory, server, token):
+    """Per RFC 9110 §15.3.5, the 204 response has no content and no
+    Content-Type."""
+    request = factory.delete("/register/client-id", HTTP_AUTHORIZATION="bearer a1")
+    resp = server.create_endpoint_response("client_configuration", request)
+    assert resp.status_code == 204
+    assert resp.content == b""
+    assert "Content-Type" not in resp

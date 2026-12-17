@@ -77,6 +77,11 @@ has a built-in tool function:
     from authlib.integrations.flask_oauth1 import create_exists_nonce_func
     exists_nonce = create_exists_nonce_func(cache)
 
+.. warning::
+
+    The cache must define an atomic ``add`` method. With a custom cache class
+    that does not define it, replayed requests can be accepted.
+
 If using database, with SQLAlchemy it would look like:
 
 .. code-block:: python

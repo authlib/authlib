@@ -39,4 +39,6 @@ class BearerTokenValidator(TokenValidator):
                 realm=self.realm, extra_attributes=self.extra_attributes
             )
         if self.scope_insufficient(token.get_scope(), scopes):
-            raise InsufficientScopeError()
+            raise InsufficientScopeError(
+                realm=self.realm, extra_attributes=self.extra_attributes
+            )

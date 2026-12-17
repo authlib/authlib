@@ -1,8 +1,37 @@
+import math
+from urllib.parse import urlparse
+
 from joserfc.errors import InvalidClaimError
 
 from authlib.common.security import is_secure_transport
 from authlib.common.urls import is_valid_url
 from authlib.oauth2.claims import BaseClaims
+from authlib.oauth2.rfc7591.claims import _validate_response_type_grants
+
+_SIGNING_ALG_CLAIMS = [
+    "id_token_signed_response_alg",
+    "userinfo_signed_response_alg",
+    "request_object_signing_alg",
+]
+
+_ENCRYPTION_ALG_CLAIMS = [
+    "id_token_encrypted_response_alg",
+    "userinfo_encrypted_response_alg",
+    "request_object_encryption_alg",
+]
+
+_SYMMETRIC_ENCRYPTION_ALGS = {
+    "dir",
+    "A128KW",
+    "A192KW",
+    "A256KW",
+    "A128GCMKW",
+    "A192GCMKW",
+    "A256GCMKW",
+    "PBES2-HS256+A128KW",
+    "PBES2-HS384+A192KW",
+    "PBES2-HS512+A256KW",
+}
 
 
 class ClientMetadataClaims(BaseClaims):
@@ -46,13 +75,28 @@ class ClientMetadataClaims(BaseClaims):
         "request_object_encryption_enc": str,
         "request_uris": [str],
         "response_types": [str],
+        "grant_types": [str],
     }
+
+    def fetch_sector_identifier_document(self, uri):
+        """Return the document of the ``sector_identifier_uri``. Authlib does
+        not fetch it. Override this method to check the document at
+        registration, per OpenID Connect Registration §5. Raise an exception
+        when the document cannot be fetched: the registration then fails.
+
+        By default, it returns ``None``, and Authlib only checks the URI, not
+        the document.
+
+        :param uri: The ``sector_identifier_uri`` of the client.
+        :return: The parsed JSON document, a list of ``redirect_uri`` values,
+            or ``None`` to skip the check.
+        """
+        return None
 
     def validate(self, now=None, leeway=0):
         super().validate(now, leeway)
         self.validate_token_endpoint_auth_signing_alg()
         self.validate_application_type()
-        self.validate_sector_identifier_uri()
         self.validate_subject_type()
         self.validate_id_token_signed_response_alg()
         self.validate_id_token_encrypted_response_alg()
@@ -68,6 +112,8 @@ class ClientMetadataClaims(BaseClaims):
         self.validate_request_object_encryption_alg()
         self.validate_request_object_encryption_enc()
         self.validate_request_uris()
+        self.validate_response_types()
+        self.validate_sector_identifier_uri()
 
     def _validate_uri(self, key):
         uri = self.get(key)
@@ -75,6 +121,36 @@ class ClientMetadataClaims(BaseClaims):
         for uri in uris:
             if uri and not is_valid_url(uri):
                 raise InvalidClaimError(key)
+
+    def _validate_https_uri(self, key):
+        self._validate_uri(key)
+        uri = self.get(key)
+        if uri and not is_secure_transport(uri, allow_loopback=False):
+            raise InvalidClaimError(key)
+
+    @classmethod
+    def needs_client_secret(cls, client_metadata):
+        """Return ``True`` when a client uses a symmetric algorithm, whose key
+        comes from its ``client_secret``. Otherwise, return ``None`` to leave
+        the decision to the other claims classes.
+        """
+        # Per OpenID Connect Core §10.1, HMAC signatures use the client_secret
+        # as the key.
+        if any(
+            str(client_metadata.get(claim, "")).startswith("HS")
+            for claim in _SIGNING_ALG_CLAIMS
+        ):
+            return True
+
+        # Per OpenID Connect Core §10.2, symmetric encryption keys are derived
+        # from the client_secret.
+        if any(
+            client_metadata.get(claim) in _SYMMETRIC_ENCRYPTION_ALGS
+            for claim in _ENCRYPTION_ALG_CLAIMS
+        ):
+            return True
+
+        return None
 
     @classmethod
     def get_claims_options(cls, metadata):
@@ -156,8 +232,32 @@ class ClientMetadataClaims(BaseClaims):
         Please see Section 5. Providers that use pairwise sub (subject) values SHOULD
         utilize the sector_identifier_uri value provided in the Subject Identifier
         calculation for pairwise identifiers.
+
+        When :meth:`fetch_sector_identifier_document` returns a document, the
+        registration fails if a ``redirect_uri`` of the client is missing from
+        it.
         """
-        self._validate_uri("sector_identifier_uri")
+        self._validate_https_uri("sector_identifier_uri")
+        uri = self.get("sector_identifier_uri")
+        if not uri:
+            return
+
+        try:
+            document = self.fetch_sector_identifier_document(uri)
+        except Exception as exc:
+            raise InvalidClaimError("sector_identifier_uri") from exc
+
+        if document is None:
+            return
+
+        if not isinstance(document, list) or not all(
+            isinstance(item, str) for item in document
+        ):
+            raise InvalidClaimError("sector_identifier_uri")
+
+        redirect_uris = self.get("redirect_uris") or []
+        if any(redirect_uri not in document for redirect_uri in redirect_uris):
+            raise InvalidClaimError("sector_identifier_uri")
 
     def validate_subject_type(self):
         """subject_type requested for responses to this Client.
@@ -165,6 +265,15 @@ class ClientMetadataClaims(BaseClaims):
         The subject_types_supported discovery parameter contains a list of the supported
         subject_type values for the OP. Valid types include pairwise and public.
         """
+        if self.get("subject_type") != "pairwise" or self.get("sector_identifier_uri"):
+            return
+
+        # Per OpenID Connect Core §8.1, if there are multiple hostnames in the
+        # registered redirect_uris, the Client MUST register a
+        # sector_identifier_uri.
+        redirect_uris = self.get("redirect_uris") or []
+        if len({urlparse(uri).hostname for uri in redirect_uris}) > 1:
+            raise InvalidClaimError("sector_identifier_uri")
 
     def validate_id_token_signed_response_alg(self):
         """JWS alg algorithm [JWA] REQUIRED for signing the ID Token issued to this
@@ -252,6 +361,12 @@ class ClientMetadataClaims(BaseClaims):
         request parameter overrides this default value. If omitted, no default Maximum
         Authentication Age is specified.
         """
+        value = self.get("default_max_age")
+        if value is None:
+            return
+
+        if not math.isfinite(value) or value < 0:
+            raise InvalidClaimError("default_max_age")
 
     def validate_require_auth_time(self):
         """Boolean value specifying whether the auth_time Claim in the ID Token is
@@ -278,14 +393,14 @@ class ClientMetadataClaims(BaseClaims):
         """
 
     def validate_initiate_login_uri(self):
-        """RI using the https scheme that a third party can use to initiate a login by
+        """URI using the https scheme that a third party can use to initiate a login by
         the RP, as specified in Section 4 of OpenID Connect Core 1.0 [OpenID.Core].
 
         The URI MUST accept requests via both GET and POST. The Client MUST understand
         the login_hint and iss parameters and SHOULD support the target_link_uri
         parameter.
         """
-        self._validate_uri("initiate_login_uri")
+        self._validate_https_uri("initiate_login_uri")
 
     def validate_request_object_signing_alg(self):
         """JWS [JWS] alg algorithm [JWA] that MUST be used for signing Request Objects
@@ -354,3 +469,15 @@ class ClientMetadataClaims(BaseClaims):
         uris = self.get("request_uris") or []
         if not all(is_secure_transport(uri, allow_loopback=False) for uri in uris):
             raise InvalidClaimError("request_uris")
+
+    def validate_response_types(self):
+        """Per OpenID Connect Registration §2, the grant types that a response
+        type needs MUST be in ``grant_types``. ``code`` needs the
+        ``authorization_code`` grant type, ``token`` and ``id_token`` need the
+        ``implicit`` grant type. The check only runs when the client sends both
+        ``grant_types`` and ``response_types``.
+        """
+        _validate_response_type_grants(
+            self,
+            {"code": "authorization_code", "token": "implicit", "id_token": "implicit"},
+        )

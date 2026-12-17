@@ -10,6 +10,4 @@ def exists_nonce_in_cache(nonce, request, timeout):
     if token:
         key = f"{key}-{token}"
 
-    rv = bool(cache.get(key))
-    cache.set(key, 1, timeout=timeout)
-    return rv
+    return not cache.add(key, 1, timeout=timeout)

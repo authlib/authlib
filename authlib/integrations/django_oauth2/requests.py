@@ -11,19 +11,15 @@ from authlib.oauth2.rfc6749 import JsonRequest
 from authlib.oauth2.rfc6749 import OAuth2Payload
 from authlib.oauth2.rfc6749 import OAuth2Request
 
-_URLENCODED = "application/x-www-form-urlencoded"
+from ..django_helpers import get_form
 
 
 def _get_form(request: HttpRequest) -> QueryDict:
-    """Return the form of the request, for any method.
-
-    Django only parses the form of POST requests.
+    """Return the form of the request, or an empty one if the body was already
+    read.
     """
-    if request.method == "POST" or request.content_type.lower() != _URLENCODED:
-        return request.POST
-
     try:
-        return QueryDict(request.body)
+        return get_form(request)
     except RawPostDataException:
         return request.POST
 

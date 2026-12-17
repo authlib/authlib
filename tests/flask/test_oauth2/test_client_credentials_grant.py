@@ -1,4 +1,5 @@
 import pytest
+from flask import Request
 from flask import json
 
 from authlib.deprecate import AuthlibDeprecationWarning
@@ -257,6 +258,27 @@ def test_missing_scope_rejected(test_client, client, monkeypatch):
     assert resp["error"] == "invalid_scope"
 
 
+def test_disallowed_scope_not_given_default(test_client, client, monkeypatch):
+    """A scope that the client may not use is not given the default scope."""
+
+    def get_allowed_scope(scope):
+        if not scope:
+            return "openid profile"
+        return "" if scope == "disallowed" else scope
+
+    monkeypatch.setattr(client, "get_allowed_scope", get_allowed_scope)
+    headers = create_basic_header("client-id", "client-secret")
+
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": "client_credentials", "scope": "disallowed"},
+        headers=headers,
+    )
+    resp = json.loads(rv.data)
+    assert "access_token" in resp
+    assert "scope" not in resp
+
+
 def test_insecure_transport(test_client, monkeypatch):
     with monkeypatch.context() as m:
         m.delenv("AUTHLIB_INSECURE_TRANSPORT")
@@ -267,3 +289,29 @@ def test_insecure_transport(test_client, monkeypatch):
         )
     assert rv.status_code == 400
     assert json.loads(rv.data)["error"] == "insecure_transport"
+
+
+def test_token_response_with_request_argument(app, server):
+    """The token endpoint processes the request given as argument."""
+    request = Request.from_values(
+        method="POST",
+        path="/oauth/token",
+        data={"grant_type": "client_credentials"},
+        headers=create_basic_header("client-id", "client-secret"),
+    )
+    with app.test_request_context("/"):
+        rv = server.create_token_response(request)
+
+    assert "access_token" in rv.get_json()
+
+
+def test_json_request_with_request_argument(app, server):
+    """The JSON request is created from the request given as argument."""
+    request = Request.from_values(
+        method="POST", path="/oauth/register", json={"client_name": "a"}
+    )
+    with app.test_request_context("/"):
+        json_request = server.create_json_request(request)
+
+    assert json_request.uri == "http://localhost/oauth/register"
+    assert json_request.payload.data == {"client_name": "a"}

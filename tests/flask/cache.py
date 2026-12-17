@@ -46,6 +46,12 @@ class SimpleCache:
         self._cache[key] = (expires, pickle.dumps(value, pickle.HIGHEST_PROTOCOL))
         return True
 
+    def add(self, key, value, timeout=None):
+        if self.has(key):
+            return False
+
+        return self.set(key, value, timeout)
+
     def delete(self, key):
         return self._cache.pop(key, None) is not None
 

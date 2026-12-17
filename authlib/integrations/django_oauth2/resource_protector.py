@@ -29,6 +29,15 @@ class ResourceProtector(_ResourceProtector):
         token_authenticated.send(sender=self.__class__, token=token)
         return token
 
+    def acquire_request_token(self, request, scopes=None):
+        """Acquire the token of the Django request with :meth:`acquire_token`.
+
+        :param request: OAuth2Request instance
+        :param scopes: a list of scope values
+        :return: token object
+        """
+        return self.acquire_token(request.framework_request, scopes)
+
     def __call__(self, scopes=None, optional=False, **kwargs):
         claims = kwargs
         claims["scopes"] = scopes if not callable(scopes) else None

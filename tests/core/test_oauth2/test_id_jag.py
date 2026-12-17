@@ -42,6 +42,9 @@ class _FakeClient:
     def check_grant_type(self, grant_type):
         return grant_type in self._grant_types
 
+    def get_allowed_scope(self, scope):
+        return scope or ""
+
 
 class _FakeUser:
     def __init__(self, sub):
@@ -253,6 +256,15 @@ def test_missing_typ_header(rsa_private):
 
 def test_wrong_typ_header(rsa_private):
     token_str = _raw_jwt(rsa_private, header_extra={"typ": "JWT"})
+    g = _grant({"grant_type": IDJAGGrant.GRANT_TYPE, "assertion": token_str})
+    with pytest.raises(InvalidGrantError, match="typ"):
+        g.validate_token_request()
+
+
+def test_typ_header_with_forbidden_characters(rsa_private):
+    """A typ header with characters not allowed in error_description gives
+    invalid_grant."""
+    token_str = _raw_jwt(rsa_private, header_extra={"typ": 'a"b\\c'})
     g = _grant({"grant_type": IDJAGGrant.GRANT_TYPE, "assertion": token_str})
     with pytest.raises(InvalidGrantError, match="typ"):
         g.validate_token_request()

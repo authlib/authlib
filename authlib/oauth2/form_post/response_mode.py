@@ -41,7 +41,7 @@ class FormPost(ResponseMode):
 
     RESPONSE_MODES = ["form_post"]
 
-    def validate(self, grant, redirect_uri):
+    def validate(self, request, redirect_uri):
         """Refuse a redirect URI that does not use http or https.
 
         :raises InvalidRequestError: without redirection

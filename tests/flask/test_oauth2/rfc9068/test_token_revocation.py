@@ -17,6 +17,7 @@ from ..models import CodeGrantMixin
 from ..models import User
 from ..models import save_authorization_code
 from ..oauth2_server import create_basic_header
+from ..oauth2_server import use_client_secret_jwt
 
 issuer = "https://provider.test/"
 resource_server = "resource-server-id"
@@ -243,3 +244,36 @@ def test_revocation_other_jwt_skipped(test_client, server, claims, jwks, client,
     )
     assert rv.status_code == 200
     assert revoked == [refresh_token]
+
+
+def test_client_authenticated_once(test_client, server, client, revocation_endpoint):
+    """The client is authenticated once when the token goes to the next
+    endpoint, so the jti of its assertion is checked once."""
+
+    class MyRevocationEndpoint(RevocationEndpoint):
+        CLIENT_AUTH_METHODS = ["client_secret_jwt"]
+
+        def query_token(self, token, token_type_hint):
+            return None
+
+    server.register_endpoint(MyRevocationEndpoint)
+    revocation_endpoint.CLIENT_AUTH_METHODS = ["client_secret_jwt"]
+    jtis, data = use_client_secret_jwt(
+        server, client, "https://provider.test/oauth/revoke"
+    )
+    rv = test_client.post("/oauth/revoke", data={"token": "opaque-token", **data})
+    assert rv.status_code == 200
+    assert len(jtis) == 1
+
+
+def test_jwt_client_authenticated_once(
+    test_client, server, client, revocation_endpoint, access_token
+):
+    revocation_endpoint.CLIENT_AUTH_METHODS = ["client_secret_jwt"]
+    jtis, data = use_client_secret_jwt(
+        server, client, "https://provider.test/oauth/revoke"
+    )
+    rv = test_client.post("/oauth/revoke", data={"token": access_token, **data})
+    assert rv.status_code == 400
+    assert rv.json["error"] == "unsupported_token_type"
+    assert len(jtis) == 1

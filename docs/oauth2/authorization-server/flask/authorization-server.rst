@@ -219,6 +219,14 @@ the login system of your application:
         # denied by resource owner
         return server.create_authorization_response(grant=grant, grant_user=None)
 
+.. warning::
+
+    Protect the consent form against CSRF, per :rfc:`6749#section-10.12`.
+    Otherwise, another website can approve a request in the name of the user,
+    with any scope allowed for the client. Flask has no built-in protection. You
+    can use the ``CSRFProtect`` extension of Flask-WTF. Exempt the token endpoint
+    and the other endpoints that clients call directly.
+
 This is a simple demo, the real case should be more complex. There is a little
 more complex demo in https://github.com/authlib/example-oauth2-server.
 

@@ -22,10 +22,10 @@ class ResponseMode:
     #: The ``response_mode`` values that this class encodes.
     RESPONSE_MODES = []
 
-    def validate(self, grant, redirect_uri):
+    def validate(self, request, redirect_uri):
         """Check that the authorization request can use this response mode.
 
-        :param grant: the grant that validates the authorization request
+        :param request: the authorization request, with its ``client``
         :param redirect_uri: the redirect URI of the authorization request
         :raises OAuth2Error: if the request cannot use this response mode
         """
@@ -62,6 +62,10 @@ class MultipleResponseTypes:
 
     def __call__(self, authorization_server):
         authorization_server.register_authorization_parameters({"response_mode": str})
+        authorization_server.register_hook(
+            self._set_error_response_mode,
+            replace=AuthorizationServer.set_error_response_mode,
+        )
         authorization_server.register_hook(
             self.resolve_response_mode,
             after=AuthorizationServer.get_authorization_grant,
@@ -111,11 +115,66 @@ class MultipleResponseTypes:
         response_types = set(grant.request.payload.response_type.split())
         return not response_types & {"token", "id_token"}
 
+    def _set_error_response_mode(
+        self, authorization_server, original, request, grant, error
+    ):
+        """Use the requested response mode for an error raised by
+        get_authorization_grant or its hooks, if the server supports it.
+
+        Per OAuth 2.0 Multiple Response Type Encoding Practices §4 and §5,
+        both successful and error responses SHOULD be returned using the
+        supplied Response Mode.
+        """
+        original(request, grant, error)
+        if grant is not None or not error.redirect_uri:
+            return
+
+        if error.response_mode is not None:
+            return
+
+        response_mode = request.payload.data.get("response_mode")
+        if response_mode not in self.get_supported_response_modes():
+            return
+
+        if response_mode in self.response_modes:
+            try:
+                self.response_modes[response_mode].validate(request, error.redirect_uri)
+            except OAuth2Error:
+                return
+
+        error.response_mode = response_mode
+
     def resolve_response_mode(self, authorization_server, grant):
         """Validate the requested response mode with the authorization request."""
         grant.register_hook(
-            self.validate_response_mode, after=grant.validate_authorization_request
+            self._validate_authorization_request,
+            replace=grant.validate_authorization_request,
         )
+
+    def _validate_authorization_request(self, grant, original):
+        """Validate the authorization request, then its response mode.
+
+        Per OpenID Connect Core §3.1.2.6, the error response parameters are
+        added to the query component of the Redirection URI, unless a
+        different Response Mode was specified. Per OAuth 2.0 Multiple Response
+        Type Encoding Practices §4 and §5, both successful and error responses
+        SHOULD be returned using the supplied Response Mode. An error with a
+        redirect URI uses the response mode that the request can use.
+        """
+        try:
+            redirect_uri = original()
+        except OAuth2Error as error:
+            if error.redirect_uri and error.response_mode is None:
+                try:
+                    self.validate_response_mode(grant, error.redirect_uri)
+                    error.response_mode = grant.response_mode
+                except OAuth2Error as response_mode_error:
+                    error.response_mode = response_mode_error.response_mode
+
+            raise
+
+        self.validate_response_mode(grant, redirect_uri)
+        return redirect_uri
 
     def validate_response_mode(self, grant, redirect_uri):
         """Use the requested response mode for the responses and the errors,
@@ -140,7 +199,7 @@ class MultipleResponseTypes:
                 )
 
             if response_mode in self.response_modes:
-                self.response_modes[response_mode].validate(grant, redirect_uri)
+                self.response_modes[response_mode].validate(grant.request, redirect_uri)
 
         except OAuth2Error as error:
             if error.response_mode is None:
@@ -167,7 +226,7 @@ class MultipleResponseTypes:
                 f"{type(grant).__name__} needs a ResponseMode in MultipleResponseTypes."
             )
 
-        self.response_modes[grant.RESPONSE_MODE].validate(grant, redirect_uri)
+        self.response_modes[grant.RESPONSE_MODE].validate(grant.request, redirect_uri)
 
     def encode_authorization_response(self, authorization_server, original, response):
         """Encode the responses of the response modes besides ``query`` and

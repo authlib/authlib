@@ -20,6 +20,16 @@ def invalid_error_characters(text: str) -> list[str]:
     ]
 
 
+def quoted_string(value) -> str:
+    """Return the value as a quoted-string, for an auth-param of a
+    WWW-Authenticate header.
+
+    :rfc:`9110#section-5.6.4`
+    """
+    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 class OAuth2Error(AuthlibHTTPError):
     def __init__(
         self,
