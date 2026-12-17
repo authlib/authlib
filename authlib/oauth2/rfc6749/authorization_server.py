@@ -536,8 +536,8 @@ class AuthorizationServer(Hookable):
             try:
                 if not isinstance(request, OAuth2Request):
                     request = self.create_oauth2_request(request)
-            except OAuth2Error as error:
-                response = self.handle_error_response(request, error)
+            except OAuth2Error as exc:
+                response = self.handle_error_response(request, exc)
             else:
                 response = self._create_grant_response(
                     request, grant, grant_user, error
