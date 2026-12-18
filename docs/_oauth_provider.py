@@ -285,7 +285,7 @@ class OAuthProvider(_Provider):
                 item = provider.Token.query.filter_by(
                     refresh_token=refresh_token
                 ).first()
-                if item and not item.refresh_token_revoked_at:
+                if item and item.is_refresh_token_active():
                     return item
 
             def authenticate_user(self, credential):
@@ -316,7 +316,8 @@ class OAuthProvider(_Provider):
 
         class MyIntrospectionEndpoint(IntrospectionEndpoint):
             def query_token(self, token, token_type_hint):
-                return provider.Token.query.filter_by(access_token=token).first()
+                if token_type_hint == "access_token":
+                    return provider.Token.query.filter_by(access_token=token).first()
 
             def introspect_token(self, token):
                 return {

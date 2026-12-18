@@ -82,9 +82,6 @@ class Token(db.Model, OAuth2TokenMixin):
     user = db.relationship("User")
     claims_request = db.Column(db.JSON)
 
-    def is_refresh_token_active(self):
-        return not self.refresh_token_revoked_at
-
     def get_client(self):
         return db.session.query(Client).filter_by(client_id=self.client_id).one()
 
