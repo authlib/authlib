@@ -355,7 +355,9 @@ Then revoke the tokens that share the ``grant_id`` of the reused refresh token:
         # ... the methods of the previous example
 
         def revoke_refresh_token_tokens(self, refresh_token, client):
-            item = Token.query.filter_by(refresh_token=refresh_token).first()
+            item = Token.query.filter_by(
+                refresh_token=refresh_token, client_id=client.client_id
+            ).first()
             if not item:
                 return
 
@@ -364,6 +366,9 @@ Then revoke the tokens that share the ``grant_id`` of the reused refresh token:
                 {"access_token_revoked_at": now, "refresh_token_revoked_at": now}
             )
             db.session.commit()
+
+Only the tokens of the client that sent the refresh token are revoked. Another
+client cannot use the refresh token, so its request is not a sign of theft.
 
 ``authenticate_refresh_token`` must not return a revoked refresh token, but
 the revoked tokens must be kept, so that a reused one can be found.

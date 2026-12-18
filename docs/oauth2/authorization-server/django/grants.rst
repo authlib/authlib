@@ -370,11 +370,16 @@ Then revoke the tokens that share the ``grant_id`` of the reused refresh token:
         # ... the methods of the previous example
 
         def revoke_refresh_token_tokens(self, refresh_token, client):
-            item = OAuth2Token.objects.filter(refresh_token=refresh_token).first()
+            item = OAuth2Token.objects.filter(
+                refresh_token=refresh_token, client_id=client.client_id
+            ).first()
             if item:
                 OAuth2Token.objects.filter(grant_id=item.grant_id).update(
                     revoked=True
                 )
+
+Only the tokens of the client that sent the refresh token are revoked. Another
+client cannot use the refresh token, so its request is not a sign of theft.
 
 ``authenticate_refresh_token`` must not return a revoked refresh token, but
 the revoked tokens must be kept, so that a reused one can be found.

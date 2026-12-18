@@ -52,8 +52,10 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
         if not token:
             self.revoke_refresh_token_tokens(refresh_token, client)
             raise InvalidGrantError()
+
         if not token.check_client(client):
             raise InvalidGrantError()
+
         return token
 
     def _validate_token_scope(self, token):
@@ -202,28 +204,37 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
         ``InvalidGrantError`` because another request used the refresh token at
         the same time. The request is then denied with ``invalid_grant``.
 
-        With refresh token rotation, a refresh token that is used again may
-        have been stolen. Per :rfc:`9700#section-4.14.2`, the server cannot tell
-        the attacker from the legitimate client, so it should revoke the active
-        refresh token of the grant. By default, nothing is revoked, because a
-        client that sends the same request again, for instance after a network
-        error, must then ask the user for a new authorization.
+        With refresh token rotation, the server revokes the old refresh token
+        on each refresh, but keeps it. Per :rfc:`6749#section-10.4`, an old
+        refresh token that is used again shows that it may have been stolen.
+        Per :rfc:`9700#section-4.14.2`, the server cannot tell the attacker
+        from the legitimate client, so it should revoke the active refresh
+        token of the grant. By default, nothing is revoked, because a client
+        that sends the same request again, for instance after a network error,
+        must then ask the user for a new authorization.
 
         To support it, link the tokens issued for the same grant, for instance
-        with a ``grant_id`` copied from the previous token on each refresh,
-        then revoke the tokens that share it::
+        with a ``grant_id`` copied from the previous token on each refresh.
+        Then revoke the tokens that share it::
 
             def revoke_refresh_token_tokens(self, refresh_token, client):
-                item = Token.query.filter_by(refresh_token=refresh_token).first()
+                item = Token.query.filter_by(
+                    refresh_token=refresh_token, client_id=client.client_id
+                ).first()
                 if item:
                     Token.query.filter_by(grant_id=item.grant_id).update(
                         {"revoked": True}
                     )
 
-        The method is also called for unknown or expired refresh tokens.
-        In that case, no token should match. The ``client`` is the client that
-        sent the refresh token. It can differ from the client the refresh token
-        was issued to.
+        The method is also called for unknown and expired refresh tokens.
+        No token matches an unknown refresh token. An expired refresh token
+        revokes the tokens of its grant.
+
+        The ``client`` is the client that sent the refresh token. It can differ
+        from the client the refresh token was issued to. Another client cannot
+        use the refresh token, so its request is not a sign of theft. Only
+        revoke the tokens of the same client, as in the example. Otherwise, any
+        client that holds an old refresh token can revoke the grant.
 
         :param refresh_token: the ``refresh_token`` string sent by the client.
         :param client: the authenticated client.
