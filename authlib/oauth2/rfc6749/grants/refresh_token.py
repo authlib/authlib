@@ -49,7 +49,10 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
             raise InvalidRequestError("Missing 'refresh_token' in request.")
 
         token = self.authenticate_refresh_token(refresh_token)
-        if not token or not token.check_client(client):
+        if not token:
+            self.revoke_refresh_token_tokens(refresh_token, client)
+            raise InvalidGrantError()
+        if not token.check_client(client):
             raise InvalidGrantError()
         return token
 
@@ -123,7 +126,11 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
 
         self.request.user = user
         self.save_token(token)
-        self.revoke_old_credential(refresh_token)
+        try:
+            self.revoke_old_credential(refresh_token)
+        except InvalidGrantError:
+            self.revoke_refresh_token_tokens(self.request.form["refresh_token"], client)
+            raise
         return JsonResponse(token, headers=self.TOKEN_RESPONSE_HEADER)
 
     def issue_token(self, user, refresh_token):
@@ -186,3 +193,38 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
             token
         """
         raise NotImplementedError()
+
+    def revoke_refresh_token_tokens(self, refresh_token, client):
+        """Revoke the tokens of the grant of a refresh token that is used again.
+
+        The grant calls this method when :meth:`authenticate_refresh_token`
+        returns ``None``, or when :meth:`revoke_old_credential` raises an
+        ``InvalidGrantError`` because another request used the refresh token at
+        the same time. The request is then denied with ``invalid_grant``.
+
+        With refresh token rotation, a refresh token that is used again may
+        have been stolen. Per :rfc:`9700#section-4.14.2`, the server cannot tell
+        the attacker from the legitimate client, so it should revoke the active
+        refresh token of the grant. By default, nothing is revoked, because a
+        client that sends the same request again, for instance after a network
+        error, must then ask the user for a new authorization.
+
+        To support it, link the tokens issued for the same grant, for instance
+        with a ``grant_id`` copied from the previous token on each refresh,
+        then revoke the tokens that share it::
+
+            def revoke_refresh_token_tokens(self, refresh_token, client):
+                item = Token.query.filter_by(refresh_token=refresh_token).first()
+                if item:
+                    Token.query.filter_by(grant_id=item.grant_id).update(
+                        {"revoked": True}
+                    )
+
+        The method is also called for unknown or expired refresh tokens.
+        In that case, no token should match. The ``client`` is the client that
+        sent the refresh token. It can differ from the client the refresh token
+        was issued to.
+
+        :param refresh_token: the ``refresh_token`` string sent by the client.
+        :param client: the authenticated client.
+        """
