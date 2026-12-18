@@ -31,16 +31,11 @@ implemented. This example uses the Flask-SQLAlchemy token model:
                 return Token.query.filter_by(access_token=token_string).first()
             if token_type_hint == 'refresh_token':
                 return Token.query.filter_by(refresh_token=token_string).first()
-            # without token_type_hint
-            item = Token.query.filter_by(access_token=token_string).first()
-            if item:
-                return item
-            return Token.query.filter_by(refresh_token=token_string).first()
 
         def revoke_token(self, token, request):
             now = int(time.time())
             token.access_token_revoked_at = now
-            if request.form['token'] != token.access_token:
+            if request.refresh_token is not None:
                 token.refresh_token_revoked_at = now
             db.session.add(token)
             db.session.commit()
@@ -56,10 +51,23 @@ After the registration, you can create a response with:
     def revoke_token():
         return authorization_server.create_endpoint_response(MyRevocationEndpoint.ENDPOINT_NAME)
 
-``token_type_hint`` is ``None`` when the request has no hint or an unknown
-one. If no token is found with the hint, the endpoint calls ``query_token``
-again with ``None``. Per :rfc:`RFC 7009 §2.1 <7009#section-2.1>`, the hint may be wrong, so
-``revoke_token`` must not trust it to know which token was presented.
+The endpoint calls :meth:`~RevocationEndpoint.query_token` for each type of
+:attr:`~RevocationEndpoint.SUPPORTED_TOKEN_TYPES`, ``access_token`` then
+``refresh_token``. The type of the ``token_type_hint`` comes first. Per
+:rfc:`RFC 7009 §2.1 <7009#section-2.1>`, the hint only changes the order of the
+search. :meth:`~RevocationEndpoint.query_token` must only search the given type.
+
+When the presented token is a refresh token, the endpoint saves it as
+``request.refresh_token``. Per :rfc:`RFC 7009 §2.1 <7009#section-2.1>`, revoking a
+refresh token should also revoke the access tokens of the same grant. This example
+only revokes the access token of the same record. After a refresh token rotation,
+the access tokens issued with the previous refresh tokens stay active.
+
+To revoke the tokens of other formats on the same endpoint, register them with
+:meth:`~RevocationEndpoint.register_token_format`, as described in
+:ref:`introspection_token_formats`. The tokens of a format that does not inherit
+from :class:`RevocationTokenFormat` get an ``unsupported_token_type`` error, per
+:rfc:`RFC 7009 §2.2.1 <7009#section-2.2.1>`.
 
 By default, clients can authenticate with ``client_secret_basic``,
 ``client_secret_post`` or ``none``, so public clients can revoke their tokens.
@@ -76,6 +84,9 @@ API Reference
     :member-order: bysource
     :members:
     :inherited-members:
+
+.. autoclass:: RevocationTokenFormat
+    :members:
 
 .. invisible-code-block: python
 

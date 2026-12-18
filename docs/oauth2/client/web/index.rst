@@ -616,6 +616,10 @@ refused:
         client_kwargs={'scope': 'openid profile'},
     )
 
+When the UserInfo response is invalid, ``userinfo()`` raises
+``InvalidUserInfoError``, an ``OAuthError``. Its ``description`` attribute
+tells what failed.
+
 Encrypted UserInfo responses are not supported.
 
 .. _`OpenID Connect Core §5.3.2`: https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse
@@ -709,6 +713,18 @@ Without a discovery endpoint, pass the missing values to ``register``:
         issuer='https://example.com',
         jwks={"keys": [...]}
     )
+
+When the ``id_token`` is invalid, ``authorize_access_token`` raises
+``InvalidIDTokenError``. It is an ``OAuthError``. Its ``error`` and
+``description`` attributes tell what failed, for instance ``expired_token`` or
+``invalid_claim``::
+
+    from authlib.integrations.base_client import InvalidIDTokenError
+
+    try:
+        token = oauth.google.authorize_access_token(request)
+    except InvalidIDTokenError as error:
+        return f"Login failed: {error.description}", 400
 
 
 Custom claims

@@ -80,7 +80,7 @@ def create_revocation_endpoint(session, token_model):
             token.access_token_revoked_at = now
             # Per RFC 7009 §2.1, revoking a refresh token also invalidates
             # the access token.
-            if request.form["token"] != token.access_token:
+            if request.refresh_token is not None:
                 token.refresh_token_revoked_at = now
 
             session.add(token)

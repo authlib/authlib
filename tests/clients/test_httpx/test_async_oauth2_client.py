@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import time
 from copy import deepcopy
 from unittest import mock
@@ -235,6 +236,39 @@ async def test_token_auth_method_client_secret_post():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "encode_client_credentials,credentials",
+    [
+        (True, "demo%3Afoo:s%2B%2F%3D"),
+        (False, "demo:foo:s+/="),
+    ],
+    ids=["encoded", "not-encoded"],
+)
+async def test_token_auth_method_client_secret_basic(
+    encode_client_credentials, credentials
+):
+    """Per RFC 6749 §2.3.1, the credentials are encoded before they are
+    sent, unless the encoding is disabled.
+    """
+    url = "https://provider.test/token"
+    expected = "Basic " + base64.b64encode(credentials.encode()).decode()
+
+    async def assert_func(request):
+        assert request.headers["authorization"] == expected
+
+    transport = ASGITransport(AsyncMockDispatch(default_token, assert_func=assert_func))
+    async with AsyncOAuth2Client(
+        "demo:foo",
+        "s+/=",
+        encode_client_credentials=encode_client_credentials,
+        transport=transport,
+    ) as client:
+        token = await client.fetch_token(url, code="v")
+
+    assert token == default_token
+
+
+@pytest.mark.asyncio
 async def test_access_token_response_hook():
     url = "https://provider.test/token"
 
@@ -401,6 +435,29 @@ async def test_auto_refresh_token_after_explicit_client_credentials():
         client.token = dict(access_token="a", token_type="bearer", expires_at=100)
         await client.get("https://resource.test/user")
         assert client.token["access_token"] == default_token["access_token"]
+
+
+@pytest.mark.asyncio
+async def test_auto_refresh_token_with_fetch_token_url():
+    """Without a token_endpoint, a new token is fetched from the fetch_token URL."""
+    urls = []
+
+    async def assert_func(request):
+        urls.append(str(request.url))
+
+    transport = ASGITransport(AsyncMockDispatch(default_token, assert_func=assert_func))
+
+    async with AsyncOAuth2Client("foo", transport=transport) as client:
+        await client.fetch_token("https://provider.test/token")
+
+        client.token = dict(access_token="a", token_type="bearer", expires_at=100)
+        await client.get("https://resource.test/user")
+
+    assert urls == [
+        "https://provider.test/token",
+        "https://provider.test/token",
+        "https://resource.test/user",
+    ]
 
 
 @pytest.mark.asyncio

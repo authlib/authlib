@@ -8,7 +8,13 @@ OAuth 2.0 Token Introspection.
 """
 
 from .introspection import IntrospectionEndpoint
+from .introspection import IntrospectionTokenFormat
 from .models import IntrospectionToken
 from .token_validator import IntrospectTokenValidator
 
-__all__ = ["IntrospectionEndpoint", "IntrospectionToken", "IntrospectTokenValidator"]
+__all__ = [
+    "IntrospectionEndpoint",
+    "IntrospectionToken",
+    "IntrospectionTokenFormat",
+    "IntrospectTokenValidator",
+]

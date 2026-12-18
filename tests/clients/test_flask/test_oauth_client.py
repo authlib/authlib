@@ -1,3 +1,4 @@
+import base64
 import time
 from unittest import mock
 
@@ -371,12 +372,14 @@ def test_oauth2_authorize_expired_state(cache):
             client.authorize_access_token()
 
 
-@pytest.mark.parametrize("cache", [None, SimpleCache()])
-def test_oauth2_authorize_limits_pending_states(cache):
-    """Abandoned logins do not make the session grow without limit."""
+@pytest.mark.parametrize(("with_cache", "limit"), [(False, 5), (True, 10)])
+def test_oauth2_authorize_limits_pending_states(with_cache, limit):
+    """The session keeps the most recent logins of all the clients, and the data
+    of the application.
+    """
     app = Flask(__name__)
     app.secret_key = "!"
-    oauth = OAuth(app, cache=cache)
+    oauth = OAuth(app, cache=SimpleCache() if with_cache else None)
     clients = [
         oauth.register(
             name,
@@ -387,15 +390,79 @@ def test_oauth2_authorize_limits_pending_states(cache):
         )
         for name in ("dev", "dev_work")
     ]
+    app_data = {"_state_app": "data", "_state_user": {"client": "acme", "exp": 0}}
+    logins = [("dev", "dev_work")[i % 2] + f"_s{i}" for i in range(14)]
+    expected = {f"_state_{login}" for login in logins[-limit:]} | set(app_data)
 
     with app.test_request_context():
-        clients[1].authorize_redirect("https://client.test/callback", state="other")
-        for i in range(12):
-            clients[0].authorize_redirect("https://client.test/callback", state=f"s{i}")
+        session.update(app_data)
+        for i in range(14):
+            clients[i % 2].authorize_redirect(
+                "https://client.test/callback", state=f"s{i}"
+            )
 
-        assert set(session) == {"_state_dev_work_other"} | {
-            f"_state_dev_s{i}" for i in range(2, 12)
+        assert set(session) == expected
+
+
+def test_oauth2_authorize_limits_states_of_previous_versions():
+    """The limit also counts the states saved by Authlib 1.9, which did not
+    contain the name of the client.
+    """
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+
+    with app.test_request_context():
+        now = time.time()
+        for i in range(8):
+            session[f"_state_dev_old{i}"] = {"data": {}, "exp": now + i}
+
+        client.authorize_redirect("https://client.test/callback", state="new")
+        assert set(session) == {"_state_dev_new"} | {
+            f"_state_dev_old{i}" for i in range(4, 8)
         }
+
+
+def test_oauth2_authorize_session_cookie_size():
+    """Abandoned logins fit in a session cookie, which browsers limit to 4096
+    bytes.
+    """
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    for name in ("provider1", "provider2", "provider3"):
+        oauth.register(
+            name,
+            client_id="a" * 72,
+            client_secret="dev",
+            access_token_url="https://provider.test/token",
+            authorize_url="https://provider.test/authorize",
+            client_kwargs={
+                "scope": "openid email profile",
+                "code_challenge_method": "S256",
+            },
+        )
+
+    @app.route("/login/<name>")
+    def login(name):
+        return oauth.create_client(name).authorize_redirect(
+            "https://www.client.test/auth/provider/callback"
+        )
+
+    test_client = app.test_client()
+    for _ in range(5):
+        for name in ("provider1", "provider2", "provider3"):
+            response = test_client.get(f"/login/{name}")
+
+    cookie = response.headers["Set-Cookie"].split(";")[0]
+    assert len(cookie) < 2500
 
 
 def test_oauth2_authorize_removes_expired_states():
@@ -981,6 +1048,46 @@ def test_oauth2_access_token_with_post():
             send.return_value = mock_send_value(get_bearer_token())
             token = client.authorize_access_token()
             assert token["access_token"] == "a"
+
+
+@pytest.mark.parametrize(
+    "config,kwargs,credentials",
+    [
+        ({}, {}, b"dev:s%2B%2F%3D"),
+        ({}, {"encode_client_credentials": False}, b"dev:s+/="),
+        ({"DEV_ENCODE_CLIENT_CREDENTIALS": False}, {}, b"dev:s+/="),
+        ({"DEV_ENCODE_CLIENT_CREDENTIALS": "False"}, {}, b"dev:s+/="),
+        (
+            {"DEV_ENCODE_CLIENT_CREDENTIALS": False},
+            {"encode_client_credentials": True, "overwrite": True},
+            b"dev:s+/=",
+        ),
+    ],
+    ids=["default", "register", "config", "config-string", "overwrite"],
+)
+def test_oauth2_access_token_encoded_credentials(config, kwargs, credentials):
+    """The encoding of the client credentials can be disabled in register or
+    in the configuration.
+    """
+    app = Flask(__name__)
+    app.secret_key = "!"
+    app.config.update(DEV_CLIENT_ID="dev", DEV_CLIENT_SECRET="s+/=", **config)
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        **kwargs,
+    )
+    payload = {"code": "a", "state": "b"}
+    with app.test_request_context(data=payload, method="POST"):
+        session["_state_dev_b"] = {"data": {"flow": "authorize"}}
+        with mock.patch("requests.sessions.Session.send") as send:
+            send.return_value = mock_send_value(get_bearer_token())
+            client.authorize_access_token()
+            request = send.call_args[0][0]
+            expected = base64.b64encode(credentials).decode()
+            assert request.headers["Authorization"] == f"Basic {expected}"
 
 
 def test_oauth2_access_denied_with_post():

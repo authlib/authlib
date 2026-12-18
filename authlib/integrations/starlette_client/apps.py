@@ -14,6 +14,7 @@ class StarletteAppMixin:
     async def save_authorize_data(self, request, **kwargs):
         state = kwargs.pop("state", None)
         if state:
+            kwargs.pop("url", None)
             kwargs["flow"] = "authorize"
             await self.framework.set_state_data(request.session, state, kwargs)
         else:

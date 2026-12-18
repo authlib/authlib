@@ -7,6 +7,8 @@ from ..base_client import FrameworkIntegration
 
 
 class StarletteIntegration(FrameworkIntegration):
+    _session_in_cookie = True
+
     async def _get_cache_data(self, key: Hashable):
         value = await self.cache.get(key)
         if not value:
@@ -42,23 +44,20 @@ class StarletteIntegration(FrameworkIntegration):
     async def set_state_data(
         self, session: dict[str, Any] | None, state: str, data: Any
     ):
-        key_prefix = f"_state_{self.name}_"
-        key = f"{key_prefix}{state}"
+        key = f"_state_{self.name}_{state}"
         now = time.time()
         if self.cache:
             await self.cache.set(key, json.dumps({"data": data}), self.expires_in)
             if session is not None:
-                # clear old state data to avoid session size growing
-                for old_key in list(session.keys()):
-                    if old_key.startswith(key_prefix):
-                        session.pop(old_key)
-                session[key] = {"exp": now + self.expires_in}
+                self._limit_session_state(session)
+                session[key] = {"exp": now + self.expires_in, "client": self.name}
         elif session is not None:
-            # clear old state data to avoid session size growing
-            for old_key in list(session.keys()):
-                if old_key.startswith(key_prefix):
-                    session.pop(old_key)
-            session[key] = {"data": data, "exp": now + self.expires_in}
+            self._limit_session_state(session)
+            session[key] = {
+                "data": data,
+                "exp": now + self.expires_in,
+                "client": self.name,
+            }
 
     async def clear_state_data(self, session: dict[str, Any] | None, state: str):
         key = f"_state_{self.name}_{state}"

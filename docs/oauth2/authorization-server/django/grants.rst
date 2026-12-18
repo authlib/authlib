@@ -172,6 +172,27 @@ calls ``revoke_authorization_code_tokens``, as for any reused code. A lock taken
 in ``query_authorization_code`` is not enough if ``save_token`` commits the
 transaction, because the commit releases the lock.
 
+Refresh Tokens
+~~~~~~~~~~~~~~
+
+By default, the grant issues a refresh token to a client that may use the
+``refresh_token`` grant type. The server also needs a
+``refresh_token_generator`` in ``AUTHLIB_OAUTH2_PROVIDER``. To decide for each
+code, re-implement :meth:`~AuthorizationCodeGrant.should_issue_refresh_token`.
+For instance, to issue a refresh token only for an ``offline`` scope:
+
+.. code-block:: python
+
+    from authlib.oauth2.rfc6749.util import scope_to_list
+
+    class AuthorizationCodeGrant(grants.AuthorizationCodeGrant):
+        # ... the methods of the previous example
+
+        def should_issue_refresh_token(self, client, authorization_code):
+            if not client.check_grant_type("refresh_token"):
+                return False
+            return "offline" in scope_to_list(authorization_code.get_scope())
+
 Implicit Grant
 --------------
 
@@ -267,8 +288,7 @@ provides it as a grant type, implement it with a subclass of
             except OAuth2Token.DoesNotExist:
                 return None
 
-            # if refresh tokens expire, also check the expiration here
-            if not item.is_revoked():
+            if item.is_refresh_token_active():
                 return item
 
         def authenticate_user(self, credential):
@@ -285,7 +305,9 @@ provides it as a grant type, implement it with a subclass of
     server.register_grant(RefreshTokenGrant)
 
 Two requests can use the same refresh token at the same time. Only one of them
-can revoke it. The other one gets an ``invalid_grant`` error.
+can revoke it. The other one gets an ``invalid_grant`` error, and the grant
+calls ``revoke_refresh_token_tokens``, as for any reused refresh token, see
+below.
 
 Default allowed :ref:`client_auth_methods`: ``client_secret_basic``.
 You can add more in the subclass:
@@ -304,6 +326,62 @@ response. Developers can change this behavior with:
 
     class RefreshTokenGrant(grants.RefreshTokenGrant):
         INCLUDE_NEW_REFRESH_TOKEN = True
+
+Reused Refresh Tokens
+~~~~~~~~~~~~~~~~~~~~~
+
+With ``INCLUDE_NEW_REFRESH_TOKEN``, each refresh issues a new refresh token and
+revokes the old one. If an old refresh token is used again, it may have been
+stolen: either the attacker or the legitimate client already used it. Per
+:rfc:`9700#section-4.14.2`, the server cannot tell them apart, so it should
+revoke the active refresh token. The grant calls
+:meth:`~RefreshTokenGrant.revoke_refresh_token_tokens` with the refresh token
+string and the client before it denies the request. By default, this method
+does nothing, because a client that sends the same request again, for instance
+after a network error, must then ask the user for a new authorization.
+
+To revoke the tokens, link the tokens issued for the same grant. For instance,
+add a ``grant_id`` field to the ``OAuth2Token`` model, and fill it in
+``save_token``. A token issued by the refresh token grant takes the
+``grant_id`` of the previous token, ``request.refresh_token``:
+
+.. code-block:: python
+
+    import uuid
+
+    from authlib.integrations.django_oauth2 import AuthorizationServer
+
+    class MyAuthorizationServer(AuthorizationServer):
+        def save_token(self, token, request):
+            if request.refresh_token:
+                grant_id = request.refresh_token.grant_id
+            else:
+                grant_id = uuid.uuid4().hex
+            return super().save_token({**token, "grant_id": grant_id}, request)
+
+Then revoke the tokens that share the ``grant_id`` of the reused refresh token:
+
+.. code-block:: python
+
+    class RefreshTokenGrant(grants.RefreshTokenGrant):
+        INCLUDE_NEW_REFRESH_TOKEN = True
+
+        # ... the methods of the previous example
+
+        def revoke_refresh_token_tokens(self, refresh_token, client):
+            item = OAuth2Token.objects.filter(
+                refresh_token=refresh_token, client_id=client.client_id
+            ).first()
+            if item:
+                OAuth2Token.objects.filter(grant_id=item.grant_id).update(
+                    revoked=True
+                )
+
+Only the tokens of the client that sent the refresh token are revoked. Another
+client cannot use the refresh token, so its request is not a sign of theft.
+
+``authenticate_refresh_token`` must not return a revoked refresh token, but
+the revoked tokens must be kept, so that a reused one can be found.
 
 Custom Grant Types
 ------------------
@@ -342,6 +420,28 @@ Creating a custom grant type with **BaseGrant**:
             # only needed if using TokenEndpointMixin
             # return a JsonResponse(token)
             ...
+
+In ``validate_token_request``, resolve the requested scope with
+``self.resolve_scope()``. It calls ``client.get_allowed_scope()``, which gives
+the default scope of a request without scope, per :rfc:`6749#section-3.3`. It
+raises ``InvalidScopeError`` when ``client.get_allowed_scope()`` returns
+``None``. Pass the result to ``self.generate_token()``:
+
+.. code-block:: python
+
+    class MyCustomGrant(BaseGrant, TokenEndpointMixin):
+        def validate_token_request(self):
+            ...
+            self.request.scope = self.resolve_scope(self.request.payload.scope)
+
+        def create_token_response(self):
+            token = self.generate_token(
+                user=self.request.user, scope=self.request.scope
+            )
+            ...
+
+The token generator does not give a default scope. It only removes the scopes
+that the client may not use.
 
 For a better understanding, you can read the source code of the built-in
 grant types. And there are extended grant types defined by other specs:
