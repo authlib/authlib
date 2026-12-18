@@ -204,6 +204,16 @@ def test_reused_refresh_token_not_revoked_by_default(
     assert "access_token" in refresh(factory, server, new_refresh_token)
 
 
+def test_refresh_token_of_another_client(factory, server, token, monkeypatch):
+    """A refresh token of another client is denied, and nothing is revoked."""
+    token.client_id = "other-client"
+    token.save()
+    revoked = record_revoked_tokens(monkeypatch)
+
+    assert refresh(factory, server, "r1")["error"] == "invalid_grant"
+    assert revoked == []
+
+
 def test_invalid_scope(factory, server, token):
     server.scopes_supported = ["profile"]
     request = factory.post(

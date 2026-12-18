@@ -349,6 +349,16 @@ def test_reused_refresh_token_not_revoked_by_default(
     assert "access_token" in refresh(test_client, new_refresh_token)
 
 
+def test_refresh_token_of_another_client(test_client, token, monkeypatch):
+    """A refresh token of another client is denied, and nothing is revoked."""
+    token.client_id = "other-client"
+    db.session.commit()
+    revoked = record_revoked_tokens(monkeypatch)
+
+    assert refresh(test_client, "r1")["error"] == "invalid_grant"
+    assert revoked == []
+
+
 def test_token_generator(test_client, token, app, server):
     m = "tests.flask.test_oauth2.oauth2_server:token_generator"
     app.config.update({"OAUTH2_ACCESS_TOKEN_GENERATOR": m})
