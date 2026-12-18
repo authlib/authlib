@@ -96,9 +96,24 @@ class ClientMetadataClaims(BaseClaims):
         value.
         """
         uris = self.get("redirect_uris")
-        if uris:
-            for uri in uris:
-                self._validate_uri("redirect_uris", uri)
+        if not uris:
+            return
+
+        for uri in uris:
+            # Per RFC 8252 §7.1, a native app can use a private-use URI scheme
+            # without a host, like "com.example.app:/oauth2redirect". Per RFC
+            # 8252 §8.4, "any private-use URI scheme that doesn't contain a
+            # period character (".") SHOULD be rejected."
+            try:
+                scheme = urlparse.urlparse(uri).scheme
+            except ValueError:
+                raise InvalidClaimError("redirect_uris") from None
+
+            host_required = "." not in scheme
+            if not is_valid_url(
+                uri, fragments_allowed=False, host_required=host_required
+            ):
+                raise InvalidClaimError("redirect_uris")
 
     def validate_token_endpoint_auth_method(self):
         """String indicator of the requested authentication method for the

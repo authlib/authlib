@@ -23,6 +23,39 @@ def test_validate_redirect_uris_userinfo(uri):
         claims.validate()
 
 
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "com.example.app:/oauth2redirect/example-provider",
+        "com.example.app:callback",
+        "com.example.app://callback",
+        "myapp://callback",
+    ],
+)
+def test_validate_redirect_uris_private_use_scheme(uri):
+    """Per RFC 8252 §7.1, native apps can use a private-use URI scheme. The
+    host can be omitted when the scheme contains a period."""
+    claims = ClientMetadataClaims({"redirect_uris": [uri]}, {})
+    claims.validate()
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "myapp:/callback",
+        "javascript:alert(1)",
+        "https:/callback",
+        "com.example.app:/callback#fragment",
+        "http://[not-an-ip]/cb",
+    ],
+)
+def test_validate_redirect_uris_without_host(uri):
+    """Per RFC 8252 §8.4, a URI without a host needs a period in its scheme."""
+    claims = ClientMetadataClaims({"redirect_uris": [uri]}, {})
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
 def test_validate_client_uri():
     claims = ClientMetadataClaims({"client_uri": "foo"}, {})
     with pytest.raises(InvalidClaimError):

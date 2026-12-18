@@ -138,7 +138,13 @@ def extract_params(raw):
         return None
 
 
-def is_valid_url(url: str, fragments_allowed=True):
+def is_valid_url(url: str, fragments_allowed=True, host_required=True):
+    """Check that the URL is absolute and has no userinfo component.
+
+    :param url: The URL to check.
+    :param fragments_allowed: Accept a URL with a fragment.
+    :param host_required: Reject a URL without a host.
+    """
     try:
         parsed = urlparse.urlparse(url)
     except ValueError:
@@ -150,5 +156,7 @@ def is_valid_url(url: str, fragments_allowed=True):
         return False
 
     return bool(
-        parsed.scheme and parsed.hostname and (fragments_allowed or not parsed.fragment)
+        parsed.scheme
+        and (parsed.hostname or not host_required)
+        and (fragments_allowed or not parsed.fragment)
     )
