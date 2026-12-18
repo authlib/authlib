@@ -233,6 +233,11 @@ OpenID Claims
     :members:
 
 
+.. autoclass:: RefreshIDToken
+    :show-inheritance:
+    :members:
+
+
 .. autoclass:: ImplicitIDToken
     :show-inheritance:
     :members:

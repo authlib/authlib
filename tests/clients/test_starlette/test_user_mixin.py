@@ -101,6 +101,58 @@ async def test_parse_id_token():
         await client.parse_id_token(token, nonce="n", claims_options=claims_options)
 
 
+ORIGINAL_CLAIMS = {
+    "sub": "123",
+    "iss": "https://provider.test",
+    "aud": "dev",
+    "auth_time": 1000,
+}
+
+
+def register_refresh_client():
+    oauth = OAuth()
+    return oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        jwks={"keys": [secret_key.as_dict()]},
+        issuer="https://provider.test",
+        id_token_signing_alg_values_supported=["HS256"],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("new", "ok"), [({}, True), ({"sub": "456"}, False)])
+async def test_parse_refreshed_id_token(new, ok):
+    now = int(time.time())
+    claims = {**ORIGINAL_CLAIMS, "iat": now, "exp": now + 3600, **new}
+    id_token = jwt.encode({"alg": "HS256"}, claims, secret_key)
+    token = {"access_token": "at", "id_token": id_token}
+
+    client = register_refresh_client()
+    if ok:
+        user = await client.parse_refreshed_id_token(token, ORIGINAL_CLAIMS)
+        assert user.sub == "123"
+    else:
+        with raises_id_token_error(InvalidClaimError):
+            await client.parse_refreshed_id_token(token, ORIGINAL_CLAIMS)
+
+
+@pytest.mark.asyncio
+async def test_parse_refreshed_id_token_without_id_token():
+    client = register_refresh_client()
+    token = {"access_token": "at"}
+    assert await client.parse_refreshed_id_token(token, ORIGINAL_CLAIMS) is None
+
+
+@pytest.mark.asyncio
+async def test_parse_refreshed_id_token_without_original():
+    client = register_refresh_client()
+    token = {"access_token": "at", "id_token": "x"}
+    with pytest.raises(ValueError, match="original"):
+        await client.parse_refreshed_id_token(token, None)
+
+
 @pytest.mark.parametrize("token_nonce", [None, "wrong", "n"])
 @pytest.mark.asyncio
 async def test_parse_id_token_nonce_supported(token_nonce):
