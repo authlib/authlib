@@ -23,6 +23,7 @@ from .responses import AuthorizationResponse
 from .responses import JsonResponse
 from .responses import OAuth2Response
 from .responses import _encode_redirect
+from .token_endpoint import TokenEndpoint
 from .util import scope_to_list
 
 
@@ -295,6 +296,15 @@ class AuthorizationServer(Hookable):
             endpoint.server = self
 
         endpoints = self._endpoints.setdefault(endpoint.ENDPOINT_NAME, [])
+        if endpoints and isinstance(endpoint, TokenEndpoint):
+            deprecate(
+                f"Registering several '{endpoint.ENDPOINT_NAME}' endpoints is "
+                "deprecated. To handle several token formats, register them on "
+                "one endpoint with 'register_token_format'.",
+                version="1.11.0",
+                stacklevel=4,
+            )
+
         endpoints.append(endpoint)
 
     def get_authorization_grant(self, request):

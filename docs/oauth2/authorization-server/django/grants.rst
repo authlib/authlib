@@ -288,8 +288,7 @@ provides it as a grant type, implement it with a subclass of
             except OAuth2Token.DoesNotExist:
                 return None
 
-            # if refresh tokens expire, also check the expiration here
-            if not item.is_revoked():
+            if item.is_refresh_token_active():
                 return item
 
         def authenticate_user(self, credential):

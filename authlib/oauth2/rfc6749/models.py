@@ -236,6 +236,25 @@ class TokenMixin:
         """
         raise NotImplementedError()
 
+    def is_refresh_token_active(self):
+        """A method to define if the refresh token of this token is active:
+        not expired and not revoked. It does not depend on the access token.
+        For instance, there are columns ``refresh_token_expires_at`` and
+        ``refresh_token_revoked`` in the table::
+
+            def is_refresh_token_active(self):
+                if self.refresh_token_revoked:
+                    return False
+                return self.refresh_token_expires_at > now
+
+        The introspection endpoint calls it for refresh tokens. Use it in
+        :meth:`~authlib.oauth2.rfc6749.grants.RefreshTokenGrant.authenticate_refresh_token`
+        too, so that both endpoints agree.
+
+        :return: boolean
+        """
+        raise NotImplementedError()
+
     def get_user(self):
         """A method to get the user object associated with this token:
 

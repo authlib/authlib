@@ -266,8 +266,7 @@ provides it as a grant type; implement it with a subclass of
     class RefreshTokenGrant(grants.RefreshTokenGrant):
         def authenticate_refresh_token(self, refresh_token):
             item = Token.query.filter_by(refresh_token=refresh_token).first()
-            # if refresh tokens expire, also check the expiration here
-            if item and not item.refresh_token_revoked_at:
+            if item and item.is_refresh_token_active():
                 return item
 
         def authenticate_user(self, credential):

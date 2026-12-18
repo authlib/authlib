@@ -1,4 +1,5 @@
 from authlib.common.errors import ContinueIteration
+from authlib.deprecate import deprecate
 from authlib.oauth2.rfc6750.errors import InvalidTokenError
 from authlib.oauth2.rfc9068.claims import _is_access_token
 from authlib.oauth2.rfc9068.claims import _read_unverified_access_token
@@ -9,7 +10,11 @@ from ..rfc7009 import RevocationEndpoint
 
 
 class JWTRevocationEndpoint(RevocationEndpoint):
-    r"""JWTRevocationEndpoint inherits from :rfc:`7009`
+    r"""Deprecated: register a :class:`~authlib.oauth2.rfc9068.JWTAccessTokens`
+    token format on a :class:`~authlib.oauth2.rfc7009.RevocationEndpoint`
+    instead. This class will be removed in 1.11.
+
+    JWTRevocationEndpoint inherits from :rfc:`7009`
     :class:`~authlib.oauth2.rfc7009.RevocationEndpoint`.
 
     The JWT access tokens cannot be revoked.
@@ -40,6 +45,11 @@ class JWTRevocationEndpoint(RevocationEndpoint):
     """
 
     def __init__(self, issuer, server=None, **kwargs):
+        deprecate(
+            "'JWTRevocationEndpoint' is deprecated. Register a "
+            "'JWTAccessTokens' token format on a 'RevocationEndpoint' instead.",
+            version="1.11.0",
+        )
         super().__init__(server=server, **kwargs)
         self.issuer = issuer
 
