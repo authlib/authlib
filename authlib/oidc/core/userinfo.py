@@ -157,9 +157,8 @@ class UserInfoEndpoint:
         return None
 
     def get_server_metadata(self) -> dict:
-        """Return the server metadata, with
-        ``userinfo_signing_alg_values_supported`` when the server publishes
-        it::
+        """Return the server metadata. :meth:`get_supported_algorithms` reads
+        ``userinfo_signing_alg_values_supported`` from it::
 
             def get_server_metadata(self):
                 return {
@@ -173,17 +172,25 @@ class UserInfoEndpoint:
     def get_supported_algorithms(self) -> list[str]:
         """Return the supported algorithms for userinfo signing.
         By default, it returns ``userinfo_signing_alg_values_supported`` from
-        :meth:`get_server_metadata`, or the recommended algorithms from
-        ``joserfc`` when it is not defined.
+        :meth:`get_server_metadata`. If the server does not publish it, it
+        returns the recommended algorithms from ``joserfc``.
+
+        Without ``userinfo_signing_alg_values_supported``, client registration
+        accepts any ``userinfo_signed_response_alg``. A client that registers
+        another algorithm then gets an error from this endpoint. Publish the
+        metadata to reject such clients at registration.
+
         Developer can override this method to customize the supported algorithms::
 
             def get_supported_algorithms(self) -> list[str]:
                 return ["RS256"]
         """
-        metadata = self.get_server_metadata() or {}
-        algorithms = metadata.get("userinfo_signing_alg_values_supported")
+        algorithms = self.get_server_metadata().get(
+            "userinfo_signing_alg_values_supported"
+        )
         if algorithms is None:
             return JWSRegistry.recommended
+
         return algorithms
 
     def generate_user_info(self, user, scope: str, claims: dict | None) -> UserInfo:

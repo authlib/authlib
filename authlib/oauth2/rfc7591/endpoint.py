@@ -84,11 +84,11 @@ class ClientRegistrationEndpoint:
             json_data.update(data)
 
         client_metadata = {}
-        server_metadata = self.get_server_metadata() or {}
+        server_metadata = self.get_server_metadata()
         for claims_class in self.claims_classes:
             options = (
                 claims_class.get_claims_options(server_metadata)
-                if hasattr(claims_class, "get_claims_options")
+                if hasattr(claims_class, "get_claims_options") and server_metadata
                 else {}
             )
             claims = claims_class(json_data, {}, options, server_metadata)
