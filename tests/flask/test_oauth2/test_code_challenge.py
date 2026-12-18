@@ -320,6 +320,27 @@ def test_plain_code_challenge_success(test_client):
     assert "access_token" in resp
 
 
+def test_empty_code_challenge_method_means_plain(test_client):
+    """Per RFC 6749 §3.1, an empty code_challenge_method is a missing one.
+    The token endpoint then checks the code_verifier with "plain"."""
+    code_verifier = generate_token(48)
+    url = authorize_url + "&code_challenge=" + code_verifier
+    rv = test_client.post(url + "&code_challenge_method=", data={"user_id": "1"})
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+
+    rv = test_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": params["code"],
+            "code_verifier": code_verifier,
+            "client_id": "client-id",
+        },
+    )
+    resp = json.loads(rv.data)
+    assert "access_token" in resp
+
+
 def test_s256_code_challenge_success(test_client):
     code_verifier = generate_token(48)
     code_challenge = create_s256_code_challenge(code_verifier)

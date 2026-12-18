@@ -25,8 +25,8 @@ class ResourceProtector(BaseServer):
             raise InvalidTokenError()
 
         request.credential = token
-        self.validate_timestamp_and_nonce(request)
         self.validate_oauth_signature(request)
+        self.validate_timestamp_and_nonce(request)
         return request
 
     def get_token_credential(self, request):

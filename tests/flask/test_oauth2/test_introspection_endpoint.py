@@ -238,3 +238,28 @@ def test_refresh_token_expiry_defaults():
     assert PlainToken().is_refresh_token_expired() is True
     # The SQLAlchemy mixin has no refresh token lifetime.
     assert OAuth2TokenMixin.is_refresh_token_expired(Token()) is False
+
+
+def test_confidential_client_without_secret(test_client, token, client, monkeypatch):
+    """A confidential client cannot authenticate with its client_id only."""
+    monkeypatch.setattr(
+        MyIntrospectionEndpoint,
+        "CLIENT_AUTH_METHODS",
+        ["client_secret_basic", "none"],
+    )
+    rv = test_client.post(
+        "/oauth/introspect", data={"token": "a1", "client_id": "client-id"}
+    )
+    assert rv.status_code == 401
+    assert json.loads(rv.data)["error"] == "invalid_client"
+
+    client.set_client_metadata(
+        {"scope": "profile", "token_endpoint_auth_method": "none"}
+    )
+    db.session.add(client)
+    db.session.commit()
+    rv = test_client.post(
+        "/oauth/introspect", data={"token": "a1", "client_id": "client-id"}
+    )
+    assert rv.status_code == 200
+    assert json.loads(rv.data)["active"] is True

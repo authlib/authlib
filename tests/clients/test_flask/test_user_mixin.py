@@ -5,19 +5,26 @@ import pytest
 import requests
 from flask import Flask
 from joserfc import jwt
+from joserfc.errors import BadSignatureError
+from joserfc.errors import ExpiredTokenError
 from joserfc.errors import InvalidClaimError
 from joserfc.errors import InvalidKeyIdError
+from joserfc.errors import JoseError
 from joserfc.errors import MissingClaimError
 from joserfc.errors import UnsupportedAlgorithmError
 from joserfc.jwk import KeySet
 from joserfc.jwk import OctKey
 
+from authlib.common.errors import AuthlibBaseError
+from authlib.integrations.base_client import InvalidUserInfoError
 from authlib.integrations.flask_client import OAuth
-from authlib.integrations.flask_client import OAuthError
+from authlib.oidc.core import CodeIDToken
 from authlib.oidc.core.grants.util import create_half_hash
 
 from ..util import get_bearer_token
 from ..util import get_bearer_token_with_claims
+from ..util import raises_id_token_error
+from ..util import raises_userinfo_error
 from ..util import read_key_file
 
 secret_key = OctKey.import_key("test-oct-secret", {"kty": "oct", "kid": "f"})
@@ -86,8 +93,60 @@ def test_parse_id_token():
         assert user.sub == "123"
 
         claims_options = {"iss": {"value": "https://wrong-provider.test"}}
-        with pytest.raises(InvalidClaimError):
+        with raises_id_token_error(InvalidClaimError):
             client.parse_id_token(token, "n", claims_options)
+
+
+ORIGINAL_CLAIMS = {
+    "sub": "123",
+    "iss": "https://provider.test",
+    "aud": "dev",
+    "auth_time": 1000,
+}
+
+
+def register_refresh_client(app):
+    oauth = OAuth(app)
+    return oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        jwks={"keys": [secret_key.as_dict()]},
+        issuer="https://provider.test",
+        id_token_signing_alg_values_supported=["HS256"],
+    )
+
+
+@pytest.mark.parametrize(("new", "ok"), [({}, True), ({"sub": "456"}, False)])
+def test_parse_refreshed_id_token(new, ok):
+    now = int(time.time())
+    claims = {**ORIGINAL_CLAIMS, "iat": now, "exp": now + 3600, **new}
+    id_token = jwt.encode({"alg": "HS256"}, claims, secret_key)
+    token = {"access_token": "at", "id_token": id_token}
+
+    app = Flask(__name__)
+    app.secret_key = "!"
+    client = register_refresh_client(app)
+    with app.test_request_context():
+        if ok:
+            user = client.parse_refreshed_id_token(token, ORIGINAL_CLAIMS)
+            assert user.sub == "123"
+        else:
+            with raises_id_token_error(InvalidClaimError):
+                client.parse_refreshed_id_token(token, ORIGINAL_CLAIMS)
+
+
+def test_parse_refreshed_id_token_without_id_token():
+    client = register_refresh_client(Flask(__name__))
+    token = {"access_token": "at"}
+    assert client.parse_refreshed_id_token(token, ORIGINAL_CLAIMS) is None
+
+
+def test_parse_refreshed_id_token_without_original():
+    client = register_refresh_client(Flask(__name__))
+    token = {"access_token": "at", "id_token": "x"}
+    with pytest.raises(ValueError, match="original"):
+        client.parse_refreshed_id_token(token, None)
 
 
 @pytest.mark.parametrize("token_nonce", [None, "wrong", "n"])
@@ -127,14 +186,15 @@ def test_parse_id_token_nonce_supported(token_nonce):
             assert client.parse_id_token(token, nonce="n").sub == "123"
         else:
             error = MissingClaimError if token_nonce is None else InvalidClaimError
-            with pytest.raises(error):
+            with raises_id_token_error(error):
                 client.parse_id_token(token, nonce="n")
 
         # Only the application can explicitly omit the expected nonce.
         assert client.parse_id_token(token, nonce=None).sub == "123"
 
 
-def test_runtime_error_fetch_jwks_uri():
+def test_unknown_kid_without_jwks_uri():
+    """An unknown kid without jwks_uri raises an InvalidIDTokenError."""
     token = get_bearer_token()
     now = int(time.time())
     claims = {
@@ -165,7 +225,7 @@ def test_runtime_error_fetch_jwks_uri():
     )
     with app.test_request_context():
         token["id_token"] = id_token
-        with pytest.raises(RuntimeError):
+        with raises_id_token_error(InvalidKeyIdError):
             client.parse_id_token(token, "n")
 
 
@@ -213,7 +273,7 @@ def test_force_fetch_jwks_uri():
             assert user.sub == "123"
 
 
-def _create_id_token(alg, key, iss="https://provider.test"):
+def _create_id_token(alg, key, iss="https://provider.test", **extra_claims):
     now = int(time.time())
     claims = {
         "sub": "123",
@@ -222,6 +282,7 @@ def _create_id_token(alg, key, iss="https://provider.test"):
         "iat": now,
         "exp": now + 3600,
         "nonce": "n",
+        **extra_claims,
     }
     return jwt.encode({"alg": alg}, claims, key, algorithms=[alg])
 
@@ -241,12 +302,31 @@ def _register_client(**kwargs):
     return app, client
 
 
+def test_parse_id_token_claims_cls_at_hash():
+    """The at_hash claim is checked with a custom claims class."""
+
+    class CustomIDToken(CodeIDToken):
+        pass
+
+    app, client = _register_client(id_token_signing_alg_values_supported=["HS256"])
+    token = get_bearer_token()
+    at_hash = create_half_hash(token["access_token"], "HS256").decode("utf-8")
+    with app.test_request_context():
+        token["id_token"] = _create_id_token("HS256", secret_key, at_hash=at_hash)
+        user = client.parse_id_token(token, nonce="n", claims_cls=CustomIDToken)
+        assert user.sub == "123"
+
+        token["id_token"] = _create_id_token("HS256", secret_key, at_hash="wrong")
+        with raises_id_token_error(InvalidClaimError, match="at_hash"):
+            client.parse_id_token(token, nonce="n", claims_cls=CustomIDToken)
+
+
 def test_parse_id_token_default_algorithm():
     """Without id_token_signing_alg_values_supported, only RS256 is accepted."""
     app, client = _register_client()
     token = {"id_token": _create_id_token("HS256", secret_key)}
     with app.test_request_context():
-        with pytest.raises(UnsupportedAlgorithmError):
+        with raises_id_token_error(UnsupportedAlgorithmError):
             client.parse_id_token(token, nonce="n")
 
 
@@ -258,7 +338,7 @@ def test_parse_id_token_none_algorithm():
     )
     token = {"id_token": _create_id_token("none", None)}
     with app.test_request_context():
-        with pytest.raises(UnsupportedAlgorithmError):
+        with raises_id_token_error(UnsupportedAlgorithmError):
             client.parse_id_token(token, nonce="n")
 
 
@@ -268,7 +348,7 @@ def test_parse_id_token_claims_options_keep_issuer():
     token = {"id_token": _create_id_token("HS256", secret_key, "https://other.test")}
     claims_options = {"email": {"essential": False}}
     with app.test_request_context():
-        with pytest.raises(InvalidClaimError):
+        with raises_id_token_error(InvalidClaimError):
             client.parse_id_token(token, nonce="n", claims_options=claims_options)
 
 
@@ -278,7 +358,7 @@ def test_parse_id_token_only_none_algorithm():
     app, client = _register_client(id_token_signing_alg_values_supported=["none"])
     token = {"id_token": _create_id_token("HS256", secret_key)}
     with app.test_request_context():
-        with pytest.raises(UnsupportedAlgorithmError):
+        with raises_id_token_error(UnsupportedAlgorithmError):
             client.parse_id_token(token, nonce="n")
 
 
@@ -296,7 +376,7 @@ def test_parse_id_token_claims_options_iss_without_value():
     token = {"id_token": _create_id_token("HS256", secret_key, "https://other.test")}
     claims_options = {"iss": {"essential": True}}
     with app.test_request_context():
-        with pytest.raises(InvalidClaimError):
+        with raises_id_token_error(InvalidClaimError):
             client.parse_id_token(token, nonce="n", claims_options=claims_options)
     assert claims_options == {"iss": {"essential": True}}
 
@@ -347,12 +427,12 @@ def test_parse_id_token_unknown_kid_refresh_interval():
     with app.test_request_context():
         with mock.patch("requests.sessions.Session.send", fake_send):
             for _ in range(3):
-                with pytest.raises(InvalidKeyIdError):
+                with raises_id_token_error(InvalidKeyIdError):
                     client.parse_id_token({"id_token": id_token}, nonce="n")
             assert len(fetches) == 1
 
             client._jwk_set_refreshed_at -= client.jwks_refresh_interval
-            with pytest.raises(InvalidKeyIdError):
+            with raises_id_token_error(InvalidKeyIdError):
                 client.parse_id_token({"id_token": id_token}, nonce="n")
             assert len(fetches) == 2
 
@@ -453,7 +533,7 @@ def test_fetch_userinfo_signed_jwt_rejects_wrong_issuer():
             "requests.sessions.Session.send",
             make_signed_userinfo_response(id_token),
         ):
-            with pytest.raises(InvalidClaimError):
+            with raises_userinfo_error(InvalidClaimError):
                 client.userinfo()
 
 
@@ -475,7 +555,7 @@ def test_fetch_userinfo_signed_jwt_rejects_wrong_audience():
             "requests.sessions.Session.send",
             make_signed_userinfo_response(id_token),
         ):
-            with pytest.raises(InvalidClaimError):
+            with raises_userinfo_error(InvalidClaimError):
                 client.userinfo()
 
 
@@ -500,7 +580,7 @@ def test_fetch_userinfo_signed_jwt_rejects_bad_signature():
         ):
             from joserfc.errors import BadSignatureError
 
-            with pytest.raises(BadSignatureError):
+            with raises_userinfo_error(BadSignatureError):
                 client.userinfo()
 
 
@@ -522,7 +602,7 @@ def test_fetch_userinfo_signed_jwt_rejects_missing_sub():
             "requests.sessions.Session.send",
             make_signed_userinfo_response(id_token),
         ):
-            with pytest.raises(MissingClaimError):
+            with raises_userinfo_error(MissingClaimError):
                 client.userinfo()
 
 
@@ -543,7 +623,7 @@ def test_fetch_userinfo_signed_jwt_rejects_missing_iss():
             "requests.sessions.Session.send",
             make_signed_userinfo_response(id_token),
         ):
-            with pytest.raises(MissingClaimError):
+            with raises_userinfo_error(MissingClaimError):
                 client.userinfo()
 
 
@@ -564,7 +644,7 @@ def test_fetch_userinfo_signed_jwt_rejects_missing_aud():
             "requests.sessions.Session.send",
             make_signed_userinfo_response(id_token),
         ):
-            with pytest.raises(MissingClaimError):
+            with raises_userinfo_error(MissingClaimError):
                 client.userinfo()
 
 
@@ -602,7 +682,7 @@ def test_fetch_userinfo_signed_jwt_requires_aud_without_client_id():
             "requests.sessions.Session.send",
             make_signed_userinfo_response(id_token),
         ):
-            with pytest.raises(MissingClaimError):
+            with raises_userinfo_error(MissingClaimError):
                 client.userinfo()
 
 
@@ -665,7 +745,7 @@ def test_fetch_userinfo_signed_jwt_rejects_unsupported_alg():
             "requests.sessions.Session.send",
             make_signed_userinfo_response(id_token),
         ):
-            with pytest.raises(UnsupportedAlgorithmError):
+            with raises_userinfo_error(UnsupportedAlgorithmError):
                 client.userinfo()
 
 
@@ -784,7 +864,7 @@ def test_fetch_userinfo_signed_response_alg():
             "requests.sessions.Session.send",
             make_signed_userinfo_response(encode_signed_userinfo(claims)),
         ):
-            with pytest.raises(UnsupportedAlgorithmError):
+            with raises_userinfo_error(UnsupportedAlgorithmError):
                 client.userinfo()
 
 
@@ -802,7 +882,7 @@ def test_fetch_userinfo_json_with_signed_response_alg():
 
     with app.test_request_context():
         with mock.patch("requests.sessions.Session.send", fake_send):
-            with pytest.raises(OAuthError, match="not signed"):
+            with pytest.raises(InvalidUserInfoError, match="not signed"):
                 client.userinfo()
 
 
@@ -857,7 +937,7 @@ def test_fetch_userinfo_json_sub_mismatch(payload):
             "requests.sessions.Session.send",
             make_json_userinfo_response(payload),
         ):
-            with pytest.raises(OAuthError, match="sub"):
+            with pytest.raises(InvalidUserInfoError, match="sub"):
                 client.userinfo(token=get_bearer_token_with_claims())
 
 
@@ -877,7 +957,7 @@ def test_fetch_userinfo_signed_jwt_sub_mismatch():
             "requests.sessions.Session.send",
             make_signed_userinfo_response(encode_signed_userinfo(claims)),
         ):
-            with pytest.raises(OAuthError, match="sub"):
+            with pytest.raises(InvalidUserInfoError, match="sub"):
                 client.userinfo(token=get_bearer_token_with_claims())
 
 
@@ -892,7 +972,7 @@ def test_fetch_userinfo_sub_mismatch_with_stored_token():
             "requests.sessions.Session.send",
             make_json_userinfo_response({"sub": "456"}),
         ):
-            with pytest.raises(OAuthError, match="sub"):
+            with pytest.raises(InvalidUserInfoError, match="sub"):
                 client.userinfo()
 
 
@@ -908,3 +988,47 @@ def test_fetch_userinfo_sub_ignores_claims_without_sub():
         ):
             user = client.userinfo(token=token)
             assert user.sub == "123"
+
+
+@pytest.mark.parametrize(
+    "case,cause",
+    [("expired", ExpiredTokenError), ("bad_signature", BadSignatureError)],
+)
+def test_parse_id_token_errors_are_authlib_errors(case, cause):
+    """ID token failures can be caught as AuthlibBaseError."""
+    now = int(time.time())
+    claims = {"sub": "123", "iss": "https://provider.test", "aud": "dev"}
+    claims.update({"iat": now, "exp": now + 3600, "nonce": "n"})
+    key = secret_key
+    if case == "expired":
+        claims.update({"iat": now - 7200, "exp": now - 3600})
+    else:
+        key = OctKey.import_key("another-oct-secret", {"kty": "oct", "kid": "f"})
+
+    token = {"id_token": jwt.encode({"alg": "HS256"}, claims, key)}
+    app, client = _register_client(id_token_signing_alg_values_supported=["HS256"])
+    with app.test_request_context():
+        with pytest.raises(AuthlibBaseError) as exc_info:
+            client.parse_id_token(token, nonce="n")
+
+    assert isinstance(exc_info.value.__cause__, cause)
+    assert exc_info.value.error == cause.error
+    assert exc_info.value.description == exc_info.value.__cause__.description
+
+
+def test_parse_id_token_invalid_jwk_set():
+    """An invalid JWK set from the provider raises an InvalidIDTokenError."""
+    app = Flask(__name__)
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        jwks={"keys": [{"kty": "unknown"}]},
+        issuer="https://provider.test",
+        id_token_signing_alg_values_supported=["HS256"],
+    )
+    token = {"id_token": _create_id_token("HS256", secret_key)}
+    with app.test_request_context():
+        with raises_id_token_error(JoseError):
+            client.parse_id_token(token, nonce="n")

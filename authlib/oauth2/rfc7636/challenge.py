@@ -48,6 +48,12 @@ class CodeChallenge:
 
     To change which clients must use PKCE, override
     :meth:`is_code_challenge_required`.
+
+    The extension can also be registered on ``OpenIDHybridGrant``. The hybrid
+    grant then checks the ``code_challenge`` of the authorization request.
+    The ``code_verifier`` is checked when the code is exchanged, by the
+    ``AuthorizationCodeGrant`` and its own ``CodeChallenge``. Use the same
+    class on both grants, so they apply the same rules.
     """
 
     #: defaults to "plain" if not present in the request
@@ -78,10 +84,11 @@ class CodeChallenge:
             self.validate_code_challenge,
             after=grant.validate_authorization_request_payload,
         )
-        grant.register_hook(
-            self.validate_code_verifier,
-            after=grant.validate_token_request,
-        )
+        if hasattr(grant, "validate_token_request"):
+            grant.register_hook(
+                self.validate_code_verifier,
+                after=grant.validate_token_request,
+            )
 
     def validate_code_challenge(self, grant, redirect_uri):
         request: OAuth2Request = grant.request
@@ -105,6 +112,7 @@ class CodeChallenge:
             raise InvalidRequestError("Invalid 'code_challenge'")
 
         # Per RFC 7636 §4.3, a missing code_challenge_method means "plain".
+        # Per RFC 6749 §3.1, an empty parameter is a missing one.
         method = method or self.DEFAULT_CODE_CHALLENGE_METHOD
         if method not in self.SUPPORTED_CODE_CHALLENGE_METHOD:
             raise InvalidRequestError("Unsupported 'code_challenge_method'")
@@ -144,8 +152,7 @@ class CodeChallenge:
 
         # 4.6. Server Verifies code_verifier before Returning the Tokens
         method = self.get_authorization_code_challenge_method(authorization_code)
-        if method is None:
-            method = self.DEFAULT_CODE_CHALLENGE_METHOD
+        method = method or self.DEFAULT_CODE_CHALLENGE_METHOD
 
         func = self.CODE_CHALLENGE_METHODS.get(method)
         if not func:

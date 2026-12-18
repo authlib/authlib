@@ -14,17 +14,19 @@ from authlib.oauth2.rfc6749.errors import InvalidRequestError
 
 from ._legacy import LegacyMixin
 from .util import OPENID_AUTHORIZATION_PARAMETERS
-from .util import call_generate_user_info
 from .util import create_half_hash
+from .util import generate_client_user_info
 from .util import get_requested_claims
 from .util import has_multiple_response_types
 from .util import is_openid_scope
 from .util import is_requested_sub_unmet
+from .util import require_redirect_uri
 from .util import resolve_authentication
 from .util import set_id_token_hint_sub
 from .util import set_silent
 from .util import validate_nonce
 from .util import validate_prompt_none
+from .util import validate_request_object_support
 from .util import validate_request_prompt
 from .util import validate_requested_sub
 from .util import validate_response_mode
@@ -90,6 +92,38 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         """
         raise NotImplementedError()
 
+    def get_client_sub(self, client, sub):
+        """Return the ``sub`` claim of the user for this client.
+
+        ``sub`` is the ``sub`` claim that :meth:`generate_user_info` returns.
+        Override this method when the ``sub`` claim depends on the client, for
+        instance with pairwise subject identifiers, per OpenID Connect Core
+        §8.1::
+
+            def get_client_sub(self, client, sub):
+                if client.client_metadata.get("subject_type") == "pairwise":
+                    return compute_pairwise_sub(client, sub)
+                return sub
+
+        The ID token and the check of the requested ``sub`` use it. Override it with the same result in
+        every class that implements :meth:`generate_user_info`, and in
+        :meth:`~authlib.oidc.backchannel.BackchannelLogoutSender.get_client_sub`.
+        Defaults to ``sub`` unchanged.
+        """
+        return sub
+
+    def query_authorization_client(self):
+        """Return the client of the authorization request. Then reject the
+        request when it has no ``redirect_uri``. The error is not redirected
+        to a default redirect URI of the client.
+
+        :raises InvalidClientError: if ``client_id`` is missing or unknown
+        :raises InvalidRequestError: if ``redirect_uri`` is missing
+        """
+        client = super().query_authorization_client()
+        require_redirect_uri(self)
+        return client
+
     def validate_authorization_request(self):
         redirect_uri = super().validate_authorization_request()
         validate_response_mode(self, redirect_uri)
@@ -100,6 +134,7 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
                 redirect_fragment=True,
             )
         try:
+            validate_request_object_support(self.request)
             validate_nonce(self.request, self.exists_nonce, required=True)
             set_id_token_hint_sub(self.request, self)
         except OAuth2Error as error:
@@ -169,6 +204,37 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         params = [(k, token[k]) for k in token]
         return params
 
+    def get_authorization_request_claims(self, request):
+        """Return the claims of the ID token that come from the authorization
+        request: ``nonce``, ``auth_time``, ``acr`` and ``amr``. It is the
+        counterpart of ``get_authorization_code_claims`` in
+        :class:`~authlib.oidc.core.grants.OpenIDCode`. Override it to add
+        claims to the ID tokens of the authorization endpoint::
+
+            class MyOpenIDImplicitGrant(OpenIDImplicitGrant):
+                def get_authorization_request_claims(self, request):
+                    claims = super().get_authorization_request_claims(request)
+                    claims["tenant"] = get_tenant(request.user)
+                    return claims
+
+        :param request: The authorization request, the same object as
+            ``self.request``.
+        """
+        claims = {}
+        if nonce := request.payload.data.get("nonce"):
+            claims["nonce"] = nonce
+
+        if request.auth_time is not None:
+            claims["auth_time"] = request.auth_time
+
+        if request.acr:
+            claims["acr"] = request.acr
+
+        if request.amr:
+            claims["amr"] = request.amr
+
+        return claims
+
     def process_implicit_token(self, token, code=None):
         alg = self.get_client_algorithm(self.request.client)
         if alg == "none":
@@ -186,19 +252,7 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
 
         claims = self.get_compatible_claims(self.request)
         claims.pop("auth_time", None)
-        if self.request.auth_time is not None:
-            claims["auth_time"] = self.request.auth_time
-
-        if self.request.acr:
-            claims["acr"] = self.request.acr
-
-        if self.request.amr:
-            claims["amr"] = self.request.amr
-
-        nonce = self.request.payload.data.get("nonce")
-        if nonce:
-            claims["nonce"] = nonce
-
+        claims.update(self.get_authorization_request_claims(self.request))
         if code is not None:
             c_hash = create_half_hash(code, alg)
             if c_hash is not None:
@@ -210,15 +264,16 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
             if at_hash is not None:
                 claims["at_hash"] = at_hash.decode("utf-8")
 
-        user_info = call_generate_user_info(
-            self.generate_user_info,
+        user_info = generate_client_user_info(
+            self,
+            self.request.client,
             self.request.user,
             token["scope"],
             get_requested_claims(
                 getattr(self.request, "claims_request", None), "id_token"
             ),
         )
-        claims.update(user_info)
+        claims = {**user_info, **claims}
         key = self.resolve_client_private_key(self.request.client)
         private_key = import_any_key(key)
         header = self.get_encode_header(self.request.client)

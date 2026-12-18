@@ -159,7 +159,7 @@ class AuthorizationServer(_AuthorizationServer):
         if request is None:
             request = flask_req
         if request.method in ("POST", "PUT"):
-            body = request.form.to_dict(flat=True)
+            body = list(request.form.items(multi=True))
         else:
             body = None
         return OAuth1Request(request.method, request.url, body, request.headers)

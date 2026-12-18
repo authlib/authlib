@@ -22,6 +22,7 @@ from authlib.oauth2.rfc9470 import StepUpAuthentication
 from authlib.oidc.core import ClaimsParameter
 from authlib.oidc.core import CodeIDToken
 from authlib.oidc.core.grants import OpenIDCode as _OpenIDCode
+from authlib.oidc.core.grants import OpenIDToken
 from authlib.oidc.prompt_create import PromptValues
 from authlib.oidc.unmet_authentication_requirements import (
     UnmetAuthenticationRequirements,
@@ -35,6 +36,7 @@ from tests.util import read_file_path
 from .models import AuthorizationCode
 from .models import AuthorizationSession
 from .models import CodeGrantMixin
+from .models import User
 from .models import exists_nonce
 from .models import save_authorization_code
 from .oauth2_server import SupportedPromptValues
@@ -189,6 +191,18 @@ def exchange_code_for_id_token(test_client, extra=None):
     return jwt.decode(id_token, key=OctKey.import_key(HMAC_SECRET)).claims
 
 
+def test_client_sub(test_client, server, monkeypatch):
+    """The sub claim of the ID token comes from get_client_sub."""
+    monkeypatch.setattr(
+        OpenIDToken,
+        "get_client_sub",
+        lambda self, client, sub: f"{client.client_id}:{sub}",
+    )
+    register_oidc_code_grant(server)
+    claims = exchange_code_for_id_token(test_client)
+    assert claims["sub"] == "client-id:1"
+
+
 def test_auth_time_claim(test_client, server):
     """The auth_time claim of the ID token is the time of the user
     authentication, not the time the code was created."""
@@ -197,12 +211,93 @@ def test_auth_time_claim(test_client, server):
     assert claims["auth_time"] == 1000000000
 
 
+def test_default_aud_claim(test_client, server):
+    """Without aud from get_client_claims, the ID token aud is the client ID
+    as a single string, per OpenID Connect Core §2."""
+    register_oidc_code_grant(server)
+    claims = exchange_code_for_id_token(test_client)
+    assert claims["aud"] == "client-id"
+
+
+def test_user_info_does_not_replace_protocol_claims(test_client, server, monkeypatch):
+    """The claims of the user info do not replace the claims set by the
+    server."""
+    generate_user_info = User.generate_user_info
+
+    def forged_user_info(self, scopes=None):
+        info = generate_user_info(self, scopes)
+        info.update({"iss": "forged", "aud": "forged", "nonce": "forged"})
+        return info
+
+    monkeypatch.setattr(User, "generate_user_info", forged_user_info)
+    register_oidc_code_grant(server)
+    claims = exchange_code_for_id_token(test_client, {"nonce": "n"})
+    assert claims["iss"] == "Authlib"
+    assert claims["aud"] == "client-id"
+    assert claims["nonce"] == "n"
+    assert claims["name"] == "foo"
+
+
 def test_unknown_auth_time_claim(test_client, server, monkeypatch):
     """When the login time is unknown, the ID token has no auth_time."""
     unknown_auth_time(monkeypatch)
     register_oidc_code_grant(server)
     claims = exchange_code_for_id_token(test_client)
     assert "auth_time" not in claims
+
+
+def test_missing_redirect_uri_not_redirected(test_client, server):
+    """Per OpenID Connect Core §3.1.2.1, redirect_uri is required. The error
+    is not redirected to the default redirect URI of the client."""
+    register_oidc_code_grant(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "state": "bar",
+            "scope": "openid profile",
+            "user_id": "1",
+        },
+    )
+    assert rv.status_code == 400
+    assert "Location" not in rv.headers
+    assert rv.json["error"] == "invalid_request"
+    assert "redirect_uri" in rv.json["error_description"]
+    assert rv.json["state"] == "bar"
+
+
+def test_missing_redirect_uri_invalid_client(test_client, server):
+    """An unknown client gets invalid_client, even without redirect_uri."""
+    register_oidc_code_grant(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "unknown",
+            "scope": "openid profile",
+            "user_id": "1",
+        },
+    )
+    assert rv.status_code == 400
+    assert rv.json["error"] == "invalid_client"
+
+
+def test_pure_code_flow_default_redirect_uri(test_client, server):
+    """Without the openid scope, the default redirect URI of the client is
+    used when redirect_uri is missing."""
+    register_oidc_code_grant(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "state": "bar",
+            "scope": "profile",
+            "user_id": "1",
+        },
+    )
+    assert rv.location.startswith("https://client.test?code=")
 
 
 def test_pure_code_flow(test_client, server):
@@ -239,6 +334,48 @@ def test_pure_code_flow(test_client, server):
     resp = json.loads(rv.data)
     assert "access_token" in resp
     assert "id_token" not in resp
+    assert "openid" not in resp.get("scope", "").split()
+
+
+@pytest.mark.parametrize(
+    ("scope", "allowed_scope"),
+    [
+        (None, "openid profile"),
+        ("profile", "openid profile"),
+        (None, "openid"),
+    ],
+)
+def test_default_openid_scope(
+    test_client, server, client, monkeypatch, scope, allowed_scope
+):
+    """A request without openid in its scope is not an OpenID request, even
+    when the client adds openid to its scope. It gets no ID token."""
+    monkeypatch.setattr(client, "get_allowed_scope", lambda scope: allowed_scope)
+    register_oidc_code_grant(server, require_nonce=True)
+    data = {
+        "response_type": "code",
+        "client_id": "client-id",
+        "redirect_uri": "https://client.test",
+        "user_id": "1",
+    }
+    if scope is not None:
+        data["scope"] = scope
+
+    rv = test_client.post("/oauth/authorize", data=data)
+    code = dict(url_decode(urlparse.urlparse(rv.location).query))["code"]
+    rv = test_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "redirect_uri": "https://client.test",
+            "code": code,
+        },
+        headers=create_basic_header("client-id", "client-secret"),
+    )
+    resp = json.loads(rv.data)
+    assert "access_token" in resp
+    assert "id_token" not in resp
+    assert "openid" not in resp.get("scope", "").split()
 
 
 def test_require_nonce(test_client, server):
@@ -257,6 +394,34 @@ def test_require_nonce(test_client, server):
     params = dict(url_decode(urlparse.urlparse(rv.location).query))
     assert params["error"] == "invalid_request"
     assert params["error_description"] == "Missing 'nonce' in request."
+
+
+@pytest.mark.parametrize(
+    "parameter,error",
+    [
+        ("request", "request_not_supported"),
+        ("request_uri", "request_uri_not_supported"),
+    ],
+)
+def test_request_object_not_supported(test_client, server, parameter, error):
+    """Without the RFC 9101 extension, the request and request_uri
+    parameters are rejected."""
+    register_oidc_code_grant(server)
+    rv = test_client.post(
+        "/oauth/authorize",
+        data={
+            "response_type": "code",
+            "client_id": "client-id",
+            "user_id": "1",
+            "state": "bar",
+            "scope": "openid profile",
+            "redirect_uri": "https://client.test",
+            parameter: "eyJhbGciOiJub25lIn0.e30.",
+        },
+    )
+    params = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert params["error"] == error
+    assert params["state"] == "bar"
 
 
 def test_multiple_nonce(test_client, server):

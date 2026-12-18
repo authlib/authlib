@@ -7,6 +7,7 @@ from authlib.integrations.sqla_oauth2 import OAuth2AuthorizationCodeMixin
 from authlib.integrations.sqla_oauth2 import OAuth2ClientMixin
 from authlib.integrations.sqla_oauth2 import OAuth2TokenMixin
 from authlib.oauth2 import AuthorizationSession as DefaultAuthorizationSession
+from authlib.oauth2.rfc6749 import InvalidGrantError
 from authlib.oidc.core import AuthorizationSessionMixin
 from authlib.oidc.core import UserInfo
 
@@ -106,7 +107,10 @@ class CodeGrantMixin:
             return item
 
     def delete_authorization_code(self, authorization_code):
-        db.session.delete(authorization_code)
+        query = AuthorizationCode.query.filter_by(code=self.request.form["code"])
+        if not query.first() or not query.delete():
+            raise InvalidGrantError()
+
         db.session.commit()
 
     def authenticate_user(self, authorization_code):

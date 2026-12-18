@@ -133,17 +133,18 @@ after subclassing it to implement all required hooks:
             ).first()
 
         def check_jti(self, claims, jti):
-            if UsedJTI.query.filter_by(issuer=claims["iss"], jti=jti).first():
-                return False
-
-            UsedJTI.create(issuer=claims["iss"], jti=jti, exp=claims["exp"])
-            return True
+            key = "jti:{}-{}".format(claims["iss"], jti)
+            timeout = claims["exp"] - int(time.time()) + self.LEEWAY
+            return cache.add(key, 1, timeout=max(timeout, 1))
 
         def check_id_jag_permission(self, client, user, scopes, claims):
             return AccessPolicy.is_allowed(client, user, scopes)
 
     # Register the grant
     authorization_server.register_grant(IDJAGGrant)
+
+``check_jti`` keeps the ``jti`` until the ID-JAG expires. ``cache.add`` only sets
+the key when it is absent, so two requests with the same ID-JAG cannot both pass.
 
 
 Client Authentication
@@ -205,9 +206,9 @@ the claim is present:
   that is not in the claim is rejected with ``invalid_scope``.
 * A ``scope`` claim that is not a string is rejected with ``invalid_grant``.
 
-Without a ``scope`` claim, the requested scope is used.
-``check_id_jag_permission()`` receives the resulting scopes. The token
-generator still limits them to the scopes allowed for the client.
+Without a ``scope`` claim, the requested scope is used. The grant limits
+the resulting scopes to those allowed for the client before calling
+``check_id_jag_permission()``.
 
 Key Binding
 ~~~~~~~~~~~

@@ -271,6 +271,25 @@ def test_client_secret_basic_saves_authenticated_client_id(test_client, db, clie
     assert saved_credentials[-1]["client_id"] == "client-id"
 
 
+def test_confidential_client_without_secret(test_client, db, client):
+    """A confidential client cannot authenticate with its client_id only."""
+    client.set_client_metadata(
+        {
+            "scope": "profile",
+            "grant_types": [DeviceCodeGrant.GRANT_TYPE],
+            "token_endpoint_auth_method": "client_secret_basic",
+        }
+    )
+    db.session.add(client)
+    db.session.commit()
+
+    rv = test_client.post(
+        "/device_authorize", data={"scope": "profile", "client_id": "client-id"}
+    )
+    assert rv.status_code == 401
+    assert json.loads(rv.data)["error"] == "invalid_client"
+
+
 def test_create_authorization_response(test_client):
     client = Client(
         user_id=1,
@@ -310,3 +329,31 @@ def test_digital_user_code(test_client, monkeypatch):
     groups = resp["user_code"].split("-")
     assert len(groups) == 3
     assert all(len(group) == 3 and group.isdigit() for group in groups)
+
+
+def test_device_authorize_resolves_scope(test_client, client, monkeypatch):
+    """DeviceAuthorizationEndpoint resolves the scope via get_allowed_scope()."""
+    saved_credentials.clear()
+
+    def get_allowed_scope(scope):
+        if not scope:
+            return "openid profile"
+        return "profile" if "profile" in scope.split() else ""
+
+    monkeypatch.setattr(client, "get_allowed_scope", get_allowed_scope)
+
+    rv = test_client.post("/device_authorize", data={"client_id": "client-id"})
+    assert rv.status_code == 200
+    assert saved_credentials[-1]["scope"] == "openid profile"
+
+    rv = test_client.post(
+        "/device_authorize",
+        data={"client_id": "client-id", "scope": "profile admin"},
+    )
+    assert rv.status_code == 200
+    assert saved_credentials[-1]["scope"] == "profile"
+
+    monkeypatch.setattr(client, "get_allowed_scope", lambda scope: None)
+    rv = test_client.post("/device_authorize", data={"client_id": "client-id"})
+    assert rv.status_code == 400
+    assert json.loads(rv.data)["error"] == "invalid_scope"

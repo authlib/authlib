@@ -298,7 +298,7 @@ class OAuth2Base:
 
     @staticmethod
     def _format_state_params(state_data, params):
-        if state_data is None:
+        if state_data is None or state_data.get("flow") != "authorize":
             raise MismatchingStateError()
 
         code_verifier = state_data.get("code_verifier")

@@ -1,0 +1,548 @@
+.. _upgrade_1_10:
+
+Upgrade to 1.10
+===============
+
+.. meta::
+    :description: What to change in your code to upgrade Authlib from 1.9 to 1.10.
+
+This guide lists the changes of Authlib 1.10 that can break your code or emit
+deprecation warnings. Each section covers one role, so you only need to read
+the sections of the roles you use. The :doc:`changelog` lists every change,
+bug fixes included.
+
+Most deprecated features of this guide stop working in 1.11. The RFC 7523
+``JWTBearerTokenValidator`` and ``authlib.jose`` are removed in 2.0. Run your tests
+with deprecation warnings turned into errors to find them, for instance with
+``python -W error::DeprecationWarning``.
+
+Highlights
+----------
+
+- OAuth 2.0 Multiple Response Type Encoding Practices and Form Post Response
+  Mode, for any authorization grant. See :ref:`specs/multiple_response_types`
+  and :ref:`specs/form_post`.
+- The authorization session tells Authlib when the user last logged in, gave
+  consent and selected an account. Authlib uses it for ``prompt``,
+  ``max_age``, ``acr`` and ``amr``. See :ref:`authorization_session`.
+- The ``claims`` request parameter of OpenID Connect Core §5.5.
+- OpenID Connect Back-Channel Logout. See :ref:`specs/backchannel`.
+- :rfc:`9728` OAuth 2.0 Protected Resource Metadata. See :ref:`specs/rfc9728`.
+- ``prompt=create`` from Initiating User Registration via OpenID Connect. See
+  :ref:`specs/prompt_create`.
+- Hooks can run before, after or instead of any method of a grant, an
+  authorization server or a resource protector.
+- The Requests and HTTPX clients fetch the first ``client_credentials`` token
+  by themselves, and accept extra token request parameters with
+  ``access_token_params``.
+
+General
+-------
+
+Authlib supports Python 3.11 to 3.15. Python 3.10 is no longer supported.
+
+The features deprecated in 1.8 are removed. The sections below list them for
+each role.
+
+Client
+------
+
+Issuer of the discovery document
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The client checks the ``issuer`` of the discovery document, per RFC 8414
+§3.3 and OpenID Connect Discovery §4.3. It must be the issuer that
+``server_metadata_url`` is built from, or the ``issuer`` given to
+``register``. Otherwise, the client raises ``MismatchingIssuerError``.
+
+Some providers serve another issuer, such as a server reached through an
+internal host name, or the Microsoft multi-tenant endpoints. Pass the issuer
+to ``register``. With Flask and Starlette, you can also set it with
+``{name}_ISSUER`` in the configuration.
+
+.. code-block:: diff
+
+     oauth.register(
+         "keycloak",
+         server_metadata_url="http://keycloak:8080/realms/example/.well-known/openid-configuration",
+    +    issuer="http://localhost:8080/realms/example",
+     )
+
+The document no longer replaces an ``issuer`` given to ``register``. See
+:doc:`/oauth2/client/web/index` for the providers that need this parameter.
+
+ID token checks
+~~~~~~~~~~~~~~~
+
+When the provider metadata has no ``id_token_signing_alg_values_supported``,
+the synchronous OpenID Connect client accepts only ``RS256`` ID tokens, like
+the asynchronous client. If your provider uses another algorithm and does not
+publish this metadata, set it in ``register``:
+
+.. code-block:: diff
+
+     oauth.register(
+         "example",
+         server_metadata_url="https://example.com/.well-known/openid-configuration",
+    +    id_token_signing_alg_values_supported=["ES256"],
+     )
+
+Both clients refuse unsigned ID tokens, even when the provider lists
+``none``.
+
+ID tokens are refused when ``aud`` does not contain the client ID, even with a
+matching ``azp`` claim, per OpenID Connect Core §3.1.3.7.
+
+PKCE
+~~~~
+
+The OAuth 2 clients raise a ``ValueError`` when ``code_challenge_method`` is
+not ``S256`` or ``plain``. They used to skip PKCE.
+
+State
+~~~~~
+
+The Flask, Django and Starlette clients refuse a callback when the state saved
+in the session is older than one hour.
+
+``authorize_access_token()`` refuses the state of an RP-initiated logout, and
+``validate_logout_response()`` refuses the state of an authorization request.
+Applications that save the authorization state themselves must add
+``"flow": "authorize"`` to it.
+
+Authorization server
+--------------------
+
+Database
+~~~~~~~~
+
+``OAuth2AuthorizationCodeMixin`` has a new ``issued_at`` column, used by
+``is_expired``. ``auth_time`` is now the time of the user authentication, and
+it is nullable. In your migration:
+
+1. add the ``issued_at`` column;
+2. copy the ``auth_time`` values into ``issued_at``;
+3. make ``auth_time`` nullable.
+
+The ``auth_time`` claim of the ID token is the login time of the user. In the
+code and hybrid flows, store ``request.auth_time`` in
+``save_authorization_code``. Store ``request.acr`` and ``request.amr`` too, so
+that the ID token gets them. When the time is unknown, the ID token has no
+``auth_time``.
+
+Removed 1.8 deprecations
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``OAuth2Request`` no longer takes a ``body`` parameter, and ``headers`` is
+keyword-only. It no longer inherits from ``OAuth2Payload``. The ``body``,
+``data``, ``datalist``, ``client_id``, ``response_type``, ``grant_type``,
+``redirect_uri`` and ``state`` attributes are removed. Use
+``request.payload`` instead. ``JsonRequest.data`` is removed too.
+
+.. code-block:: diff
+
+    -client_id = request.client_id
+    -nonce = request.data.get("nonce")
+    +client_id = request.payload.client_id
+    +nonce = request.payload.data.get("nonce")
+
+``AuthorizationServer.create_authorization_response`` requires the ``grant``
+returned by ``get_consent_grant``.
+
+``JWTBearerClientAssertion`` no longer takes ``token_url``. Override
+``get_audiences`` instead. Its other parameters are keyword-only, and
+``resolve_client_public_key`` only receives the client.
+
+.. code-block:: diff
+
+     class JWTClientAuth(JWTBearerClientAssertion):
+    -    def resolve_client_public_key(self, client, headers):
+    +    def resolve_client_public_key(self, client):
+             return client.public_key
+
+    +    def get_audiences(self):
+    +        return ["https://example.com/oauth/token", "https://example.com"]
+    +
+     server.register_client_auth_method(
+         JWTClientAuth.CLIENT_AUTH_METHOD,
+    -    JWTClientAuth("https://example.com/oauth/token"),
+    +    JWTClientAuth(),
+     )
+
+For the ``client_secret_jwt`` and ``private_key_jwt`` methods, consider
+``ClientSecretJWTAuthentication`` and ``PrivateKeyJWTAuthentication`` from
+``authlib.oidc.core``. Each one only accepts the clients registered with its
+method, and only its own algorithms.
+
+``JWTBearerGrant`` no longer calls ``resolve_client_key``. Implement
+``resolve_client_public_key`` instead.
+
+``ClientRegistrationEndpoint.generate_client_id`` and
+``generate_client_secret`` receive the request.
+
+``IssuerParameter`` can only be registered on the authorization server.
+
+The OpenID Connect grants no longer call ``get_jwt_config`` and
+``get_audiences``. Implement ``resolve_client_private_key``,
+``get_client_claims`` and ``get_client_algorithm`` instead, and set ``aud`` in
+``get_client_claims``. See :ref:`joserfc_upgrade` for an example.
+``OpenIDImplicitGrant.get_audiences`` is removed.
+
+The OpenID Connect grants and ``OpenIDToken`` require
+``resolve_client_private_key`` and ``get_client_claims``. Without
+``get_client_claims``, they used to issue ID tokens without ``iss``.
+
+Authorization endpoint
+~~~~~~~~~~~~~~~~~~~~~~
+
+The authorization server redirects with a 303 status code instead of 302, per
+:rfc:`9700#section-4.12`. This covers the authorization responses, the errors
+sent to the redirect URI, and the RP-Initiated Logout redirection.
+
+An anonymous user is not redirected to the client with an error, per
+:rfc:`9700#section-4.11.2`. ``get_consent_grant`` returns the grant with the
+``"login"`` interaction, and raises the error after the login.
+``create_authorization_response`` returns the error of such a grant without
+redirection, and never issues a code. An anonymous user gets
+``unsupported_response_type`` without redirection. With the OpenID Connect
+``prompt=none``, errors are still redirected at once.
+
+If you do not pass the user to ``get_consent_grant``, all the users are
+anonymous. Pass the user, or keep the previous behavior:
+
+.. code-block:: diff
+
+     server = AuthorizationServer(app, query_client=..., save_token=...)
+    +server.defer_anonymous_errors = False
+
+``get_consent_grant`` calls the new ``validate_interactions`` method of the
+grant. Overrides of ``get_consent_grant`` must call it too.
+
+When the request asks for several interactions, ``grant.prompt`` follows the
+order of ``grant.interactions``. For instance, with
+``prompt=consent select_account``, it is ``"select_account"`` instead of
+``"consent"``.
+
+The implicit grant looks the client up with the new
+``query_authorization_client`` method, like the authorization code grant. It
+no longer authenticates the client. Overrides of
+``authenticate_token_endpoint_client`` and ``TOKEN_ENDPOINT_AUTH_METHODS`` do
+not apply to it, and the ``client_authenticated`` signal is not sent. To
+restrict the clients, override ``query_authorization_client`` or
+``check_response_type``.
+
+The OpenID Connect implicit and hybrid flows only accept the ``fragment`` and
+``form_post`` response modes, per OAuth 2.0 Multiple Response Type Encoding
+Practices §5. Other values, ``query`` included, get an ``invalid_request``
+error in the fragment, before the user consent. Without the
+``MultipleResponseTypes`` extension, these flows send ``access_denied`` in the
+fragment, even with ``response_mode=form_post``.
+
+``IssuerParameter.add_issuer_parameter`` receives an ``AuthorizationResponse``
+and adds ``iss`` to its ``params``. It used to change the ``Location`` header
+of the framework response. Custom grants must return an
+``AuthorizationResponse`` to get ``iss``.
+
+Hooks
+~~~~~
+
+Hooks run around the most derived override of a method, even when it does not
+call ``super()``. An ``after`` hook gets the result of the override. For
+instance, ``OpenIDCode`` now adds the ``id_token`` when
+``create_token_response`` is overridden.
+
+Only ``Hookable`` classes run hooks. A method of a mixin that is not
+``Hookable`` no longer runs hooks, and registering a hook on it raises a
+``TypeError``. Make the mixin inherit from ``authlib.common.hooks.Hookable``.
+A mixin method that overrides a method of a ``Hookable`` class still runs
+hooks.
+
+``register_hook`` raises a ``TypeError`` for a static method, a class method or
+a property, and when ``hook_type`` and ``hook`` are passed by name. ``hooked``
+raises a ``TypeError`` with custom hook names, such as
+``@hooked(before="validate_token_request")``.
+
+Token endpoint
+~~~~~~~~~~~~~~
+
+The ``get_audiences`` method of ``JWTBearerClientAssertion`` and of
+``IDJAGGrant`` must return a non-empty list. An empty list used to skip the
+``aud`` check. The assertions are now rejected.
+
+``DeviceCodeGrant`` responds with ``invalid_grant`` to an unknown
+``device_code`` or to one issued to another client, per
+:rfc:`6749#section-5.2`. It used to respond with ``invalid_request`` and
+``unauthorized_client``.
+
+Revocation and introspection
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The revocation and introspection endpoints ignore an unknown
+``token_type_hint``, per :rfc:`7009#section-2.2` and :rfc:`7662#section-2.1`.
+They used to respond with ``unsupported_token_type``.
+
+They search the other token types when the token is not found with the
+``token_type_hint``. A refresh token sent with an ``access_token`` hint used to
+stay active. Custom ``revoke_token`` methods must not trust the hint.
+
+``UnsupportedTokenTypeError`` responds with HTTP 400 instead of 401, per
+:rfc:`7009#section-2.2.1`. It inherits from ``OAuth2Error`` instead of
+``ForbiddenError``, and no longer takes ``auth_type`` and ``realm``.
+
+The :rfc:`9068` revocation and introspection endpoints only handle JWTs with
+the ``at+jwt`` ``typ``, whatever the hint. Other JWTs, such as JWT refresh
+tokens, go to the next endpoint.
+
+The SQLAlchemy revocation endpoint ignores the hint. Revoking an access token
+keeps the refresh token active. Revoking a refresh token also revokes the
+access token, per :rfc:`7009#section-2.1`.
+
+The introspection endpoint of the documentation changed. It checks that the
+token can be used at the resource server that sends the request (RFC 7662
+§4). Only the client that owns a refresh token can introspect it. If you
+copied the previous example, update your ``check_permission`` method.
+
+Client registration
+~~~~~~~~~~~~~~~~~~~
+
+The :rfc:`7591` registration endpoint and the :rfc:`7592` configuration
+endpoint respond with HTTP 401 to token errors, per
+:rfc:`6750#section-3`. A request without ``Authorization`` header gets no
+error code. The other token errors get ``invalid_token``. Both endpoints used
+to respond with HTTP 400 ``access_denied``.
+
+The configuration endpoint passes ``token`` and ``request`` to
+``revoke_access_token`` by name. Overrides must name their parameters
+``token`` and ``request``.
+
+The registration endpoint no longer issues a ``client_secret`` to a client
+that does not use one. This applies to the ``none``, ``private_key_jwt``,
+``tls_client_auth`` and ``self_signed_tls_client_auth`` methods. With the
+OpenID Connect claims, a client still gets a secret when it requests an HMAC
+algorithm or a symmetric encryption algorithm. Without secret, the response,
+the ``client_info`` of ``save_client`` and ``OAuth2ClientMixin.client_info``
+have neither ``client_secret`` nor ``client_secret_expires_at``. The response
+used to contain ``"client_secret": null`` when ``generate_client_secret``
+returned ``None``.
+
+The configuration endpoint rejects with an ``invalid_client_metadata`` error a
+client without secret that switches to metadata that need one. Such a client
+must register again.
+
+The :rfc:`7592` example of the documentation looked up the registration access
+token among the access tokens of the token endpoint. Any access token of a
+client was then accepted at its configuration endpoint. If you copied it,
+check that your ``authenticate_token`` only accepts registration access
+tokens, and returns ``None`` for an expired or revoked token.
+
+Registration checks the metadata more strictly. It refuses values of an
+unexpected type, response types without the grant type they need, and
+omitted metadata whose default value the server does not support. These
+clients used to be registered.
+
+Client registration and configuration updates reject a ``jwks`` that contains
+a symmetric key, per :rfc:`7591#section-2`. Registered clients with such keys
+must replace them before they can update their metadata.
+
+OpenID Connect
+~~~~~~~~~~~~~~
+
+The UserInfo endpoint reads the token scope with ``get_scope()``. Custom token
+classes must implement it.
+
+The UserInfo endpoint calls the new ``ResourceProtector.acquire_request_token``
+method. Custom resource protectors with their own ``acquire_token`` method
+must implement ``acquire_request_token`` to keep using it for UserInfo
+requests.
+
+The claims returned by ``generate_user_info`` no longer replace the claims
+that the server sets in the ID token, such as ``iss``, ``aud``, ``nonce`` and
+``auth_time``. To change ``iss`` or ``aud``, use ``get_client_claims``.
+
+``OpenIDCode`` no longer issues an ID token for a request without ``openid``
+in its ``scope`` parameter, even when the default scope of the client contains
+``openid``.
+
+Authorization requests with the ``openid`` scope and without ``redirect_uri``
+are rejected with ``invalid_request``, per OpenID Connect Core §3.1.2.1. They
+used to be redirected to the default redirect URI of the client.
+
+Without the :rfc:`9101` extension, the OpenID Connect grants reject a request
+with a ``request`` or ``request_uri`` parameter. They used to ignore it.
+
+``OpenIDJWTAuthenticationRequest`` rejects the Request Objects signed with an
+algorithm other than the ``request_object_signing_alg`` of the client,
+unsigned ones included. By default, the value is read from
+``client.client_metadata``. Override
+``get_client_request_object_signing_alg()`` to read it elsewhere.
+
+Request Objects signed with an HMAC algorithm are only verified with the
+secret from ``JWTAuthenticationRequest.resolve_client_secret``, never with the
+keys from ``resolve_client_public_key``. By default, they are rejected.
+
+Request Objects and software statements with an ``aud`` claim are rejected when
+``aud`` contains no value of the new ``get_audiences`` method of
+``JWTAuthenticationRequest`` and ``ClientRegistrationEndpoint``. By default,
+it returns the ``issuer`` of the server metadata. Objects without ``aud`` are
+still accepted. If your clients send ``aud``, add ``issuer`` to
+``get_server_metadata``, or override ``get_audiences``.
+
+Deprecations
+~~~~~~~~~~~~
+
+These features still work in 1.10, with a deprecation warning. They stop
+working in 1.11, unless stated otherwise.
+
+Grants and endpoints that return a ``(status_code, body, headers)`` tuple must
+return an ``OAuth2Response``. Code that unpacks an ``OAuth2Response`` as a
+tuple must use its ``status_code``, ``body`` and ``headers`` attributes.
+
+.. code-block:: diff
+
+    +from authlib.oauth2.rfc6749 import JsonResponse
+    +
+     class MyEndpoint:
+         def create_endpoint_response(self, request):
+    -        return 200, {"status": "ok"}, [("Content-Type", "application/json")]
+    +        return JsonResponse({"status": "ok"})
+
+The OpenID Connect implicit and hybrid grants need the
+``MultipleResponseTypes`` extension to use ``response_mode``:
+
+.. code-block:: diff
+
+    +from authlib.oauth2.multiple_response_types import MultipleResponseTypes
+    +
+    +server.register_extension(MultipleResponseTypes())
+
+``DEFAULT_RESPONSE_MODE`` of the OpenID Connect implicit and hybrid grants is
+renamed ``RESPONSE_MODE``. ``create_response_mode_response`` of
+``authlib.oidc.core.grants.util`` is deprecated. Return an
+``AuthorizationResponse``.
+
+The OpenID Connect grants need an authorization session. Until 1.11,
+``max_age`` is only enforced when it is ``0``, and ``auth_time`` is the
+current time. See :ref:`authorization_session`.
+
+Setting ``grant.prompt`` is deprecated. Read ``grant.interactions`` instead.
+
+The ``required`` parameter of ``CodeChallenge`` is deprecated. Override
+``is_code_challenge_required`` instead:
+
+.. code-block:: diff
+
+    -server.register_grant(AuthorizationCodeGrant, [CodeChallenge(required=False)])
+    +class OptionalCodeChallenge(CodeChallenge):
+    +    def is_code_challenge_required(self, request):
+    +        return False
+    +
+    +server.register_grant(AuthorizationCodeGrant, [OptionalCodeChallenge()])
+
+Token generators receive the current request as ``request``, and access token
+generators receive ``expires_in``. Generators without these parameters are
+deprecated. This applies to:
+
+- the functions given to ``register_token_generator``;
+- ``OAUTH2_ACCESS_TOKEN_GENERATOR`` and ``OAUTH2_REFRESH_TOKEN_GENERATOR``
+  with Flask;
+- ``access_token_generator`` and ``refresh_token_generator`` with Django;
+- the overrides of ``AuthorizationServer.generate_token`` and
+  ``BearerTokenGenerator.generate``;
+- the overrides of ``access_token_generator``, ``get_extra_claims``,
+  ``get_audiences`` and ``get_jti`` of the :rfc:`9068`
+  ``JWTBearerTokenGenerator``.
+
+.. code-block:: diff
+
+    -def gen_access_token(client, grant_type, user, scope):
+    +def gen_access_token(client, grant_type, user, scope, expires_in, request):
+         return create_some_random_string()
+
+The ``get_auth_time``, ``get_acr`` and ``get_amr`` overrides of the
+:rfc:`9068` ``JWTBearerTokenGenerator`` must take the request instead of the
+user.
+
+The default ``get_audiences`` of the :rfc:`9068` ``JWTBearerTokenGenerator``
+puts the client ID in the ``aud`` claim. Per :rfc:`9068#section-3`, ``aud`` is
+the resource that receives the token. Override ``get_audiences`` to return
+it. In 1.11, the default will raise ``NotImplementedError``.
+
+``authlib.oauth2.rfc7523.JWTBearerTokenGenerator`` is deprecated. Use the class
+of the same name in ``authlib.oauth2.rfc9068``.
+
+``generate_user_info`` methods must take a ``claims`` argument:
+
+.. code-block:: diff
+
+     class OpenIDCode(grants.OpenIDCode):
+    -    def generate_user_info(self, user, scope):
+    +    def generate_user_info(self, user, scope, claims):
+             return UserInfo(sub=user.id, name=user.name)
+
+``ClientRegistrationEndpoint.generate_client_info`` and
+``generate_client_secret`` must take a ``client_metadata`` argument.
+
+``IDJAGGrant.authenticate_user``, ``check_id_jag_permission`` without a
+``claims`` argument, and ``request.id_jag_claims`` are deprecated. Implement
+``resolve_user`` and use the ``claims`` argument instead.
+
+``authlib.oauth2.rfc6749.hooks.hooked`` does nothing. Remove it.
+
+Resource server
+---------------
+
+``ResourceProtector`` responds with HTTP 401, a ``WWW-Authenticate: Bearer``
+header and no error code to a request without ``Authorization`` header or
+with an unsupported scheme, per :rfc:`6750#section-3.1`. It used to send a
+``missing_authorization`` or ``unsupported_token_type`` error. Both cases
+raise ``MissingAuthorizationError``. With ``optional=True``, an unsupported
+scheme counts as a missing token.
+
+The :rfc:`9068` ``JWTBearerTokenValidator`` refuses a JWT access token without
+a ``typ`` header, per :rfc:`9068#section-4`. Another JWT without ``typ`` from
+the same issuer, such as an ID token, used to be accepted as an access token.
+
+The RFC 7523 ``JWTBearerTokenValidator`` rejects tokens with an ``aud`` claim,
+unless its new ``audience`` parameter is set and ``aud`` contains it, per RFC
+7519 §4.1.3. The tokens of ``JWTBearerTokenGenerator`` have no ``aud``. If
+your tokens have one, pass the identifier of your resource server as
+``audience``.
+
+``authlib.oauth2.rfc7523.JWTBearerTokenValidator`` is deprecated, and will be
+removed in 2.0. Use the class of the same name in ``authlib.oauth2.rfc9068``.
+
+.. code-block:: diff
+
+    -from authlib.oauth2.rfc7523 import JWTBearerTokenValidator
+    +from authlib.oauth2.rfc9068 import JWTBearerTokenValidator
+
+OAuth 1 server
+--------------
+
+The Flask nonce helpers, ``create_exists_nonce_func`` and
+``register_nonce_hooks``, call the ``add`` method of the cache instead of
+``has`` and ``set``. If you wrote your own cache class, check that it defines
+an atomic ``add``. Without it, replayed requests are accepted.
+
+The Django OAuth 1 ``ResourceProtector`` verifies the form body of every
+request, per :rfc:`RFC 5849 §3.4.1.3.1 <5849#section-3.4.1.3.1>`. Only POST
+bodies were verified. With PUT, PATCH and DELETE, a correctly signed body is
+now accepted, and a changed body is refused.
+
+JOSE
+----
+
+``authlib.jose`` is deprecated. See :ref:`joserfc_upgrade`.
+
+``authlib.jose`` rejects JWS and JWE segments that are not canonical
+base64url, such as a signature with padding or a trailing newline. Strip a
+token read from a file before decoding it.
+
+``JsonWebEncryption`` rejects a JWE whose ``crit`` header lists an unknown
+header parameter, or is not in the protected header, like
+``JsonWebSignature``. Add the private header parameters listed in ``crit`` to
+``private_headers``.
+
+``authlib.jose`` rejects an RSA private key without ``p``, ``q``, ``dp``,
+``dq`` and ``qi``, including in a key set. Export the key with all its
+members.

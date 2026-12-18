@@ -20,12 +20,20 @@ log = logging.getLogger(__name__)
 class JWTBearerClientAssertion:
     """Implementation of Using JWTs for Client Authentication, which is
     defined by RFC7523.
+
+    The clients registered with the ``client_assertion_jwt`` method can use it.
+    For the ``client_secret_jwt`` and ``private_key_jwt`` methods of OpenID
+    Connect, use :class:`~authlib.oidc.core.ClientSecretJWTAuthentication` and
+    :class:`~authlib.oidc.core.PrivateKeyJWTAuthentication`.
     """
 
     #: Value of ``client_assertion_type`` of JWTs
     CLIENT_ASSERTION_TYPE = ASSERTION_TYPE
     #: Name of the client authentication method
     CLIENT_AUTH_METHOD = "client_assertion_jwt"
+    #: Allowed signing algorithms. ``None`` allows the algorithms that joserfc
+    #: recommends.
+    ALGORITHMS: list[str] | None = None
 
     def __init__(self, *, validate_jti=True, leeway=60):
         self._validate_jti = validate_jti
@@ -53,6 +61,12 @@ class JWTBearerClientAssertion:
                 raise InvalidClientError(
                     description="The client does not exist on this server."
                 )
+
+            # Per RFC 7591 §2, token_endpoint_auth_method is the authentication
+            # method of the client at the token endpoint.
+            if not client.check_endpoint_auth_method(self.CLIENT_AUTH_METHOD, "token"):
+                log.debug("Authenticate via %r failed", self.CLIENT_AUTH_METHOD)
+                return None
 
             key = import_any_key(self.resolve_client_public_key(client))
 
@@ -120,7 +134,7 @@ class JWTBearerClientAssertion:
         :raise: InvalidClientError
         """
         try:
-            token = jwt.decode(assertion, resolve_key)
+            token = jwt.decode(assertion, resolve_key, algorithms=self.ALGORITHMS)
         except JoseError as e:
             log.debug("Assertion Error: %r", e)
             raise InvalidClientError(description=e.description) from e
@@ -154,14 +168,13 @@ class JWTBearerClientAssertion:
 
     def validate_jti(self, claims, jti):
         """Validate if the given ``jti`` value is used before. Developers
-        MUST implement this method::
+        MUST implement this method. Keep the ``jti`` until the assertion
+        expires, that is until ``exp`` plus ``leeway``::
 
             def validate_jti(self, claims, jti):
                 key = "jti:{}-{}".format(claims["sub"], jti)
-                if redis.get(key):
-                    return False
-                redis.set(key, 1, ex=3600)
-                return True
+                timeout = claims["exp"] - int(time.time()) + self.leeway
+                return bool(redis.set(key, 1, ex=max(timeout, 1), nx=True))
         """
         raise NotImplementedError()
 
@@ -174,5 +187,11 @@ class JWTBearerClientAssertion:
 
             def resolve_client_public_key(self, client):
                 return KeySet.import_key_set(client.public_jwks)
+
+        Do not return the client secret and asymmetric keys in the same key
+        set. Per RFC 8725 §3.1, each key MUST be used with exactly one
+        algorithm. With both kinds of keys, the client could sign with its
+        secret instead of its private key. Set ``ALGORITHMS`` to restrict the
+        accepted algorithms.
         """
         raise NotImplementedError()

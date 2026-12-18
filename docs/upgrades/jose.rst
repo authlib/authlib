@@ -41,6 +41,11 @@ update it to catch the corresponding exceptions from ``joserfc`` instead.
      except JoseError:
          pass
 
+Since 1.10, the client integrations raise ``InvalidIDTokenError``, an
+``OAuthError``, when an ID token is invalid. They raise
+``InvalidUserInfoError`` when a UserInfo response is invalid. They no
+longer raise ``joserfc`` errors for these tokens.
+
 JWTAuthenticationRequest
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

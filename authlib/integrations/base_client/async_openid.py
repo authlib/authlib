@@ -1,5 +1,6 @@
 from joserfc import jwt
 from joserfc.errors import InvalidKeyIdError
+from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
 from joserfc.jws import JWSRegistry
 
@@ -7,9 +8,12 @@ from authlib.common.security import generate_token
 from authlib.common.urls import add_params_to_uri
 from authlib.oidc.core import CodeIDToken
 from authlib.oidc.core import ImplicitIDToken
+from authlib.oidc.core import RefreshIDToken
 from authlib.oidc.core import UserInfo
 
 from .async_app import _get_requested_token
+from .errors import InvalidIDTokenError
+from .errors import InvalidUserInfoError
 from .sync_openid import _check_userinfo_sub
 from .sync_openid import _get_claims_options
 from .sync_openid import _get_id_token_algorithms
@@ -53,7 +57,7 @@ class AsyncOpenIDMixin:
         try:
             return jwt.decode(value, key=key_set, registry=registry)
         except InvalidKeyIdError:
-            if metadata.get("jwks_uri") and not _may_refresh_jwk_set(self):
+            if not metadata.get("jwks_uri") or not _may_refresh_jwk_set(self):
                 raise
 
         key_set = KeySet.import_key_set(await self.fetch_jwk_set(force=True))
@@ -80,10 +84,14 @@ class AsyncOpenIDMixin:
         resp = await self.get(metadata["userinfo_endpoint"], token=token, **kwargs)
         resp.raise_for_status()
         if _is_jwt_response(resp):
-            decoded = await self._decode_jwt(
-                resp.text, metadata, _get_userinfo_algorithms(metadata)
-            )
-            userinfo = _validate_signed_userinfo(decoded, metadata, self.client_id)
+            algorithms = _get_userinfo_algorithms(metadata)
+            try:
+                decoded = await self._decode_jwt(resp.text, metadata, algorithms)
+                userinfo = _validate_signed_userinfo(decoded, metadata, self.client_id)
+            except JoseError as error:
+                raise InvalidUserInfoError(
+                    error.error or None, error.description
+                ) from error
         else:
             userinfo = _parse_json_userinfo(resp, metadata)
 
@@ -101,20 +109,57 @@ class AsyncOpenIDMixin:
             nonce=nonce,
             client_id=self.client_id,
         )
-        if claims_cls is None:
-            if "access_token" in token:
-                claims_params["access_token"] = token["access_token"]
-                claims_cls = CodeIDToken
-            else:
-                claims_cls = ImplicitIDToken
+        if "access_token" in token:
+            claims_params["access_token"] = token["access_token"]
 
+        if claims_cls is None:
+            claims_cls = CodeIDToken if "access_token" in token else ImplicitIDToken
+
+        return await self._validate_id_token(
+            token["id_token"], claims_cls, claims_options, claims_params, leeway
+        )
+
+    async def parse_refreshed_id_token(
+        self, token, original, claims_options=None, claims_cls=None, leeway=120
+    ):
+        """Return UserInfo after validating the ``id_token`` of a refresh
+        token response. See the sync version for the details.
+        """
+        if not original:
+            raise ValueError("The claims of the original ID token are required.")
+
+        if "id_token" not in token:
+            return None
+
+        claims_params = dict(client_id=self.client_id, original=original)
+        if "access_token" in token:
+            claims_params["access_token"] = token["access_token"]
+
+        return await self._validate_id_token(
+            token["id_token"],
+            claims_cls or RefreshIDToken,
+            claims_options,
+            claims_params,
+            leeway,
+        )
+
+    async def _validate_id_token(
+        self, id_token, claims_cls, claims_options, claims_params, leeway
+    ):
+        """Decode and validate an ID token, and return its claims."""
         metadata = await self.load_server_metadata()
         claims_options = _get_claims_options(claims_options, metadata)
         alg_values = _get_id_token_algorithms(metadata)
 
-        token = await self._decode_jwt(token["id_token"], metadata, alg_values)
-        claims = claims_cls(token.claims, token.header, claims_options, claims_params)
-        claims.validate(leeway=leeway)
+        try:
+            token = await self._decode_jwt(id_token, metadata, alg_values)
+            claims = claims_cls(
+                token.claims, token.header, claims_options, claims_params
+            )
+            claims.validate(leeway=leeway)
+        except JoseError as error:
+            raise InvalidIDTokenError(error.error or None, error.description) from error
+
         return UserInfo(claims)
 
     async def create_logout_url(

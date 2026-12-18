@@ -72,12 +72,14 @@ class TokenValidator:
         e.g, check if token is expired, revoked::
 
             def validate_token(self, token, scopes, request):
-                if not token:
-                    raise InvalidTokenError()
-                if token.is_expired() or token.is_revoked():
-                    raise InvalidTokenError()
-                if not match_token_scopes(token, scopes):
-                    raise InsufficientScopeError()
+                if not token or token.is_expired() or token.is_revoked():
+                    raise InvalidTokenError(
+                        realm=self.realm, extra_attributes=self.extra_attributes
+                    )
+                if self.scope_insufficient(token.get_scope(), scopes):
+                    raise InsufficientScopeError(
+                        realm=self.realm, extra_attributes=self.extra_attributes
+                    )
         """
         raise NotImplementedError()
 
@@ -158,3 +160,19 @@ class ResourceProtector(Hookable):
         token = validator.authenticate_token(token_string)
         validator.validate_token(token, scopes, request, **kwargs)
         return token
+
+    def acquire_request_token(self, request, scopes=None):
+        """Validate the access token of an OAuth 2.0 request and return it.
+        Endpoints protected by an access token call this method. By default,
+        it calls :meth:`validate_request`. The Flask and Django integrations
+        call their ``acquire_token`` method instead. A custom integration with
+        its own ``acquire_token`` method must do the same::
+
+            def acquire_request_token(self, request, scopes=None):
+                return self.acquire_token(scopes)
+
+        :param request: OAuth2Request instance
+        :param scopes: a list of scope values
+        :return: token object
+        """
+        return self.validate_request(scopes, request)

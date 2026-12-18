@@ -184,6 +184,10 @@ Now that you added the ``openid`` scope to your application, an OpenID token
 will be provided to this app whenever a client asks for a token with an
 ``openid`` scope.
 
+A request without the ``scope`` parameter is not an OpenID Connect request,
+even when ``client.get_allowed_scope()`` gives a default scope with ``openid``.
+The client gets no ID token for it.
+
 .. _flask_odic_implicit:
 
 Implicit Flow
@@ -484,6 +488,6 @@ Find the `example of OpenID Connect server <https://github.com/authlib/example-o
 
     claims = jwt.decode(response.json["id_token"], public_jwks).claims
     assert claims["nonce"] == "n-0S6_WzA2Mj"
-    assert claims["aud"] == ["client-id"]
+    assert claims["aud"] == "client-id"
     assert claims["sub"] == str(user.id)
     assert claims["name"] == "Alice"
