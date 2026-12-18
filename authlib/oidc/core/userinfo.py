@@ -1,4 +1,5 @@
 from joserfc import jwt
+from joserfc.errors import UnsupportedAlgorithmError
 from joserfc.jws import JWSRegistry
 
 from authlib._joserfc_helpers import import_any_key
@@ -92,6 +93,10 @@ class UserInfoEndpoint:
         )
 
         if alg := client.client_metadata.get("userinfo_signed_response_alg"):
+            algorithms = self.get_supported_algorithms()
+            if alg not in algorithms:
+                raise UnsupportedAlgorithmError(f"Algorithm of '{alg}' is not allowed")
+
             # If signed, the UserInfo Response MUST contain the Claims iss
             # (issuer) and aud (audience) as members. The iss value MUST be
             # the OP's Issuer Identifier URL. The aud value MUST be or
@@ -100,7 +105,6 @@ class UserInfoEndpoint:
             user_info["aud"] = client.client_id
 
             key = import_any_key(self.resolve_private_key())
-            algorithms = self.get_supported_algorithms()
             data = jwt.encode({"alg": alg}, user_info, key, algorithms)
             return OAuth2Response(200, data, [("Content-Type", "application/jwt")])
 
@@ -152,15 +156,42 @@ class UserInfoEndpoint:
         """
         return None
 
+    def get_server_metadata(self) -> dict:
+        """Return the server metadata. :meth:`get_supported_algorithms` reads
+        ``userinfo_signing_alg_values_supported`` from it::
+
+            def get_server_metadata(self):
+                return {
+                    "userinfo_signing_alg_values_supported": ["RS256", "PS256"],
+                }
+
+        :return: a dict of server metadata
+        """
+        return {}
+
     def get_supported_algorithms(self) -> list[str]:
         """Return the supported algorithms for userinfo signing.
-        By default, it uses the recommended algorithms from ``joserfc``.
+        By default, it returns ``userinfo_signing_alg_values_supported`` from
+        :meth:`get_server_metadata`. If the server does not publish it, it
+        returns the recommended algorithms from ``joserfc``.
+
+        Without ``userinfo_signing_alg_values_supported``, client registration
+        accepts any ``userinfo_signed_response_alg``. A client that registers
+        another algorithm then gets an error from this endpoint. Publish the
+        metadata to reject such clients at registration.
+
         Developer can override this method to customize the supported algorithms::
 
             def get_supported_algorithms(self) -> list[str]:
                 return ["RS256"]
         """
-        return JWSRegistry.recommended
+        algorithms = self.get_server_metadata().get(
+            "userinfo_signing_alg_values_supported"
+        )
+        if algorithms is None:
+            return JWSRegistry.recommended
+
+        return algorithms
 
     def generate_user_info(self, user, scope: str, claims: dict | None) -> UserInfo:
         """
