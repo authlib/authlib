@@ -218,13 +218,9 @@ the client once. Then it asks each format for the token, before it calls
 
     from authlib.oauth2.rfc9068 import JWTAccessTokens
 
-    class MyJWTAccessTokens(JWTAccessTokens):
-        def get_jwks(self):
-            return load_jwks()
-
     introspection_endpoint = MyIntrospectionEndpoint()
     introspection_endpoint.register_token_format(
-        MyJWTAccessTokens(issuer='https://server.example.com/')
+        JWTAccessTokens(issuer='https://server.example.com/')
     )
     server.register_endpoint(introspection_endpoint)
 

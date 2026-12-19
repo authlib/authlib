@@ -1,5 +1,8 @@
 from functools import partial
 
+from joserfc.errors import MissingKeyError
+
+from authlib._joserfc_helpers import select_signing_key
 from authlib.common.errors import ContinueIteration
 from authlib.common.hooks import Hookable
 from authlib.deprecate import call_with_accepted_arguments
@@ -24,6 +27,7 @@ from .responses import JsonResponse
 from .responses import OAuth2Response
 from .responses import _encode_redirect
 from .token_endpoint import TokenEndpoint
+from .util import bind_server
 from .util import scope_to_list
 
 
@@ -65,6 +69,51 @@ class AuthorizationServer(Hookable):
     def save_token(self, token, request):
         """Define function to save the generated token into database."""
         raise NotImplementedError()
+
+    def resolve_jwks(self):
+        """Return every key that the server publishes, with their private
+        part: the active key, the retired keys and the next keys. The server
+        signs its JWTs with them, like the ID tokens, and verifies the JWTs
+        that it issued before, like an ``id_token_hint``::
+
+            def resolve_jwks(self):
+                return KeySet.import_key_set(load_private_jwks())
+
+        Return asymmetric keys only, with a ``kid`` each. Publish their
+        public part at the ``jwks_uri`` of the server metadata, with
+        ``as_dict(private=False)``. This method exports the secret of a
+        symmetric key.
+
+        By default, the server has no key.
+
+        :return: a joserfc ``Key`` or ``KeySet``, or ``None``
+        """
+        return None
+
+    def resolve_signing_key(self, alg):
+        """Return the key that signs the JWTs of the server with ``alg``.
+
+        By default, it returns the key of :meth:`resolve_jwks` that can sign
+        with ``alg``. When several keys can, for instance during a key
+        rotation, it raises an error: override this method to return the
+        active key::
+
+            def resolve_signing_key(self, alg):
+                return self.resolve_jwks().get_by_kid(load_active_kid(alg))
+
+        :param alg: the algorithm of the JWT, like ``RS256``
+        :return: a joserfc ``Key``
+        :raises joserfc.errors.MissingKeyError: if no key or several keys can
+            sign with ``alg``
+        """
+        jwks = self.resolve_jwks()
+        if jwks is None:
+            raise MissingKeyError(
+                "The server has no key. Implement 'resolve_jwks' on the "
+                "authorization server."
+            )
+
+        return select_signing_key(jwks, alg)
 
     def generate_token(
         self,
@@ -147,6 +196,7 @@ class AuthorizationServer(Hookable):
         :param func: a function to generate token
         """
         deprecate_missing_arguments("token generator", func, ["request"], stacklevel=5)
+        bind_server(func, self)
         self._token_generators[grant_type] = func
 
     def authenticate_client(self, request, methods, endpoint="token"):
@@ -184,6 +234,7 @@ class AuthorizationServer(Hookable):
         if self._client_auth is None and self.query_client:
             self._client_auth = ClientAuthentication(self.query_client)
 
+        bind_server(func, self)
         self._client_auth.register(method, func)
 
     def register_extension(self, extension):
@@ -277,6 +328,9 @@ class AuthorizationServer(Hookable):
         :param grant_cls: a grant class.
         :param extensions: extensions for the grant class.
         """
+        for extension in extensions or []:
+            bind_server(extension, self)
+
         if hasattr(grant_cls, "check_authorization_endpoint"):
             self._authorization_grants.append((grant_cls, extensions))
         if hasattr(grant_cls, "check_token_endpoint"):

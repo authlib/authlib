@@ -2,7 +2,7 @@ import logging
 
 from joserfc import jwt
 
-from authlib._joserfc_helpers import import_any_key
+from authlib._joserfc_helpers import add_key_id
 from authlib.deprecate import deprecate
 from authlib.oauth2.form_post import FormPost
 from authlib.oauth2.rfc6749 import AccessDeniedError
@@ -274,9 +274,8 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
             ),
         )
         claims = {**user_info, **claims}
-        key = self.resolve_client_private_key(self.request.client)
-        private_key = import_any_key(key)
-        header = self.get_encode_header(self.request.client)
+        private_key = self._get_id_token_signing_key(self.request.client, alg)
+        header = add_key_id(self.get_encode_header(self.request.client), private_key)
         id_token = jwt.encode(header, claims, private_key, [alg])
         token["id_token"] = id_token
         return token

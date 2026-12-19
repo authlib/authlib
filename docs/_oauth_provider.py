@@ -296,9 +296,6 @@ class OAuthProvider(_Provider):
                 db.session.commit()
 
         class OpenIDCode(oidc_grants.OpenIDCode):
-            def resolve_client_private_key(self, client):
-                return provider.key
-
             def get_client_claims(self, client):
                 return {"iss": provider.issuer()}
 
@@ -331,7 +328,10 @@ class OAuthProvider(_Provider):
                 return True
 
         server = AuthorizationServer(
-            self.app, query_client=self._query_client, save_token=self._save_token
+            self.app,
+            query_client=self._query_client,
+            save_token=self._save_token,
+            resolve_jwks=lambda: provider.key,
         )
         server.register_grant(
             AuthorizationCodeGrant,
@@ -349,9 +349,6 @@ class OAuthProvider(_Provider):
 
             def validate_jti(self, claims, jti):
                 return True
-
-            def resolve_client_secret(self, client):
-                return client.client_secret
 
         server.register_grant(ClientCredentialsGrant)
         server.register_client_auth_method(

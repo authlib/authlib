@@ -18,7 +18,7 @@ from .models import Token
 
 
 @pytest.fixture(autouse=True)
-def server(server, app, db):
+def server(server, app, db, monkeypatch):
     class UserInfoEndpoint(oidc_core.UserInfoEndpoint):
         def get_issuer(self) -> str:
             return "https://provider.test"
@@ -26,9 +26,11 @@ def server(server, app, db):
         def generate_user_info(self, user, scope, claims):
             return user.generate_user_info().filter(scope, claims)
 
-        def resolve_private_key(self):
-            return KeySet.import_key_set(read_file_path("jwks_private.json"))
-
+    jwks = KeySet.import_key_set(read_file_path("jwks_private.json"))
+    app.config["OAUTH2_JWT_KEY"] = jwks
+    monkeypatch.setattr(
+        server, "resolve_signing_key", lambda alg: jwks.get_by_kid("abc")
+    )
     BearerTokenValidator = create_bearer_token_validator(db.session, Token)
     resource_protector = ResourceProtector()
     resource_protector.register_token_validator(BearerTokenValidator())
@@ -460,10 +462,13 @@ def test_scope_signed_secured(test_client, client, token, db):
 
 
 def test_scope_signed_jwks_dict(test_client, client, token, db, server, monkeypatch):
-    """A JWKS dict is still accepted by 'resolve_private_key' but deprecated."""
+    """The deprecated 'resolve_private_key' still signs the responses, and
+    a JWKS dict is still accepted but deprecated."""
     endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
     monkeypatch.setattr(
-        endpoint, "resolve_private_key", lambda: read_file_path("jwks_private.json")
+        type(endpoint),
+        "resolve_private_key",
+        lambda self: read_file_path("jwks_private.json"),
     )
     client.set_client_metadata(
         {

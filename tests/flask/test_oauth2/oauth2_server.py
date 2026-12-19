@@ -26,6 +26,12 @@ from .models import User
 from .models import db
 
 
+def use_hmac_secret(monkeypatch):
+    """Make HMAC_SECRET the secret of every client, for the JWTs signed with
+    an HMAC algorithm."""
+    monkeypatch.setattr(Client, "get_client_secret", lambda self: HMAC_SECRET)
+
+
 class SupportedPromptValues(PromptValues):
     """PromptValues with all the prompt values, including 'create'."""
 
@@ -54,11 +60,14 @@ def create_authorization_server(app, lazy=False):
     query_client = create_query_client_func(db.session, Client)
     save_token = create_save_token_func(db.session, Token)
 
+    def resolve_jwks():
+        return app.config.get("OAUTH2_JWT_KEY")
+
     if lazy:
         server = AuthorizationServer()
-        server.init_app(app, query_client, save_token)
+        server.init_app(app, query_client, save_token, resolve_jwks)
     else:
-        server = AuthorizationServer(app, query_client, save_token)
+        server = AuthorizationServer(app, query_client, save_token, resolve_jwks)
 
     @app.route("/oauth/authorize", methods=["GET", "POST"])
     def authorize():
@@ -145,9 +154,6 @@ def use_client_secret_jwt(server, client, audience):
 
             jtis.append(jti)
             return True
-
-        def resolve_client_secret(self, client):
-            return client.client_secret
 
     server.register_client_auth_method("client_secret_jwt", ClientSecretJWTAuth())
     client.client_secret = HMAC_SECRET

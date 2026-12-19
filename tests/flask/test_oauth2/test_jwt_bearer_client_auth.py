@@ -53,8 +53,11 @@ def register_jwt_client_auth(server, validate_jti=True, public_key=None):
         def validate_jti(self, claims, jti):
             return jti != "used"
 
-        def resolve_client_public_key(self, client):
-            return public_key or OctKey.import_key(client.client_secret)
+        def resolve_client_jwks(self, client):
+            return public_key
+
+        def resolve_client_secret(self, client):
+            return client.client_secret
 
     server.register_client_auth_method(
         JWTClientAuth.CLIENT_AUTH_METHOD,
@@ -321,8 +324,8 @@ def test_issuer_as_audience(test_client, server):
         def validate_jti(self, claims, jti):
             return True
 
-        def resolve_client_public_key(self, client):
-            return OctKey.import_key(client.client_secret)
+        def resolve_client_secret(self, client):
+            return client.client_secret
 
     server.register_client_auth_method(
         JWTClientAuth.CLIENT_AUTH_METHOD,
@@ -461,18 +464,20 @@ def test_non_string_sub_claim(test_client, server):
     "ignore:Using implicit key type is not recommended:joserfc.errors.SecurityWarning"
 )
 def test_client_secret_jwt_with_raw_keys(test_client, server):
-    """Raw secrets are still accepted to sign and verify the assertion but
-    deprecated."""
+    """The deprecated 'resolve_client_public_key' still verifies the
+    assertion, and raw secrets are still accepted but deprecated."""
 
-    class JWTClientAuth(JWTBearerClientAssertion):
-        def get_audiences(self):
-            return ["https://provider.test/oauth/token"]
+    with pytest.warns(AuthlibDeprecationWarning, match="resolve_client_public_key"):
 
-        def validate_jti(self, claims, jti):
-            return True
+        class JWTClientAuth(JWTBearerClientAssertion):
+            def get_audiences(self):
+                return ["https://provider.test/oauth/token"]
 
-        def resolve_client_public_key(self, client):
-            return client.client_secret
+            def validate_jti(self, claims, jti):
+                return True
+
+            def resolve_client_public_key(self, client):
+                return client.client_secret
 
     server.register_client_auth_method(
         JWTClientAuth.CLIENT_AUTH_METHOD, JWTClientAuth()
@@ -503,8 +508,8 @@ def test_empty_audiences(test_client, server):
         def validate_jti(self, claims, jti):
             return True
 
-        def resolve_client_public_key(self, client):
-            return OctKey.import_key(client.client_secret)
+        def resolve_client_secret(self, client):
+            return client.client_secret
 
     server.register_client_auth_method(
         JWTClientAuth.CLIENT_AUTH_METHOD,

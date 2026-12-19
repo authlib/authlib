@@ -38,7 +38,7 @@ class SecretAuth(_Audiences, ClientSecretJWTAuthentication):
 class KeyAuth(_Audiences, PrivateKeyJWTAuthentication):
     public_key = rsa_key
 
-    def resolve_client_public_key(self, client):
+    def resolve_client_jwks(self, client):
         return self.public_key
 
 
@@ -296,3 +296,26 @@ def test_registered_alg_without_valid_assertion(assertion):
         TokenEndpointAuthSigningAlg().check_signing_alg(
             None, lambda *args: _Client(), request, ["private_key_jwt"]
         )
+
+
+@pytest.mark.parametrize(
+    "method,assertion",
+    [
+        ("client_secret_jwt", sign_with_secret),
+        ("private_key_jwt", sign_with_key),
+    ],
+)
+def test_keys_from_client_model(test_client, server, client, db, method, assertion):
+    """Without overrides, the methods use the secret and the keys of the
+    client model."""
+
+    class DefaultSecretAuth(_Audiences, ClientSecretJWTAuthentication):
+        pass
+
+    class DefaultKeyAuth(_Audiences, PrivateKeyJWTAuthentication):
+        pass
+
+    server.register_client_auth_method("client_secret_jwt", DefaultSecretAuth())
+    server.register_client_auth_method("private_key_jwt", DefaultKeyAuth())
+    set_auth_method(client, db, method, jwks=KeySet([rsa_key]).as_dict(private=False))
+    assert "access_token" in request_token(test_client, assertion())

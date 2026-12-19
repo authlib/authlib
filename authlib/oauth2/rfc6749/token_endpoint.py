@@ -1,4 +1,5 @@
 from .endpoint import Endpoint
+from .util import bind_server
 
 
 class TokenFormat:
@@ -50,6 +51,7 @@ class TokenEndpoint(Endpoint):
         :param token_format: A :class:`~authlib.oauth2.rfc6749.TokenFormat`
             instance.
         """
+        bind_server(token_format, self.server)
         self.token_formats.append(token_format)
 
     def authenticate_endpoint_client(self, request):
@@ -105,6 +107,7 @@ class TokenEndpoint(Endpoint):
             if token_format.TOKEN_TYPE != token_type:
                 continue
 
+            bind_server(token_format, self.server)
             token = token_format.query_token(token_string)
             if token is not None:
                 return token, token_format

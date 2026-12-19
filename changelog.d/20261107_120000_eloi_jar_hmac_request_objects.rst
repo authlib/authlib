@@ -9,5 +9,5 @@ Breaking changes
 ~~~~~~~~~~~~~~~~
 
 - Request Objects signed with an HMAC algorithm are only verified with the
-  secret from ``JWTAuthenticationRequest.resolve_client_secret``, never with
-  the keys from ``resolve_client_public_key``. By default, they are rejected.
+  client secret from ``resolve_client_secret``, never with the client keys.
+  By default, they are rejected.
