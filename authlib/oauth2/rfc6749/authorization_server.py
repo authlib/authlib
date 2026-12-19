@@ -438,9 +438,6 @@ class AuthorizationServer(Hookable):
             error.state = request.payload.state
             self.set_error_response_mode(request, grant, error)
             if grant is None:
-                # The error is raised before a grant is found. This grant
-                # identifies the request, so that the session keeps its start
-                # time until the login, and forgets it when the request ends.
                 grant = _create_error_grant(self, request, session)
 
             if self._is_deferred(request, grant, error):
@@ -757,7 +754,7 @@ class _ErrorGrant(BaseGrant, AuthorizationEndpointMixin):
 
     def __init__(self, request, server):
         super().__init__(request, server)
-        self.silent = _is_prompt_none(request)
+        self.silent = _is_silent_request(server, request)
 
 
 def _create_error_grant(server, request, session):
@@ -776,15 +773,16 @@ def _identify_request(grant, request, session):
         request._request_time_loader = partial(_load_request_time, grant)
 
 
-def _is_prompt_none(request):
-    """Tell if the request asks for no interaction with ``prompt=none``.
+def _is_silent_request(server, request):
+    """Tell if a registered authorization grant, or one of its extensions,
+    says that the request must be done without any user interaction."""
+    for grant_cls, extensions in server._authorization_grants:
+        for obj in (grant_cls, *(extensions or ())):
+            is_silent_request = getattr(obj, "is_silent_request", None)
+            if is_silent_request is not None and is_silent_request(request):
+                return True
 
-    Without a grant, no extension can mark the request as silent. Per OIDC
-    Core §3.1.2.1, the server then MUST NOT display any user interface, so
-    the error is not deferred until a login.
-    """
-    prompt = request.payload.data.get("prompt")
-    return isinstance(prompt, str) and prompt.split() == ["none"]
+    return False
 
 
 def _check_error_redirect(session, request, error):

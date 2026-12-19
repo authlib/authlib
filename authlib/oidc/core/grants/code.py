@@ -26,6 +26,7 @@ from .util import generate_client_user_info
 from .util import get_requested_claims
 from .util import is_openid_scope
 from .util import is_requested_sub_unmet
+from .util import is_silent_request
 from .util import require_redirect_uri
 from .util import resolve_auth_time
 from .util import resolve_authentication
@@ -275,6 +276,14 @@ class OpenIDCode(OpenIDToken):
             redirect_uri,
             other_user=is_requested_sub_unmet(grant.request, self),
         )
+
+    def is_silent_request(self, request):
+        """Tell if the request asks for no user interaction with
+        ``prompt=none``. Per OIDC Core §3.1.2.1.
+
+        :param request: the authorization request
+        """
+        return is_silent_request(request)
 
     def validate_openid_interactions(self, grant, result):
         """Return an error when ``prompt`` is ``none`` and the user must go

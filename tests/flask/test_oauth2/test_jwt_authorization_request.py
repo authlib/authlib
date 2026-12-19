@@ -874,7 +874,7 @@ def test_prompt_none_of_request_object_for_error_without_grant(
     Its prompt=none, and not the one of the query, makes the error of an
     anonymous user redirected at once."""
     register_request_object_extension(server)
-    claims = {"response_type": "unknown", "state": "foo"}
+    claims = {"response_type": "unknown", "scope": "openid", "state": "foo"}
     if object_prompt:
         claims["prompt"] = object_prompt
     params = {"client_id": "client-id", "request": _signed_request_object(**claims)}

@@ -10,6 +10,7 @@ from authlib.oauth2 import OAuth2Error
 from authlib.oauth2.rfc6749.grants import (
     AuthorizationCodeGrant as _AuthorizationCodeGrant,
 )
+from authlib.oidc.core import OpenIDImplicitGrant
 from tests.util import parse_form
 
 from .models import AuthorizationCode
@@ -255,9 +256,17 @@ def test_error_without_grant_not_redirected_to_unregistered_redirect_uri(test_cl
     assert rv.json["error"] == "unsupported_response_type"
 
 
+@pytest.fixture
+def openid_server(server):
+    """A server that also supports the OpenID Connect implicit flow."""
+    server.register_grant(OpenIDImplicitGrant)
+    return server
+
+
 @pytest.mark.parametrize(
     "authorization_session", [UntrustedAuthorizationSession], indirect=True
 )
+@pytest.mark.usefixtures("openid_server")
 def test_error_without_grant_with_prompt_none_and_untrusted_redirect_uri(
     test_client, authorization_session
 ):
@@ -265,7 +274,7 @@ def test_error_without_grant_with_prompt_none_and_untrusted_redirect_uri(
     but its error is still only redirected to a redirect URI that the server
     trusts."""
     authorization_session.calls.clear()
-    rv = test_client.get(unsupported_response_type_url + "&prompt=none")
+    rv = test_client.get(unsupported_response_type_url + "&scope=openid&prompt=none")
     assert rv.status_code == 400
     assert "Location" not in rv.headers
     assert rv.json["error"] == "unsupported_response_type"
@@ -300,3 +309,30 @@ def test_error_without_grant_uses_response_mode_after_login(test_client, server)
     assert form.action == "https://client.test"
     assert form.values["error"] == "unsupported_response_type"
     assert form.values["state"] == "bar"
+
+
+@pytest.mark.usefixtures("openid_server")
+def test_error_without_grant_redirected_with_prompt_none(test_client):
+    """Per OIDC Core §3.1.2.1, with prompt=none the server does not display
+    the login page, so the error is redirected at once."""
+    rv = test_client.get(unsupported_response_type_url + "&scope=openid&prompt=none")
+    params = query_params(rv)
+    assert params["error"] == "unsupported_response_type"
+    assert params["state"] == "bar"
+
+
+def test_error_without_grant_deferred_with_prompt_none_without_openid(test_client):
+    """Per RFC 9700 §4.11.2, a server without OpenID Connect has no silent
+    requests, so prompt=none does not prevent the login."""
+    rv = test_client.get(unsupported_response_type_url + "&scope=openid&prompt=none")
+    assert rv.data == b"login"
+
+
+@pytest.mark.usefixtures("openid_server")
+def test_error_without_grant_deferred_with_prompt_none_without_openid_scope(
+    test_client,
+):
+    """A request without the openid scope is not an OpenID Connect request,
+    so prompt=none does not prevent the login."""
+    rv = test_client.get(unsupported_response_type_url + "&prompt=none")
+    assert rv.data == b"login"
