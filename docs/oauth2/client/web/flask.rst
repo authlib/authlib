@@ -234,8 +234,10 @@ same when both ID Tokens have one, and ``nonce`` when the new ID Token has one.
 A mismatch raises ``InvalidIDTokenError``.
 
 Always compare with the claims of the first ID Token, even after several
-refreshes. Keep them in their own key of the stored token, and store the new
-claims as ``userinfo``:
+refreshes. With the claims of the last refreshed ID Token, a valid ``nonce``
+can be refused, and ``auth_time`` can stop being compared. Keep the first
+claims in their own key of the stored token, and store the new claims as
+``userinfo``:
 
 .. skip: next "fragment of the application code"
 

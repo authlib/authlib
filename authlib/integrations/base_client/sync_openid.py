@@ -256,8 +256,10 @@ class OpenIDMixin:
         ID tokens have one, and its ``nonce`` when it has one.
 
         :param token: The refresh token response.
-        :param original: The claims of the original ID token, such as the
-            ``userinfo`` of the token returned by ``authorize_access_token``.
+        :param original: The claims of the ID token issued at login, such as
+            the ``userinfo`` of the token returned by ``authorize_access_token``.
+            Keep passing them after each refresh, not the claims of the last
+            refreshed ID token.
         :param claims_options: Options for the claims validation.
         :param claims_cls: The claims class, :class:`RefreshIDToken` by default.
         :param leeway: Leeway in seconds for the time claims.
