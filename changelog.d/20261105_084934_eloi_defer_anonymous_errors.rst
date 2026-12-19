@@ -5,12 +5,13 @@ Breaking changes
   :rfc:`9700#section-4.11.2`. ``get_consent_grant`` returns the grant with the
   ``"login"`` interaction, and raises the error after the login.
   ``create_authorization_response`` returns the error of such a grant without
-  redirection, and never issues a code. An anonymous user gets
-  ``unsupported_response_type`` without redirection. With the
-  OpenID Connect ``prompt=none``, errors are still redirected at once. If you
-  do not pass the user to ``get_consent_grant``, all the users are anonymous.
-  Set ``server.defer_anonymous_errors = False`` to keep the previous behavior.
-  :pr:`1000`
+  redirection, and never issues a code. It is the same for the errors raised
+  before a grant is found, such as ``unsupported_response_type`` or the errors
+  of a request object. With the OpenID Connect ``prompt=none``, errors are
+  still redirected at once. If you do not pass the user to
+  ``get_consent_grant``, all the users are anonymous. Set
+  ``server.defer_anonymous_errors = False`` to keep the previous behavior.
+  :pr:`1000` :issue:`1099`
 
 Added
 ~~~~~

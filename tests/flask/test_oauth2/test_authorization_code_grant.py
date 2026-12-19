@@ -638,9 +638,9 @@ def test_end_request(test_client, monkeypatch, user_id):
     assert len(keys) == 1
     assert keys[0]
 
-    test_client.get("/oauth/authorize?response_type=foo&client_id=client-id")
+    test_client.get("/oauth/authorize?response_type=foo&client_id=client-id&user_id=1")
     assert len(keys) == 2
-    assert keys[1] is None
+    assert keys[1]
 
 
 def test_consent_needed(test_client, monkeypatch):

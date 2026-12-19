@@ -207,6 +207,20 @@ class AuthorizationEndpointMixin(Hookable):
         }
 
     @classmethod
+    def is_silent_request(cls, request: OAuth2Request):
+        """Tell if the request must be done without any user interaction.
+
+        The server calls it when the request has an error before a grant is
+        found. If a registered grant, or one of its extensions, returns true,
+        the error of an anonymous user is redirected at once instead of after
+        the login. Per RFC 9700 §4.11.2. The grant extensions can define this
+        method too.
+
+        :param request: the authorization request
+        """
+        return False
+
+    @classmethod
     def check_authorization_endpoint(cls, request: OAuth2Request):
         return normalize_response_type(request.payload.response_type) in {
             normalize_response_type(response_type)

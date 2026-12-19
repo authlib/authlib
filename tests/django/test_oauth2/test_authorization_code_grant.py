@@ -232,3 +232,57 @@ def test_get_consent_grant_with_session(factory, server, user):
     grant = server.get_consent_grant(request, session=authorization_session)
     key = grant.request.authorization_key
     assert request.session["authlib_request_times"] == {key: grant.request.request_time}
+
+
+@pytest.mark.parametrize(
+    "url,error",
+    [
+        (
+            "/authorize?response_type=unknown&client_id=client-id&state=bar",
+            errors.UnsupportedResponseTypeError,
+        ),
+        ("/authorize?client_id=client-id&state=bar", errors.InvalidRequestError),
+    ],
+)
+def test_error_without_grant_after_login(factory, server, user, url, error):
+    """Per RFC 9700 §4.11.2, an error raised before a grant is found asks an
+    anonymous user to log in, and is redirected after the login."""
+    request = factory.get(url)
+    grant = server.get_consent_grant(request)
+    assert grant.interactions == ["login"]
+
+    request = factory.get(url)
+    with pytest.raises(error) as exc_info:
+        server.get_consent_grant(request, end_user=user)
+
+    resp = server.handle_error_response(request, exc_info.value)
+    assert resp.status_code == 303
+    params = dict(url_decode(urlparse.urlparse(resp["Location"]).query))
+    assert params["error"] == exc_info.value.error
+    assert params["state"] == "bar"
+
+
+def test_no_code_for_deferred_error_without_grant(factory, server, user):
+    """When the error is raised before a grant is found, the grant of an
+    anonymous user never gives a code, even if the application passes a user
+    to create_authorization_response."""
+    url = "/authorize?response_type=unknown&client_id=client-id&state=bar"
+    request = factory.get(url)
+    grant = server.get_consent_grant(request)
+    resp = server.create_authorization_response(request, grant=grant, grant_user=user)
+    assert resp.status_code == 400
+    assert "Location" not in resp
+    assert json.loads(resp.content)["error"] == "unsupported_response_type"
+    assert OAuth2Code.objects.count() == 0
+
+
+def test_deferred_error_without_grant_keeps_request_time(factory, server):
+    """When the error is raised before a grant is found, the Django session
+    keeps the start time of the request until the login of the user."""
+    url = "/authorize?response_type=unknown&client_id=client-id&state=bar"
+    request = factory.get(url)
+    request.session = factory.session
+    authorization_session = AuthorizationSession(None, request.session)
+    grant = server.get_consent_grant(request, session=authorization_session)
+    key = grant.request.authorization_key
+    assert request.session["authlib_request_times"] == {key: grant.request.request_time}

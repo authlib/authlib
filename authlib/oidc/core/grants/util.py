@@ -169,6 +169,26 @@ def validate_request_prompt(
     return grant
 
 
+def is_silent_request(request):
+    """Tell if an OpenID Connect request asks for no user interaction.
+
+    Per OIDC Core §3.1.2.1, with ``prompt=none``, the server MUST NOT display
+    any authentication or consent user interface pages.
+
+    The request can have an error, so the parameters can have any type.
+
+    :param request: the authorization request
+    """
+    scope = request.payload.data.get("scope")
+    prompt = request.payload.data.get("prompt")
+    return (
+        isinstance(scope, str)
+        and bool(is_openid_scope(scope))
+        and isinstance(prompt, str)
+        and prompt.split() == ["none"]
+    )
+
+
 def set_silent(grant):
     """Mark the request as silent when ``prompt`` is ``none``.
 

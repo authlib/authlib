@@ -20,6 +20,7 @@ from .util import get_requested_claims
 from .util import has_multiple_response_types
 from .util import is_openid_scope
 from .util import is_requested_sub_unmet
+from .util import is_silent_request
 from .util import require_redirect_uri
 from .util import resolve_authentication
 from .util import set_id_token_hint_sub
@@ -52,6 +53,15 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
                 version="1.11",
             )
             cls.RESPONSE_MODE = cls.DEFAULT_RESPONSE_MODE
+
+    @classmethod
+    def is_silent_request(cls, request):
+        """Tell if the request asks for no user interaction with
+        ``prompt=none``. Per OIDC Core §3.1.2.1.
+
+        :param request: the authorization request
+        """
+        return is_silent_request(request)
 
     def exists_nonce(self, nonce, request):
         """Check if the given nonce was already used. Developers should

@@ -19,6 +19,7 @@ from .errors import OAuth2Error
 from .errors import UnsupportedGrantTypeError
 from .errors import UnsupportedResponseTypeError
 from .grants.base import AuthorizationEndpointMixin
+from .grants.base import BaseGrant
 from .grants.base import validate_no_repeated_parameter
 from .requests import JsonRequest
 from .requests import OAuth2Request
@@ -42,9 +43,10 @@ class AuthorizationServer(Hookable):
     #: redirects them. When the request of an anonymous user has an error
     #: for the redirect URI, :meth:`get_consent_grant` returns the grant with
     #: the ``"login"`` interaction instead of raising it. The error is raised
-    #: after the login. An error without a grant, such as
-    #: ``unsupported_response_type``, is not redirected. Silent requests,
-    #: such as the OpenID Connect ``prompt=none``, are not concerned.
+    #: after the login. An error raised before a grant is found, such as
+    #: ``unsupported_response_type`` or an error of a request object, is
+    #: deferred too. Silent requests, such as the OpenID Connect
+    #: ``prompt=none``, are not concerned.
     defer_anonymous_errors = True
 
     def __init__(self, scopes_supported=None):
@@ -422,9 +424,7 @@ class AuthorizationServer(Hookable):
             grant = self.get_authorization_grant(request)
             grant.authorization_session = session
             grant.validate_no_multiple_request_parameter(request)
-            request.authorization_key = grant.get_authorization_key()
-            if session is not None:
-                request._request_time_loader = partial(_load_request_time, grant)
+            _identify_request(grant, request, session)
 
             grant.validate_consent_request()
             grant.validate_interactions()
@@ -437,13 +437,15 @@ class AuthorizationServer(Hookable):
             # client.
             error.state = request.payload.state
             self.set_error_response_mode(request, grant, error)
+            if grant is None:
+                grant = _create_error_grant(self, request, session)
+
             if self._is_deferred(request, grant, error):
                 error.redirect_uri = None
-                if grant is not None:
-                    grant.interactions = ["login"]
-                    grant._deferred_error = error
-                    _keep_request_time(request)
-                    return grant
+                grant.interactions = ["login"]
+                grant._deferred_error = error
+                _keep_request_time(request)
+                return grant
 
             if session is not None:
                 session.end_request(request)
@@ -461,12 +463,18 @@ class AuthorizationServer(Hookable):
 
     def _is_deferred(self, request, grant, error):
         """Tell if an error must wait for the login of the user before it is
-        redirected. Per RFC 9700 §4.11.2."""
+        redirected. Per RFC 9700 §4.11.2.
+
+        :param request: the authorization request
+        :param grant: the grant of the request. When the error is raised
+            before a grant is found, it is a grant that only keeps the error.
+        :param error: the :class:`~authlib.oauth2.OAuth2Error` of the request
+        """
         return (
             self.defer_anonymous_errors
             and error.redirect_uri is not None
             and not request.user
-            and (grant is None or not grant.silent)
+            and not grant.silent
         )
 
     def get_token_grant(self, request):
@@ -736,6 +744,45 @@ def _create_grant(grant_cls, extensions, request, server):
         for ext in extensions:
             ext(grant)
     return grant
+
+
+class _ErrorGrant(BaseGrant, AuthorizationEndpointMixin):
+    """The grant of an authorization request that has an error before a
+    grant is found, such as ``unsupported_response_type`` or an error of a
+    request object. For an anonymous user, it keeps the error until the
+    login. Per RFC 9700 §4.11.2."""
+
+    def __init__(self, request, server):
+        super().__init__(request, server)
+        self.silent = _is_silent_request(server, request)
+
+
+def _create_error_grant(server, request, session):
+    """Return a grant for an error raised before a grant is found."""
+    grant = _ErrorGrant(request, server)
+    grant.authorization_session = session
+    _identify_request(grant, request, session)
+    return grant
+
+
+def _identify_request(grant, request, session):
+    """Set the key of the authorization request, and let the session load
+    its start time."""
+    request.authorization_key = grant.get_authorization_key()
+    if session is not None:
+        request._request_time_loader = partial(_load_request_time, grant)
+
+
+def _is_silent_request(server, request):
+    """Tell if a registered authorization grant, or one of its extensions,
+    says that the request must be done without any user interaction."""
+    for grant_cls, extensions in server._authorization_grants:
+        for obj in (grant_cls, *(extensions or ())):
+            is_silent_request = getattr(obj, "is_silent_request", None)
+            if is_silent_request is not None and is_silent_request(request):
+                return True
+
+    return False
 
 
 def _check_error_redirect(session, request, error):
