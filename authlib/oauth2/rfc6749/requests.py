@@ -82,6 +82,8 @@ class OAuth2Request:
         self.user = None
         self.authorization_code = None
         self.refresh_token = None
+        #: The registered token format of the token sent to a token endpoint
+        self.token_format = None
         self.credential = None
         self._scope = None
 

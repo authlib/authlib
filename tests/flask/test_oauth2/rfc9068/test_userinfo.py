@@ -25,7 +25,7 @@ def jwks():
 
 
 @pytest.fixture(autouse=True)
-def server(server, app, jwks):
+def server(server, app, jwks, monkeypatch):
     class MyJWTBearerTokenValidator(JWTBearerTokenValidator):
         def get_jwks(self):
             return jwks
@@ -43,9 +43,10 @@ def server(server, app, jwks):
         def generate_user_info(self, user, scope, claims):
             return user.generate_user_info().filter(scope, claims)
 
-        def resolve_private_key(self):
-            return jwks
-
+    app.config["OAUTH2_JWT_KEY"] = jwks
+    monkeypatch.setattr(
+        server, "resolve_signing_key", lambda alg: jwks.get_by_kid("abc")
+    )
     resource_protector = ResourceProtector()
     resource_protector.register_token_validator(
         MyJWTBearerTokenValidator(issuer=issuer, resource_server=userinfo_url)

@@ -59,6 +59,12 @@ def test_unparsable_authority(url):
     assert is_valid_url(url) is False
 
 
+def test_host_not_required():
+    assert is_valid_url("com.example.app:/cb") is False
+    assert is_valid_url("com.example.app:/cb", host_required=False) is True
+    assert is_valid_url("/cb", host_required=False) is False
+
+
 def test_fragments_not_allowed():
     assert is_valid_url("https://provider.test/cb", fragments_allowed=False) is True
     assert (

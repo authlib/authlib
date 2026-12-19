@@ -5,6 +5,13 @@ from urllib.parse import unquote
 from authlib.common.encoding import to_unicode
 
 
+def bind_server(obj, server):
+    """Give the authorization server to an object registered on it, when the
+    object has a ``server`` attribute that is not set."""
+    if server is not None and getattr(obj, "server", False) is None:
+        obj.server = server
+
+
 def list_to_scope(scope):
     """Convert a list of scopes to a space separated string."""
     if isinstance(scope, (set, tuple, list)):

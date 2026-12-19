@@ -9,6 +9,7 @@ from authlib.common.urls import add_params_to_uri
 from authlib.common.urls import url_decode
 from authlib.common.urls import url_encode
 from authlib.common.urls import urlparse
+from authlib.deprecate import AuthlibDeprecationWarning
 from authlib.oauth2 import rfc7591
 from authlib.oauth2 import rfc9101
 from authlib.oauth2.multiple_response_types import MultipleResponseTypes
@@ -147,7 +148,7 @@ def register_request_object_extension(
     use_default_uri_validator=False,
 ):
     class JWTAuthenticationRequest(extension_cls):
-        def resolve_client_public_key(self, client):
+        def resolve_client_jwks(self, client):
             return read_file_path("jwk_public.json")
 
         def get_request_object(self, request_uri: str):
@@ -192,7 +193,7 @@ def test_request_parameter_get(test_client, server):
 def test_client_without_keys(test_client, server):
     """A client without keys can send unsigned request objects only."""
     extension = register_request_object_extension(server)
-    extension.resolve_client_public_key = lambda client: None
+    extension.resolve_client_jwks = lambda client: None
     payload = {"response_type": "code", "client_id": "client-id"}
 
     request_obj = jwt.encode({"alg": "none"}, payload, None, algorithms=["none"])
@@ -1511,11 +1512,32 @@ def test_hmac_request_object_without_secret(test_client, server):
     assert json.loads(rv.data)["error"] == "invalid_request_object"
 
 
+@pytest.mark.parametrize(
+    "extension_cls,accepted",
+    [(OpenIDJWTAuthenticationRequest, True), (rfc9101.JWTAuthenticationRequest, False)],
+)
+@pytest.mark.usefixtures("error_page")
+def test_hmac_request_object_with_client_secret(
+    test_client, server, client, db, extension_cls, accepted
+):
+    """Per OpenID Connect Core §10.1, the OpenID Connect extension verifies
+    HS256 Request Objects with the client secret by default. The OAuth
+    extension does not."""
+    client.client_secret = HMAC_SECRET
+    db.session.commit()
+    register_request_object_extension(server, extension_cls=extension_cls)
+    rv = _hmac_request(test_client)
+    if accepted:
+        assert rv.data == b"login"
+    else:
+        assert json.loads(rv.data)["error"] == "invalid_request_object"
+
+
 @pytest.mark.usefixtures("error_page")
 def test_hmac_request_object_with_secret_in_public_keys(test_client, server):
     """A symmetric key returned as a public key does not verify HS256."""
     extension = register_request_object_extension(server)
-    extension.resolve_client_public_key = lambda client: jwk.KeySet(
+    extension.resolve_client_jwks = lambda client: jwk.KeySet(
         [jwk.import_key(HMAC_SECRET, "oct")]
     )
     rv = _hmac_request(test_client)
@@ -1523,10 +1545,10 @@ def test_hmac_request_object_with_secret_in_public_keys(test_client, server):
 
 
 def test_callable_public_key(test_client, server):
-    """resolve_client_public_key can return a key resolver."""
+    """resolve_client_jwks can return a key resolver."""
     extension = register_request_object_extension(server)
     public_key = jwk.import_key(read_file_path("jwk_public.json"))
-    extension.resolve_client_public_key = lambda client: lambda obj: public_key
+    extension.resolve_client_jwks = lambda client: lambda obj: public_key
     payload = {"response_type": "code", "client_id": "client-id"}
     request_obj = jwt.encode(
         {"alg": "RS256"}, payload, jwk.import_key(read_file_path("jwk_private.json"))
@@ -1560,7 +1582,7 @@ def _signed_or_unsigned_request(test_client, alg):
 class _RegisteredAlgExtension(_OpenIDSecretExtension):
     registered_alg = None
 
-    def get_client_request_object_signing_alg(self, client):
+    def get_client_algorithm(self, client):
         return self.registered_alg
 
 
@@ -1677,4 +1699,44 @@ def test_oidc_request_object_registered_alg_from_metadata(
 def test_oidc_request_object_client_without_metadata():
     """A client without client_metadata has no registered alg."""
     extension = OpenIDJWTAuthenticationRequest()
-    assert extension.get_client_request_object_signing_alg(object()) is None
+    assert extension.get_client_algorithm(object()) is None
+
+
+def signed_request_object_url():
+    """Return an authorization URL with a request object signed with RS256."""
+    payload = {"response_type": "code", "client_id": "client-id"}
+    request_obj = jwt.encode(
+        {"alg": "RS256"}, payload, jwk.import_key(read_file_path("jwk_private.json"))
+    )
+    return add_params_to_uri(
+        authorize_url, {"client_id": "client-id", "request": request_obj}
+    )
+
+
+def test_client_keys_from_client_model(test_client, server, client, db):
+    """Without an override, the request object is verified with the keys of
+    the client model."""
+    client.set_client_metadata(
+        {
+            **client.client_metadata,
+            "jwks": {"keys": [read_file_path("jwk_public.json")]},
+        }
+    )
+    db.session.commit()
+    server.register_extension(rfc9101.JWTAuthenticationRequest())
+    rv = test_client.get(signed_request_object_url())
+    assert rv.data == b"login"
+
+
+def test_deprecated_resolve_client_public_key(test_client, server):
+    """'resolve_client_public_key' still verifies the request objects, with
+    a deprecation warning."""
+    with pytest.warns(AuthlibDeprecationWarning, match="resolve_client_public_key"):
+
+        class LegacyExtension(rfc9101.JWTAuthenticationRequest):
+            def resolve_client_public_key(self, client):
+                return jwk.import_key(read_file_path("jwk_public.json"))
+
+    server.register_extension(LegacyExtension())
+    rv = test_client.get(signed_request_object_url())
+    assert rv.data == b"login"

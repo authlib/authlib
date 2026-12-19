@@ -85,15 +85,9 @@ we need to implement the missing methods:
     class MyIntrospectionEndpoint(IntrospectionEndpoint):
         def query_token(self, token, token_type_hint):
             if token_type_hint == 'access_token':
-                tok = Token.query.filter_by(access_token=token).first()
-            elif token_type_hint == 'refresh_token':
-                tok = Token.query.filter_by(refresh_token=token).first()
-            else:
-                # without token_type_hint
-                tok = Token.query.filter_by(access_token=token).first()
-                if not tok:
-                    tok = Token.query.filter_by(refresh_token=token).first()
-            return tok
+                return Token.query.filter_by(access_token=token).first()
+            if token_type_hint == 'refresh_token':
+                return Token.query.filter_by(refresh_token=token).first()
 
         def introspect_token(self, token):
             return {
@@ -109,41 +103,43 @@ we need to implement the missing methods:
             }
 
         def check_permission(self, token, client, request):
-            # only its own client can introspect a refresh token
-            if request.form['token'] != token.access_token:
-                return token.check_client(client)
+            # the client the token was issued to
+            if token.check_client(client):
+                return True
 
-            # the token must be usable at the resource server that sends the request
+            # a resource server where the token can be used
             scopes = RESOURCE_SERVER_SCOPES.get(client.client_id, set())
-            return not scopes.isdisjoint(token.get_scope().split())
+            return not scopes.isdisjoint((token.get_scope() or '').split())
 
     # register it to authorization server
     server.register_endpoint(MyIntrospectionEndpoint)
 
-``check_permission`` must check both the client and the token. Per
-:rfc:`RFC 7662 §4 <7662#section-4>`, if a token can be used only at certain
-resource servers, the authorization server must check that it can be used at the
-one that sends the request. If ``check_permission`` only checks the client, a
-resource server accepts the tokens issued for the other ones. If your tokens have
-an audience, compare it with the resource server, and return it as ``aud`` in
-``introspect_token``.
-
-Refresh tokens can be introspected too, per
-:rfc:`RFC 7662 §2.1 <7662#section-2.1>`. However, the response does not tell that
-a token is a refresh token, so a resource server would accept it as an access
-token. Per :rfc:`RFC 6749 §1.5 <6749#section-1.5>`, refresh tokens are never sent
-to resource servers. In this example, only the client that owns a refresh token
-can introspect it. The ``active`` and ``exp`` members still describe the access
-token.
+:meth:`~IntrospectionEndpoint.check_permission` must check both the client and
+the token. Per :rfc:`RFC 7662 §4 <7662#section-4>`, if a token can be used only
+at certain resource servers, the authorization server must check that it can be
+used at the one that sends the request. If
+:meth:`~IntrospectionEndpoint.check_permission` only checks the client, a
+resource server accepts the tokens issued for the other ones. In this example, a
+resource server can introspect all the tokens that share a scope with it. If
+your tokens have an audience, compare it with the resource server instead, and
+return it as ``aud`` in :meth:`~IntrospectionEndpoint.introspect_token`.
 
 A resource server authenticates like any other client, so the authorization server
 must know which clients are resource servers. Here, ``RESOURCE_SERVER_SCOPES``
 lists them. If an application is both a client and a resource server, you can give
 it separate credentials for each role, per :rfc:`RFC 7662 §4 <7662#section-4>`.
 
-``token_type_hint`` is ``None`` when the request has no hint or an unknown
-one. If no token is found with the hint, the endpoint calls ``query_token``
-again with ``None``, per :rfc:`RFC 7662 §2.1 <7662#section-2.1>`.
+The endpoint calls :meth:`~IntrospectionEndpoint.query_token` for each type of
+:attr:`~IntrospectionEndpoint.SUPPORTED_TOKEN_TYPES`, ``access_token`` then
+``refresh_token``. The type of the ``token_type_hint`` comes first. Per
+:rfc:`RFC 7662 §2.1 <7662#section-2.1>`, the hint only changes the order of the
+search. :meth:`~IntrospectionEndpoint.query_token` must only search the given
+type. If it returns a refresh token for ``access_token``, the endpoint handles
+it as an access token, and a resource server can introspect it.
+
+The ``introspection_endpoint_auth_methods_supported`` metadata of
+:ref:`specs/rfc8414` is not computed. Keep it in line with the
+:attr:`~IntrospectionEndpoint.CLIENT_AUTH_METHODS` of the endpoint.
 
 After the registration, we can create a response with:
 
@@ -153,6 +149,92 @@ After the registration, we can create a response with:
     def introspect_token():
         return server.create_endpoint_response(MyIntrospectionEndpoint.ENDPOINT_NAME)
 
+
+Introspect Refresh Tokens
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Refresh tokens can be introspected too, per
+:rfc:`RFC 7662 §2.1 <7662#section-2.1>`. However, the response does not tell
+that a token is a refresh token, so a resource server would accept it as an
+access token. Per :rfc:`RFC 6749 §1.5 <6749#section-1.5>`, refresh tokens are
+never sent to resource servers. So by default, a client can introspect a refresh
+token if it owns it, and if :meth:`~IntrospectionEndpoint.check_permission`
+accepts it. To change this rule, implement
+:meth:`~IntrospectionEndpoint.check_refresh_token_permission`.
+
+A refresh token usually outlives its access token. The endpoint asks the token
+model if the refresh token is active, with
+:meth:`~authlib.oauth2.rfc6749.TokenMixin.is_refresh_token_active`. The
+SQLAlchemy ``OAuth2TokenMixin`` implements it: a refresh token is active until
+it is revoked. If your refresh tokens expire, implement it in your model:
+
+.. skip: next "redefines the token model"
+
+.. code-block:: python
+
+    class Token(db.Model, OAuth2TokenMixin):
+        refresh_token_expires_at = db.Column(db.Integer)
+
+        def is_refresh_token_active(self):
+            if self.refresh_token_revoked_at:
+                return False
+            return self.refresh_token_expires_at > time.time()
+
+Use the same method in the
+:meth:`~authlib.oauth2.rfc6749.grants.RefreshTokenGrant.authenticate_refresh_token`
+method of your refresh token grant, so that both endpoints agree.
+
+The response is the one of :meth:`~IntrospectionEndpoint.introspect_token`,
+without ``exp`` and ``token_type``, which describe the access token. To return
+the expiration time of the refresh token, implement
+:meth:`~IntrospectionEndpoint.introspect_refresh_token`:
+
+.. code-block:: python
+
+    class MyIntrospectionEndpoint(IntrospectionEndpoint):
+        def introspect_refresh_token(self, token):
+            return {
+                'client_id': token.client_id,
+                'scope': token.get_scope(),
+                'exp': token.refresh_token_expires_at,
+            }
+
+.. _introspection_token_formats:
+
+Token Formats
+~~~~~~~~~~~~~
+
+An authorization server can issue tokens in several formats, such as
+:ref:`specs/rfc9068` JWT access tokens and opaque refresh tokens. Per
+:rfc:`RFC 7662 §2.1 <7662#section-2.1>`, one introspection endpoint handles all
+of them. Register the other formats on the endpoint with
+:meth:`~IntrospectionEndpoint.register_token_format`. The endpoint authenticates
+the client once. Then it asks each format for the token, before it calls
+:meth:`~IntrospectionEndpoint.query_token`:
+
+.. skip: next "registers another introspection endpoint"
+
+.. code-block:: python
+
+    from authlib.oauth2.rfc9068 import JWTAccessTokens
+
+    introspection_endpoint = MyIntrospectionEndpoint()
+    introspection_endpoint.register_token_format(
+        JWTAccessTokens(issuer='https://server.example.com/')
+    )
+    server.register_endpoint(introspection_endpoint)
+
+:meth:`~IntrospectionEndpoint.check_permission` gets the tokens of all the
+formats. For JWT access tokens, it gets their claims, a
+``JWTAccessTokenClaims``. They have ``check_client`` and ``get_scope`` methods,
+so the example above works with them too. ``get_scope`` returns ``None`` when
+the token has no ``scope`` claim. Other methods of your token model are not
+available on the claims.
+
+To write your own format, inherit from :class:`IntrospectionTokenFormat`, and
+from :class:`~authlib.oauth2.rfc7009.RevocationTokenFormat` if its tokens can be
+revoked. The introspection endpoint ignores the formats that do not inherit from
+:class:`IntrospectionTokenFormat`.
 
 .. _require_oauth_introspection:
 
@@ -190,8 +272,10 @@ We can then register this token validator in to resource protector:
     require_oauth = ResourceProtector()
     require_oauth.register_token_validator(MyIntrospectTokenValidator())
 
-Please note, when using ``IntrospectTokenValidator``, the ``current_token`` will be
-a dict.
+With ``IntrospectTokenValidator``, ``current_token`` is an
+:class:`IntrospectionToken`. It is a dict that holds the introspection
+response. Its members are also available as attributes, such as
+``current_token.sub``.
 
 ``IntrospectTokenValidator`` does not check the ``aud`` of the response. The
 authorization server refuses the tokens of the other resource servers. If yours
@@ -206,8 +290,14 @@ API Reference
     :members:
     :inherited-members:
 
+.. autoclass:: IntrospectionTokenFormat
+    :members:
+
 .. autoclass:: IntrospectTokenValidator
     :members:
+
+.. autoclass:: IntrospectionToken
+    :members: check_client, is_expired, is_revoked
 
 .. invisible-code-block: python
 
@@ -247,7 +337,25 @@ API Reference
         data={"token": token.access_token},
         auth=("client-app", "client-secret"),
     )
+    assert response.json["active"] is True
+
+    create_client("other-client")
+    response = app.test_client().post(
+        "/oauth/introspect",
+        data={"token": token.access_token},
+        auth=("other-client", "client-secret"),
+    )
     assert response.json == {"active": False}
+
+    token.issued_at -= token.expires_in + 60
+    db.session.commit()
+    response = app.test_client().post(
+        "/oauth/introspect",
+        data={"token": token.refresh_token},
+        auth=("client-app", "client-secret"),
+    )
+    assert response.json["active"] is True
+    assert "exp" not in response.json
 
     token.scope = "other"
     db.session.commit()

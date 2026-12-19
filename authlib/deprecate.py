@@ -56,3 +56,17 @@ def call_with_accepted_arguments(func, optional, /, **kwargs):
         if name not in optional or accepts_argument(func, name)
     }
     return func(**kwargs)
+
+
+def overrides(obj, name, base):
+    """Tell whether an object or a class overrides a method of a base class.
+    For an object, a method set on the object itself counts."""
+    if isinstance(obj, type):
+        cls = obj
+    else:
+        if name in getattr(obj, "__dict__", {}):
+            return True
+
+        cls = type(obj)
+
+    return getattr(cls, name, None) is not getattr(base, name, None)

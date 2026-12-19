@@ -1,4 +1,27 @@
 from .endpoint import Endpoint
+from .util import bind_server
+
+
+class TokenFormat:
+    """Base class for a format of tokens, such as JWT access tokens.
+
+    Register it on an endpoint with :meth:`TokenEndpoint.register_token_format`.
+    The endpoint asks each format for the token before it calls its own
+    :meth:`query_token` method. The endpoints also call the methods of their
+    own specification, such as
+    :meth:`~authlib.oauth2.rfc7662.IntrospectionTokenFormat.introspect_token`
+    or :meth:`~authlib.oauth2.rfc7009.RevocationTokenFormat.revoke_token`.
+    """
+
+    #: The ``token_type_hint`` value of the tokens of this format
+    TOKEN_TYPE = "access_token"
+
+    def query_token(self, token_string):
+        """Return the token if it has this format, and ``None`` otherwise.
+
+        :param token_string: The token sent in the request.
+        """
+        raise NotImplementedError()
 
 
 class TokenEndpoint(Endpoint):
@@ -8,10 +31,28 @@ class TokenEndpoint(Endpoint):
     :meth:`create_endpoint_response`.
     """
 
-    #: Supported token types
+    #: Token types that :meth:`query_token` can find
     SUPPORTED_TOKEN_TYPES = ("access_token", "refresh_token")
     #: Allowed client authenticate methods
     CLIENT_AUTH_METHODS = ["client_secret_basic"]
+
+    def __init__(self, server=None):
+        super().__init__(server)
+        self.token_formats = []
+
+    def register_token_format(self, token_format: TokenFormat):
+        """Handle the tokens of another format at this endpoint. The same
+        format can be registered on several endpoints::
+
+            jwt_access_tokens = MyJWTAccessTokens(issuer="https://auth.example.org")
+            introspection_endpoint.register_token_format(jwt_access_tokens)
+            revocation_endpoint.register_token_format(jwt_access_tokens)
+
+        :param token_format: A :class:`~authlib.oauth2.rfc6749.TokenFormat`
+            instance.
+        """
+        bind_server(token_format, self.server)
+        self.token_formats.append(token_format)
 
     def authenticate_endpoint_client(self, request):
         """Authenticate client for endpoint with ``CLIENT_AUTH_METHODS``."""
@@ -20,6 +61,69 @@ class TokenEndpoint(Endpoint):
         )
         request.client = client
         return client
+
+    def search_token(self, request):
+        """Find the token of the request among all the supported token types.
+
+        The type of the ``token_type_hint`` comes first, then the other types
+        in the order of :attr:`SUPPORTED_TOKEN_TYPES`. For each type, the
+        registered formats come before :meth:`query_token`. When the token is a
+        refresh token, it is also saved as ``request.refresh_token``. When it
+        comes from a registered format, the format is saved as
+        ``request.token_format``.
+
+        :return: The token, or ``None``.
+        """
+        token_string = request.form["token"]
+        for token_type in self._get_search_order(request.form.get("token_type_hint")):
+            token, token_format = self._query_token_type(token_string, token_type)
+            if token is None:
+                continue
+
+            if token_type == "refresh_token":
+                request.refresh_token = token
+
+            request.token_format = token_format
+            return token
+
+        return None
+
+    def _get_search_order(self, hint):
+        """Return the token types to search, the type of the hint first."""
+        token_types = list(self.SUPPORTED_TOKEN_TYPES)
+        for token_format in self._get_token_formats():
+            if token_format.TOKEN_TYPE not in token_types:
+                token_types.append(token_format.TOKEN_TYPE)
+
+        if hint in token_types:
+            token_types.remove(hint)
+            token_types.insert(0, hint)
+
+        return token_types
+
+    def _query_token_type(self, token_string, token_type):
+        """Find a token of the given type, and the format that found it."""
+        for token_format in self._get_token_formats():
+            if token_format.TOKEN_TYPE != token_type:
+                continue
+
+            bind_server(token_format, self.server)
+            token = token_format.query_token(token_string)
+            if token is not None:
+                return token, token_format
+
+        if token_type in self.SUPPORTED_TOKEN_TYPES:
+            return self.query_token(token_string, token_type), None
+
+        return None, None
+
+    def _get_token_formats(self):
+        """Return the registered formats that this endpoint searches."""
+        return self.token_formats
+
+    def query_token(self, token_string, token_type_hint):
+        """Find a token of the given type. Subclasses must implement this."""
+        raise NotImplementedError()
 
     def authenticate_token(self, request, client):
         """Authenticate and return the token. Subclasses must implement this."""

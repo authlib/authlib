@@ -152,6 +152,10 @@ the missing methods of :class:`~authlib.oauth2.rfc6749.TokenMixin`:
         def is_revoked(self):
             return self.revoked
 
+        def is_refresh_token_active(self):
+            # if refresh tokens expire, also check the expiration here
+            return not self.revoked
+
         def get_user(self):
             return self.user
 

@@ -60,7 +60,6 @@ methods in order to use it. Here is an example:
 
 .. code-block:: python
 
-    from joserfc.jwk import KeySet
     from authlib.oauth2.rfc7523 import JWTBearerGrant as _JWTBearerGrant
 
     class JWTBearerGrant(_JWTBearerGrant):
@@ -71,11 +70,6 @@ methods in order to use it. Here is an example:
         def resolve_issuer_client(self, issuer):
             # if using client_id as issuer
             return Client.objects.get(client_id=issuer)
-
-        def resolve_client_public_key(self, client):
-            # if client has `jwks` column
-            key_set = KeySet.import_key_set(client.jwks)
-            return key_set
 
         def authenticate_user(self, subject):
             # when assertion contains `sub` value, if this `sub` is email
@@ -92,6 +86,10 @@ methods in order to use it. Here is an example:
 
     # register grant to authorization server
     authorization_server.register_grant(JWTBearerGrant)
+
+The assertions are verified with the keys of the client, see
+:ref:`signing_keys`. Assertions signed with an HMAC algorithm are rejected,
+unless you override ``resolve_client_secret``.
 
 ``get_audiences()`` must return a non-empty list of audience identifiers for
 this authorization server. Assertions are rejected with ``invalid_grant``
@@ -180,8 +178,6 @@ Only the clients registered with ``client_assertion_jwt``, in their
 
     import time
 
-    from joserfc.jwk import KeySet
-
     class JWTClientAuth(JWTBearerClientAssertion):
         def get_audiences(self):
             # Per RFC 7523 §3, aud identifies the authorization server.
@@ -192,19 +188,14 @@ Only the clients registered with ``client_assertion_jwt``, in their
             timeout = claims['exp'] - int(time.time()) + self.leeway
             return cache.add(key, 1, timeout=max(timeout, 1))
 
-        def resolve_client_public_key(self, client):
-            return KeySet.import_key_set(client.jwks)
-
     authorization_server.register_client_auth_method(
         JWTClientAuth.CLIENT_AUTH_METHOD, JWTClientAuth()
     )
 
-``resolve_client_public_key`` returns the key that verifies the signature of
-the client. Do not return the client secret and asymmetric keys in the same key
-set. Per :rfc:`RFC 8725 §3.1 <8725#section-3.1>`, each key MUST be used with
-exactly one algorithm. With both kinds of keys, the client could sign with its
-secret instead of its private key. Change ``ALGORITHMS`` to restrict the
-accepted algorithms. By default, they are the algorithms that joserfc
+The assertions are verified with the keys of the client, see
+:ref:`signing_keys`. Assertions signed with an HMAC algorithm are rejected,
+unless you override ``resolve_client_secret``. Change
+``ALGORITHMS`` to restrict the accepted algorithms. By default, they are the algorithms that joserfc
 recommends.
 
 ``validate_jti`` keeps the ``jti`` until the assertion expires, that is until

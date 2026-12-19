@@ -15,10 +15,14 @@ from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
 from joserfc.jws import JWSRegistry
 
+from authlib._joserfc_helpers import import_any_key
 from authlib.common.urls import add_params_to_uri
+from authlib.deprecate import deprecate
+from authlib.deprecate import overrides
 from authlib.oauth2.rfc6749.endpoint import Endpoint
 from authlib.oauth2.rfc6749.endpoint import EndpointRequest
 from authlib.oauth2.rfc6749.errors import InvalidRequestError
+from authlib.oauth2.rfc6749.keys import ServerKeysMixin
 from authlib.oauth2.rfc6749.responses import RedirectResponse
 
 if TYPE_CHECKING:
@@ -58,7 +62,7 @@ class EndSessionRequest(EndpointRequest):
         return self.id_token_claims is None
 
 
-class EndSessionEndpoint(Endpoint):
+class EndSessionEndpoint(ServerKeysMixin, Endpoint):
     """OpenID Connect RP-Initiated Logout endpoint.
 
     This endpoint follows a two-phase pattern for interactive flows:
@@ -69,12 +73,12 @@ class EndSessionEndpoint(Endpoint):
     3. Call ``server.create_endpoint_response("end_session", end_session_request)``
        to execute logout and create the response
 
+    The ``id_token_hint`` is verified with the keys of the server, from
+    :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks`.
+
     Example usage::
 
         class MyEndSessionEndpoint(EndSessionEndpoint):
-            def get_server_jwks(self):
-                return load_jwks()
-
             def end_session(self, end_session_request):
                 session.clear()
 
@@ -200,10 +204,7 @@ class EndSessionEndpoint(Endpoint):
         # rpinitiated §2: "When an id_token_hint parameter is present, the OP MUST
         # validate that it was the issuer of the ID Token."
         # This is done by verifying the signature against the server's JWKS.
-        jwks = self.get_server_jwks()
-        if isinstance(jwks, dict):
-            jwks = KeySet.import_key_set(jwks)
-
+        jwks = self._get_verification_keys()
         algorithms = [alg for alg in self.get_algorithms() if alg != "none"]
         if not algorithms:
             raise InvalidRequestError("No algorithm can verify the id_token_hint.")
@@ -281,9 +282,33 @@ class EndSessionEndpoint(Endpoint):
         # other means of confirming the legitimacy"
         return False
 
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if overrides(cls, "get_server_jwks", EndSessionEndpoint):
+            deprecate(
+                "'EndSessionEndpoint.get_server_jwks' is deprecated. Implement "
+                "'resolve_jwks' on the authorization server, or override "
+                "'resolve_jwks'.",
+                version="1.11",
+            )
+
     def get_server_jwks(self) -> dict | KeySet:
-        """Return the server's JSON Web Key Set for validating ID tokens."""
+        """Deprecated: implement
+        :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks` instead,
+        or override :meth:`resolve_jwks`. This method will be removed in 1.11.
+        """
         raise NotImplementedError()
+
+    def _get_verification_keys(self):
+        """Return the keys that verify the ID tokens of the server."""
+        if overrides(self, "get_server_jwks", EndSessionEndpoint):
+            jwks = self.get_server_jwks()
+            if isinstance(jwks, dict):
+                return KeySet.import_key_set(jwks)
+
+            return jwks
+
+        return import_any_key(self.resolve_jwks())
 
     def get_algorithms(self) -> list[str]:
         """Return the list of allowed algorithms for ID token validation.
@@ -292,9 +317,10 @@ class EndSessionEndpoint(Endpoint):
         Override to restrict to specific algorithms. The endpoint never
         accepts ``none``, even when this method returns it.
         """
-        jwks = self.get_server_jwks()
-        if isinstance(jwks, dict):
-            jwks = KeySet.import_key_set(jwks)
+        jwks = self._get_verification_keys()
+        if jwks is None:
+            return []
+
         return [alg.name for alg in JWSRegistry.filter_algorithms(jwks)]
 
     def end_session(self, end_session_request: EndSessionRequest) -> None:

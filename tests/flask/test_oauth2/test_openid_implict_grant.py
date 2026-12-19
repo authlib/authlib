@@ -29,6 +29,7 @@ from .models import User
 from .models import exists_nonce
 from .oauth2_server import SupportedPromptValues
 from .oauth2_server import register_form_post
+from .oauth2_server import use_hmac_secret
 
 authorize_url = "/oauth/authorize?response_type=token&client_id=client-id"
 
@@ -39,11 +40,8 @@ def deprecated_response_mode():
 
 
 @pytest.fixture(autouse=True)
-def server(server):
+def server(server, monkeypatch):
     class OpenIDImplicitGrant(_OpenIDImplicitGrant):
-        def resolve_client_private_key(self, client):
-            return OctKey.import_key(HMAC_SECRET)
-
         def get_client_claims(self, client):
             return {"iss": "Authlib", "aud": [client.get_client_id()]}
 
@@ -53,6 +51,7 @@ def server(server):
         def exists_nonce(self, nonce, request):
             return exists_nonce(nonce, request)
 
+    use_hmac_secret(monkeypatch)
     server.register_grant(OpenIDImplicitGrant)
     return server
 

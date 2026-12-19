@@ -74,6 +74,12 @@ class JWTAccessTokenClaims(JWTClaims):
         """
         return self.get("scope")
 
+    def check_client(self, client) -> bool:
+        """Tell if the token was issued to the given client, like
+        :meth:`~authlib.oauth2.rfc6749.TokenMixin.check_client`.
+        """
+        return self.get("client_id") == client.get_client_id()
+
     def validate(self, **kwargs):
         # Per RFC 9068 §4, the resource server MUST verify that the typ header
         # value is at+jwt or application/at+jwt.

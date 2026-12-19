@@ -81,6 +81,18 @@ algorithms, you can explicitly include them in ``get_supported_algorithms``:
         def get_supported_algorithms(self):
             return ["RS512"]
 
+You can also publish them in your server metadata. The endpoint then uses
+``userinfo_signing_alg_values_supported``:
+
+.. code-block:: python
+
+    class MyUserInfoEndpoint(UserInfoEndpoint):
+        def get_server_metadata(self):
+            return {
+                # and the other values of your server metadata
+                "userinfo_signing_alg_values_supported": ["RS256", "RS512"],
+            }
+
 Deprecating Messages
 --------------------
 
@@ -129,3 +141,7 @@ to force an algorithm for every client.
             return {
                 'iss': 'https://example.com',
             }
+
+Since 1.10, ``resolve_client_private_key`` is deprecated. Return the keys from
+the authorization server instead, see :ref:`signing_keys` and
+:ref:`upgrade_1_10`.
