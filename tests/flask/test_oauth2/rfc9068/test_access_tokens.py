@@ -36,7 +36,7 @@ def jwks():
 @pytest.fixture(autouse=True)
 def endpoints(server, app, jwks):
     class MyJWTAccessTokens(JWTAccessTokens):
-        def get_jwks(self):
+        def resolve_jwks(self):
             return jwks
 
         def get_username(self, user_id):
@@ -220,7 +220,7 @@ def test_default_username(jwks, access_token):
     """By default, the response has no username."""
 
     class MyJWTAccessTokens(JWTAccessTokens):
-        def get_jwks(self):
+        def resolve_jwks(self):
             return jwks
 
     jwt_access_tokens = MyJWTAccessTokens(issuer=issuer)
@@ -228,3 +228,26 @@ def test_default_username(jwks, access_token):
     payload = jwt_access_tokens.introspect_token(claims, None)
     assert payload["active"] is True
     assert "username" not in payload
+
+
+def test_server_keys(test_client, app, endpoints, jwks, access_token):
+    """Without an override, the access tokens are verified with the keys of
+    the server of the endpoint."""
+    app.config["OAUTH2_JWT_KEY"] = jwks
+    introspection = endpoints[0]
+    introspection.token_formats = []
+    introspection.register_token_format(JWTAccessTokens(issuer=issuer))
+    assert post(test_client, "/oauth/introspect", access_token).json["active"] is True
+
+
+def test_deprecated_get_jwks(jwks, access_token):
+    """'get_jwks' still verifies the access tokens, with a deprecation
+    warning."""
+    with pytest.warns(AuthlibDeprecationWarning, match="get_jwks"):
+
+        class LegacyJWTAccessTokens(JWTAccessTokens):
+            def get_jwks(self):
+                return jwks
+
+    jwt_access_tokens = LegacyJWTAccessTokens(issuer=issuer)
+    assert jwt_access_tokens.query_token(access_token) is not None

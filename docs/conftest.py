@@ -550,6 +550,7 @@ for _page in [
     "oauth2/concepts.rst",
     "oauth2/authorization-server/index.rst",
     "oauth2/authorization-server/authorization-session.rst",
+    "oauth2/authorization-server/keys.rst",
     _FLASK_SERVER + "index.rst",
     _FLASK_SERVER + "api.rst",
     _FLASK_SERVER + "endpoints.rst",

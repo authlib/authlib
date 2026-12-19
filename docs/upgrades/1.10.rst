@@ -27,6 +27,9 @@ Highlights
   ``max_age``, ``acr`` and ``amr``. See :ref:`authorization_session`.
 - The ``claims`` request parameter of OpenID Connect Core §5.5.
 - OpenID Connect Back-Channel Logout. See :ref:`specs/backchannel`.
+- Every module that signs or verifies JWTs takes the keys of the server from
+  the authorization server, and the keys and secret of a client from the
+  client model, with key rotation. See :ref:`signing_keys`.
 - :rfc:`9728` OAuth 2.0 Protected Resource Metadata. See :ref:`specs/rfc9728`.
 - ``prompt=create`` from Initiating User Registration via OpenID Connect. See
   :ref:`specs/prompt_create`.
@@ -150,18 +153,20 @@ keyword-only. It no longer inherits from ``OAuth2Payload``. The ``body``,
 returned by ``get_consent_grant``.
 
 ``JWTBearerClientAssertion`` no longer takes ``token_url``. Override
-``get_audiences`` instead. Its other parameters are keyword-only, and
-``resolve_client_public_key`` only receives the client.
+``get_audiences`` instead. Its other parameters are keyword-only. The keys of
+the client come from the client model, see :ref:`signing_keys`:
 
 .. code-block:: diff
 
      class JWTClientAuth(JWTBearerClientAssertion):
     -    def resolve_client_public_key(self, client, headers):
-    +    def resolve_client_public_key(self, client):
-             return client.public_key
-
+    -        return client.public_key
     +    def get_audiences(self):
     +        return ["https://example.com/oauth/token", "https://example.com"]
+
+    +class Client(Model, ClientMixin):
+    +    def get_jwks(self):
+    +        return self.public_key
     +
      server.register_client_auth_method(
          JWTClientAuth.CLIENT_AUTH_METHOD,
@@ -175,7 +180,7 @@ For the ``client_secret_jwt`` and ``private_key_jwt`` methods, consider
 method, and only its own algorithms.
 
 ``JWTBearerGrant`` no longer calls ``resolve_client_key``. Implement
-``resolve_client_public_key`` instead.
+``ClientMixin.get_jwks`` on the client model instead.
 
 ``ClientRegistrationEndpoint.generate_client_id`` and
 ``generate_client_secret`` receive the request.
@@ -183,14 +188,14 @@ method, and only its own algorithms.
 ``IssuerParameter`` can only be registered on the authorization server.
 
 The OpenID Connect grants no longer call ``get_jwt_config`` and
-``get_audiences``. Implement ``resolve_client_private_key``,
-``get_client_claims`` and ``get_client_algorithm`` instead, and set ``aud`` in
-``get_client_claims``. See :ref:`joserfc_upgrade` for an example.
+``get_audiences``. Return the keys from the authorization server, and
+implement ``get_client_claims`` instead. Set ``iss`` and ``aud`` in
+``get_client_claims``. The algorithm comes from the
+``id_token_signed_response_alg`` of the client, or ``get_client_algorithm``.
 ``OpenIDImplicitGrant.get_audiences`` is removed.
 
-The OpenID Connect grants and ``OpenIDToken`` require
-``resolve_client_private_key`` and ``get_client_claims``. Without
-``get_client_claims``, they used to issue ID tokens without ``iss``.
+The OpenID Connect grants and ``OpenIDToken`` require ``get_client_claims``.
+Without it, they used to issue ID tokens without ``iss``.
 
 Authorization endpoint
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -424,12 +429,14 @@ with a ``request`` or ``request_uri`` parameter. They used to ignore it.
 ``OpenIDJWTAuthenticationRequest`` rejects the Request Objects signed with an
 algorithm other than the ``request_object_signing_alg`` of the client,
 unsigned ones included. By default, the value is read from
-``client.client_metadata``. Override
-``get_client_request_object_signing_alg()`` to read it elsewhere.
+``client.client_metadata``, then from an attribute of the client with the same
+name. Override ``get_client_algorithm()`` to read it elsewhere.
 
-Request Objects signed with an HMAC algorithm are only verified with the
-secret from ``JWTAuthenticationRequest.resolve_client_secret``, never with the
-keys from ``resolve_client_public_key``. By default, they are rejected.
+Request Objects signed with an HMAC algorithm are never verified with the keys
+of the client. Per OpenID Connect Core §10.1,
+``OpenIDJWTAuthenticationRequest`` verifies them with the client secret, from
+``ClientMixin.get_client_secret``. ``JWTAuthenticationRequest`` rejects them,
+unless its ``resolve_client_secret`` returns a secret.
 
 Request Objects and software statements with an ``aud`` claim are rejected when
 ``aud`` contains no value of the new ``get_audiences`` method of
@@ -443,6 +450,68 @@ Deprecations
 
 These features still work in 1.10, with a deprecation warning. They stop
 working in 1.11, unless stated otherwise.
+
+The methods that return keys are deprecated. The keys of the server come from
+``AuthorizationServer.resolve_jwks``. The keys and the secret of a client
+come from ``ClientMixin.get_jwks`` and ``ClientMixin.get_client_secret`` on
+the client model. See :ref:`signing_keys`.
+
+==================================================  ==========================================
+Deprecated method                                   Replacement
+==================================================  ==========================================
+``resolve_client_private_key`` of the OpenID        ``AuthorizationServer.resolve_jwks`` and
+Connect grants and ``BackchannelLogoutSender``      ``ClientMixin.get_client_secret``
+``UserInfoEndpoint.resolve_private_key``            ``AuthorizationServer.resolve_jwks`` and
+                                                    ``ClientMixin.get_client_secret``
+``EndSessionEndpoint.get_server_jwks``              ``AuthorizationServer.resolve_jwks``
+``get_jwks`` of the :rfc:`9068`                     ``AuthorizationServer.resolve_jwks``
+``JWTBearerTokenGenerator`` and
+``JWTAccessTokens``
+``resolve_client_public_key`` of                    ``ClientMixin.get_jwks``
+``JWTBearerClientAssertion``, ``JWTBearerGrant``
+and ``JWTAuthenticationRequest``
+==================================================  ==========================================
+
+With Flask and Django, pass a ``resolve_jwks`` function to the server. The
+SQLAlchemy ``OAuth2ClientMixin`` implements ``get_jwks`` with the ``jwks``
+client metadata, and ``get_client_secret`` with the ``client_secret`` column. A client model that does not inherit ``ClientMixin`` must implement both
+methods.
+
+.. code-block:: diff
+
+    -server = AuthorizationServer(app, query_client, save_token)
+    +server = AuthorizationServer(app, query_client, save_token, load_private_jwks)
+
+     class OpenIDCode(grants.OpenIDCode):
+    -    def resolve_client_private_key(self, client):
+    -        return load_private_jwks()
+
+     class MyEndSessionEndpoint(EndSessionEndpoint):
+    -    def get_server_jwks(self):
+    -        return load_public_jwks()
+
+     class JWTClientAuth(JWTBearerClientAssertion):
+    -    def resolve_client_public_key(self, client):
+    -        return KeySet.import_key_set(client.jwks)
+
+The keys of the server are all the keys that it publishes, with their private
+part. During a key rotation, override ``AuthorizationServer.resolve_signing_key``
+to return the active key. With an HMAC algorithm, the OpenID Connect modules
+sign and verify with the client secret.
+
+With ``resolve_client_public_key``, ``JWTBearerClientAssertion`` and
+``JWTBearerGrant`` verified the assertions signed with an HMAC algorithm with
+the keys it returned. Without it, these assertions are never verified with the
+keys of the client: they are rejected, unless ``resolve_client_secret``
+returns a secret.
+
+The modules get the server when you register them on it, or on one of its
+endpoints. ``BackchannelLogoutSender`` is not registered: pass the server to
+it.
+
+``OpenIDJWTAuthenticationRequest.get_client_request_object_signing_alg`` was
+added in the 1.10 pre-releases. It is renamed ``get_client_algorithm``, without
+deprecation.
 
 Grants and endpoints that return a ``(status_code, body, headers)`` tuple must
 return an ``OAuth2Response``. Code that unpacks an ``OAuth2Response`` as a
@@ -551,14 +620,13 @@ your endpoints instead. The client is then authenticated once:
 .. code-block:: diff
 
     -class MyJWTIntrospectionEndpoint(JWTIntrospectionEndpoint):
-    +class MyJWTAccessTokens(JWTAccessTokens):
-         def get_jwks(self):
-             return load_jwks()
-
+    -    def get_jwks(self):
+    -        return load_jwks()
+    -
     -server.register_endpoint(MyJWTIntrospectionEndpoint(issuer=ISSUER))
     -server.register_endpoint(MyIntrospectionEndpoint)
     +introspection_endpoint = MyIntrospectionEndpoint()
-    +introspection_endpoint.register_token_format(MyJWTAccessTokens(issuer=ISSUER))
+    +introspection_endpoint.register_token_format(JWTAccessTokens(issuer=ISSUER))
     +server.register_endpoint(introspection_endpoint)
 
 The :meth:`~authlib.oauth2.rfc7662.IntrospectionEndpoint.check_permission`

@@ -3,22 +3,33 @@
 https://openid.net/specs/openid-connect-backchannel-1_0.html
 """
 
+from authlib._joserfc_helpers import import_any_key
+from authlib.deprecate import deprecate
+from authlib.deprecate import overrides
+from authlib.oauth2.rfc6749.keys import ServerKeysMixin
+from authlib.oidc.core.keys import ClientAlgorithmMixin
+from authlib.oidc.core.keys import OpenIDClientKeysMixin
+from authlib.oidc.core.keys import server_signing_key
+
 from .errors import LogoutDeliveryError
 from .errors import LogoutTokenError
 from .logout_token import create_logout_token
 
 
-class BackchannelLogoutSender:
+class BackchannelLogoutSender(
+    ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMixin
+):
     """Send back-channel logout notifications to the RPs.
+
+    :param server: the authorization server. The logout tokens are signed with
+        its keys, like the ID tokens. See
+        :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks`.
 
     Create one instance, and keep a reference to it::
 
         class MyBackchannelLogoutSender(BackchannelLogoutSender):
             def get_issuer(self):
                 return "https://auth.example.com"
-
-            def resolve_client_private_key(self, client):
-                return load_private_jwks()
 
             def get_logout_sessions(self, sub, sid):
                 return [(s.client, s.sid) for s in db.query_sessions(sub, sid)]
@@ -28,7 +39,7 @@ class BackchannelLogoutSender:
                 resp.raise_for_status()
 
 
-        backchannel_logout = MyBackchannelLogoutSender()
+        backchannel_logout = MyBackchannelLogoutSender(authorization_server)
 
     Then call it from anywhere a session ends::
 
@@ -48,6 +59,23 @@ class BackchannelLogoutSender:
 
     #: Lifetime of the logout tokens, in seconds.
     EXPIRES_IN = 120
+
+    CLIENT_ALGORITHM_METADATA = "id_token_signed_response_alg"
+    DEFAULT_ALGORITHM = "RS256"
+
+    def __init__(self, server=None):
+        self.server = server
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if overrides(cls, "resolve_client_private_key", BackchannelLogoutSender):
+            deprecate(
+                "'BackchannelLogoutSender.resolve_client_private_key' is "
+                "deprecated. Pass the server to the sender, and implement "
+                "'resolve_jwks' on the authorization server and "
+                "'get_client_secret' on the client model.",
+                version="1.11",
+            )
 
     def send_logout(self, sub: str | None = None, sid: str | None = None) -> None:
         """Notify all relevant RPs that the user session has ended.
@@ -103,11 +131,12 @@ class BackchannelLogoutSender:
                 if client_sub is None and session_id is None:
                     continue
 
+                algorithm = self.get_client_algorithm(client)
                 token = create_logout_token(
                     issuer=issuer,
                     audience=client.get_client_id(),
-                    key=self.resolve_client_private_key(client),
-                    algorithm=self.get_client_algorithm(client),
+                    key=self._get_signing_key(client, algorithm),
+                    algorithm=algorithm,
                     sub=client_sub,
                     sid=session_id,
                     expires_in=self.EXPIRES_IN,
@@ -135,14 +164,21 @@ class BackchannelLogoutSender:
         raise NotImplementedError()
 
     def resolve_client_private_key(self, client):
-        """Return the private key used to sign the logout token for this client.
-
-        This is the same key as the one used to sign the ID tokens of the client.
-        It can be a joserfc ``Key``, a ``KeySet``, a JWK dict or a JWKS dict.
+        """Deprecated: pass the server to the sender, and implement
+        :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks` and
+        :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_client_secret` instead.
+        This method will be removed in 1.11.
         """
+        raise NotImplementedError()
+
+    def _get_signing_key(self, client, algorithm):
+        """Return the key that signs the logout token of a client."""
+        if overrides(self, "resolve_client_private_key", BackchannelLogoutSender):
+            return import_any_key(self.resolve_client_private_key(client))
+
         # backchannel §2.4: "The same keys are used to sign and encrypt Logout
         # Tokens as are used for ID Tokens."
-        raise NotImplementedError()
+        return server_signing_key(self, algorithm, client)
 
     def get_logout_sessions(self, sub: str | None, sid: str | None) -> list:
         """Return the ``(client, sid)`` pairs to notify for this session/user.
@@ -231,9 +267,10 @@ class BackchannelLogoutSender:
         # when they are used; otherwise, the value SHOULD be the default of
         # RS256. Additionally, an alg with the value none MUST NOT be used for
         # Logout Tokens."
-        alg = client.client_metadata.get("id_token_signed_response_alg")
-        if not alg or alg == "none":
-            return "RS256"
+        alg = super().get_client_algorithm(client)
+        if alg == "none":
+            return self.DEFAULT_ALGORITHM
+
         return alg
 
     def get_client_sub(self, client, sub: str) -> str:

@@ -21,6 +21,7 @@ from .models import CodeGrantMixin
 from .models import exists_nonce
 from .models import save_authorization_code
 from .oauth2_server import create_basic_header
+from .oauth2_server import use_hmac_secret
 
 AUTHORIZE_PARAMS = {
     "client_id": "client-id",
@@ -33,9 +34,6 @@ AUTHORIZE_PARAMS = {
 
 
 class IDTokenConfigMixin:
-    def resolve_client_private_key(self, client):
-        return OctKey.import_key(HMAC_SECRET)
-
     def get_client_claims(self, client):
         return {"iss": "Authlib", "aud": [client.get_client_id()]}
 
@@ -67,7 +65,8 @@ class OpenIDHybridGrant(SessionIDClaimMixin, IDTokenConfigMixin, _OpenIDHybridGr
 
 
 @pytest.fixture(autouse=True)
-def server(server):
+def server(server, monkeypatch):
+    use_hmac_secret(monkeypatch)
     server.register_grant(AuthorizationCodeGrant, [OpenIDCode()])
     server.register_grant(OpenIDImplicitGrant)
     server.register_grant(OpenIDHybridGrant)

@@ -141,3 +141,7 @@ to force an algorithm for every client.
             return {
                 'iss': 'https://example.com',
             }
+
+Since 1.10, ``resolve_client_private_key`` is deprecated. Return the keys from
+the authorization server instead, see :ref:`signing_keys` and
+:ref:`upgrade_1_10`.

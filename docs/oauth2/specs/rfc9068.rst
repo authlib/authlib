@@ -62,6 +62,25 @@ scope or the request. The resource server gives the same identifier to
 :class:`~authlib.oauth2.rfc9068.JWTBearerTokenValidator` as
 ``resource_server``.
 
+Signing keys
+------------
+
+The access tokens are signed with the keys of the server where the generator
+is registered, see :ref:`signing_keys`:
+
+.. code-block:: python
+
+    token_generator = MyJWTBearerTokenGenerator(
+        issuer="https://authorization-server.example.org"
+    )
+    authorization_server.register_token_generator("default", token_generator)
+
+The ``alg`` parameter of the generator sets the signing algorithm. It defaults
+to ``RS256``. Override ``resolve_jwks`` on the generator to sign the access
+tokens with other keys than the ID tokens. To sign them with a symmetric key,
+like with ``HS256``, override it on the generator: the keys of the extension
+are published.
+
 Introspection and revocation
 ----------------------------
 
@@ -75,11 +94,7 @@ endpoints that handle your other tokens, such as the refresh tokens:
 
     from authlib.oauth2.rfc9068 import JWTAccessTokens
 
-    class MyJWTAccessTokens(JWTAccessTokens):
-        def get_jwks(self):
-            return load_jwks()
-
-    jwt_access_tokens = MyJWTAccessTokens(issuer="https://authorization-server.example.org")
+    jwt_access_tokens = JWTAccessTokens(issuer="https://authorization-server.example.org")
 
     introspection_endpoint = MyIntrospectionEndpoint()
     introspection_endpoint.register_token_format(jwt_access_tokens)

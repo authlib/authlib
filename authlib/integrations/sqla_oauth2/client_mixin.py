@@ -1,5 +1,6 @@
 import secrets
 
+from joserfc.jwk import KeySet
 from sqlalchemy import Column
 from sqlalchemy import Integer
 from sqlalchemy import String
@@ -148,6 +149,15 @@ class OAuth2ClientMixin(ClientMixin):
         return secrets.compare_digest(
             to_bytes(self.client_secret), to_bytes(client_secret)
         )
+
+    def get_jwks(self):
+        if jwks := self.client_metadata.get("jwks"):
+            return KeySet.import_key_set(jwks)
+
+        return None
+
+    def get_client_secret(self):
+        return self.client_secret or None
 
     def check_endpoint_auth_method(self, method, endpoint):
         if endpoint == "token":

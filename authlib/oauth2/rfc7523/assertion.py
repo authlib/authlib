@@ -2,6 +2,7 @@ import time
 
 from joserfc import jwt
 
+from authlib._joserfc_helpers import add_key_id
 from authlib._joserfc_helpers import import_any_key
 from authlib.common.security import generate_token
 
@@ -47,12 +48,7 @@ def sign_jwt_bearer_assertion(
         payload.update(claims)
 
     key = import_any_key(key)
-    # Per OpenID Connect Core §10.1, a kid value MUST be provided when the
-    # JWK Set of the signer has several keys.
-    kid = getattr(key, "kid", None)
-    if kid and "kid" not in header:
-        header["kid"] = kid
-
+    add_key_id(header, key)
     return jwt.encode(header, payload, key, algorithms=[header["alg"]])
 
 

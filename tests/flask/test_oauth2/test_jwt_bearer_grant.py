@@ -4,6 +4,7 @@ import pytest
 from flask import json
 from joserfc import jws
 from joserfc import jwt
+from joserfc.jwk import ECKey
 from joserfc.jwk import KeySet
 from joserfc.jwk import OctKey
 
@@ -17,7 +18,6 @@ from .models import Client
 from .models import db
 
 foo_key = OctKey.import_key(HMAC_SECRET, {"kid": "1"})
-bar_key = OctKey.import_key("another-hmac-secret-of-32-bytes!", {"kid": "2"})
 
 
 class JWTBearerGrant(_JWTBearerGrant):
@@ -27,8 +27,8 @@ class JWTBearerGrant(_JWTBearerGrant):
     def resolve_issuer_client(self, issuer):
         return Client.query.filter_by(client_id=issuer).first()
 
-    def resolve_client_public_key(self, client):
-        return KeySet([foo_key, bar_key])
+    def resolve_client_secret(self, client):
+        return HMAC_SECRET
 
     def authenticate_user(self, subject):
         return None
@@ -110,11 +110,11 @@ def test_unauthorized_client(test_client, client):
     db.session.commit()
 
     assertion = JWTBearerGrant.sign(
-        bar_key,
+        foo_key,
         issuer="client-id",
         audience="https://provider.test/token",
         subject=None,
-        header={"alg": "HS256", "kid": "2"},
+        header={"alg": "HS256", "kid": "1"},
     )
     rv = test_client.post(
         "/oauth/token",
@@ -496,3 +496,76 @@ def test_default_scope_given_once(
         data={"grant_type": JWTBearerGrant.GRANT_TYPE, "assertion": assertion},
     )
     assert json.loads(rv.data)["error"] == "invalid_scope"
+
+
+def request_token_with_es256_assertion(test_client, key):
+    """Send an assertion of the client signed with ES256."""
+    assertion = JWTBearerGrant.sign(
+        key,
+        issuer="client-id",
+        audience="https://provider.test/token",
+        subject=None,
+        header={"alg": "ES256", "kid": key.kid},
+    )
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": JWTBearerGrant.GRANT_TYPE, "assertion": assertion},
+    )
+    return json.loads(rv.data)
+
+
+CLIENT_EC_KEY = ECKey.generate_key("P-256", parameters={"kid": "ec"}, private=True)
+
+
+def test_client_keys_from_client_model(test_client, client, db):
+    """Without an override, the assertion is verified with the keys of the
+    client model."""
+    client.set_client_metadata(
+        {
+            **client.client_metadata,
+            "jwks": KeySet([CLIENT_EC_KEY]).as_dict(private=False),
+        }
+    )
+    db.session.commit()
+    resp = request_token_with_es256_assertion(test_client, CLIENT_EC_KEY)
+    assert "access_token" in resp
+
+
+def test_hmac_assertion_without_secret(test_client, server, client, db):
+    """Without resolve_client_secret, HS256 assertions are rejected, even
+    when the client has a secret."""
+
+    class OAuthJWTBearerGrant(JWTBearerGrant):
+        resolve_client_secret = _JWTBearerGrant.resolve_client_secret
+
+    client.client_secret = HMAC_SECRET
+    db.session.commit()
+    server._token_grants.clear()
+    server.register_grant(OAuthJWTBearerGrant)
+    assertion = JWTBearerGrant.sign(
+        foo_key,
+        issuer="client-id",
+        audience="https://provider.test/token",
+        subject=None,
+        header={"alg": "HS256", "kid": "1"},
+    )
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": JWTBearerGrant.GRANT_TYPE, "assertion": assertion},
+    )
+    assert json.loads(rv.data)["error"] == "invalid_grant"
+
+
+def test_deprecated_resolve_client_public_key(test_client, server):
+    """'resolve_client_public_key' still verifies the assertions, with a
+    deprecation warning."""
+    with pytest.warns(AuthlibDeprecationWarning, match="resolve_client_public_key"):
+
+        class LegacyJWTBearerGrant(JWTBearerGrant):
+            def resolve_client_public_key(self, client):
+                return KeySet([CLIENT_EC_KEY])
+
+    server._token_grants.clear()
+    server.register_grant(LegacyJWTBearerGrant)
+    resp = request_token_with_es256_assertion(test_client, CLIENT_EC_KEY)
+    assert "access_token" in resp
