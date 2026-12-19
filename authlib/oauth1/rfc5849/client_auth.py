@@ -6,6 +6,7 @@ from authlib.common.encoding import to_native
 from authlib.common.security import generate_token
 from authlib.common.urls import extract_params
 
+from .errors import InvalidRequestError
 from .parameters import prepare_form_encoded_body
 from .parameters import prepare_headers
 from .parameters import prepare_request_uri_query
@@ -87,7 +88,11 @@ class ClientAuth:
         if not sign:
             raise ValueError("Invalid signature method.")
 
-        request = OAuth1Request(method, uri, body=body, headers=headers)
+        try:
+            request = OAuth1Request(method, uri, body=body, headers=headers)
+        except InvalidRequestError as exc:
+            raise ValueError(str(exc.__cause__ or exc.description)) from exc
+
         return sign(self, request)
 
     def get_oauth_params(self, nonce, timestamp):

@@ -2,6 +2,26 @@ from ..rfc6749 import InvalidGrantError
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import JsonResponse
 from ..rfc6749 import TokenEndpoint
+from ..rfc6749 import TokenFormat
+from ..rfc6749 import UnsupportedTokenTypeError
+
+
+class RevocationTokenFormat(TokenFormat):
+    """Base class for a token format that the revocation endpoint handles.
+    Register it with
+    :meth:`~authlib.oauth2.rfc6749.TokenEndpoint.register_token_format`.
+    The tokens of the registered formats that do not inherit from this class
+    get an ``unsupported_token_type`` error, per :rfc:`7009#section-2.2.1`.
+    """
+
+    def revoke_token(self, token, request):
+        """Revoke a token of this format.
+
+        :param token: The token returned by
+            :meth:`~authlib.oauth2.rfc6749.TokenFormat.query_token`.
+        :param request: The revocation request.
+        """
+        raise NotImplementedError()
 
 
 class RevocationEndpoint(TokenEndpoint):
@@ -11,6 +31,12 @@ class RevocationEndpoint(TokenEndpoint):
 
     #: Endpoint name to be registered
     ENDPOINT_NAME = "revocation"
+
+    #: Per :rfc:`RFC 7009 §2.1 <7009#section-2.1>`, the server authenticates
+    #: confidential clients, and per :rfc:`RFC 7009 §5 <7009#section-5>`,
+    #: public clients can revoke their tokens too. A client can restrict its
+    #: own method with ``check_endpoint_auth_method``.
+    CLIENT_AUTH_METHODS = ["client_secret_basic", "client_secret_post", "none"]
 
     def authenticate_token(self, request, client):
         """The client constructs the request by including the following
@@ -25,19 +51,21 @@ class RevocationEndpoint(TokenEndpoint):
             revocation.
         """
         self.check_params(request, client)
-        # Per RFC 7009 §2.2, an invalid token type hint value is ignored.
-        hint = request.form.get("token_type_hint")
-        if hint not in self.SUPPORTED_TOKEN_TYPES:
-            hint = None
+        token = self.search_token(request)
+        if token is None:
+            return None
 
-        token = self.query_token(request.form["token"], hint)
-        # Per RFC 7009 §2.1, the search is extended to all supported token
-        # types when the token is not found with the hint.
-        if not token and hint is not None:
-            token = self.query_token(request.form["token"], None)
+        # Per RFC 7009 §2.2.1, the server may not support the revocation of
+        # the presented token type.
+        token_format = request.token_format
+        if token_format is not None and not isinstance(
+            token_format, RevocationTokenFormat
+        ):
+            raise UnsupportedTokenTypeError()
 
-        if token and not token.check_client(client):
+        if not token.check_client(client):
             raise InvalidGrantError()
+
         return token
 
     def check_params(self, request, client):
@@ -66,8 +94,12 @@ class RevocationEndpoint(TokenEndpoint):
         token = self.authenticate_token(request, client)
 
         # the authorization server invalidates the token
-        if token:
-            self.revoke_token(token, request)
+        if token is not None:
+            if request.token_format is not None:
+                request.token_format.revoke_token(token, request)
+            else:
+                self.revoke_token(token, request)
+
             self.server.send_signal(
                 "after_revoke_token",
                 token=token,
@@ -80,16 +112,17 @@ class RevocationEndpoint(TokenEndpoint):
         Developers should implement this method::
 
             def query_token(self, token_string, token_type_hint):
-                if token_type_hint == 'access_token':
+                if token_type_hint == "access_token":
                     return Token.query_by_access_token(token_string)
-                if token_type_hint == 'refresh_token':
+                if token_type_hint == "refresh_token":
                     return Token.query_by_refresh_token(token_string)
-                return Token.query_by_access_token(token_string) or \
-                    Token.query_by_refresh_token(token_string)
 
-        ``token_type_hint`` is ``None`` when the request has no hint or an
-        unknown one. If no token is found with the hint, the endpoint calls
-        this method again with ``None``.
+        The endpoint calls this method for each type of
+        :attr:`SUPPORTED_TOKEN_TYPES`, the type of the request hint first. Per
+        :rfc:`7009#section-2.1`, the hint only changes the order of the search.
+        The ``token_type_hint`` argument is the type to search, not the hint
+        of the request.
+        Only search the given type.
         """
         raise NotImplementedError()
 
@@ -106,12 +139,13 @@ class RevocationEndpoint(TokenEndpoint):
 
             def revoke_token(self, token, request):
                 token.access_token_revoked = True
-                if request.form["token"] != token.access_token:
+                if request.refresh_token is not None:
                     token.refresh_token_revoked = True
                 token.save()
 
         Per :rfc:`7009#section-2.1`, revoking a refresh token should also
-        invalidate the access token. The hint may not match the presented
-        token, so check the presented token instead of the hint.
+        invalidate the access token. When the presented token is a refresh
+        token, the endpoint saves it as ``request.refresh_token``. Do not use
+        the hint, which may not match the presented token.
         """
         raise NotImplementedError()

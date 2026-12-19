@@ -77,9 +77,6 @@ and implement the required methods:
     from authlib.oidc.rpinitiated import EndSessionEndpoint
 
     class MyEndSessionEndpoint(EndSessionEndpoint):
-        def get_server_jwks(self):
-            return load_jwks()
-
         def end_session(self, end_session_request):
             # Terminate user session
             session.clear()
@@ -156,7 +153,9 @@ Post-Logout Redirection
 Post-logout redirection only happens when:
 
 1. A ``post_logout_redirect_uri`` is provided
-2. The client is resolved (via ``id_token_hint`` or ``client_id``)
+2. The client is resolved, from ``client_id`` or from ``id_token_hint``. With
+   ``id_token_hint``, the client is the single audience of the ``aud`` claim.
+   With several audiences, it is the audience named by the ``azp`` claim.
 3. The URI is registered in the client's ``post_logout_redirect_uris``
 4. A valid ``id_token_hint`` is provided, or
    :meth:`EndSessionEndpoint.is_post_logout_redirect_uri_legitimate` returns

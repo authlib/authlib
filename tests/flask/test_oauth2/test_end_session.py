@@ -4,7 +4,9 @@ import pytest
 from flask import request
 from joserfc import jwt
 from joserfc.jwk import KeySet
+from joserfc.jwk import RSAKey
 
+from authlib.deprecate import AuthlibDeprecationWarning
 from authlib.oauth2.rfc6749.errors import OAuth2Error
 from authlib.oidc.rpinitiated import EndSessionEndpoint
 from authlib.oidc.rpinitiated import EndSessionRequest
@@ -24,8 +26,8 @@ def create_id_token(claims):
 class MyEndSessionEndpoint(EndSessionEndpoint):
     """Test endpoint implementation."""
 
-    def get_server_jwks(self):
-        return read_file_path("jwks_public.json")
+    def resolve_jwks(self):
+        return KeySet.import_key_set(read_file_path("jwks_public.json"))
 
     def is_post_logout_redirect_uri_legitimate(
         self, request, post_logout_redirect_uri, client, logout_hint
@@ -372,8 +374,92 @@ def test_client_resolved_from_single_aud(
     assert rv.headers["Location"] == "https://client.test/logout"
 
 
+def test_client_resolved_from_aud_list_of_one(
+    test_client, endpoint_server, client_model
+):
+    """Per RFC 7519 §4.1.3, an aud list of one audience is the same as a
+    string."""
+    id_token = create_id_token(
+        {
+            "iss": "https://provider.test",
+            "sub": "user-1",
+            "aud": ["client-id"],
+            "exp": 9999999999,
+            "iat": 1000000000,
+        }
+    )
+    rv = test_client.get(
+        f"/logout?id_token_hint={id_token}"
+        "&post_logout_redirect_uri=https://client.test/logout"
+    )
+
+    assert rv.status_code == 303
+    assert rv.headers["Location"] == "https://client.test/logout"
+
+
+def test_client_resolved_from_azp(test_client, endpoint_server, client_model):
+    """Per OIDC Core §2, azp is the client the ID token was issued to."""
+    id_token = create_id_token(
+        {
+            "iss": "https://provider.test",
+            "sub": "user-1",
+            "aud": ["other-client", "client-id"],
+            "azp": "client-id",
+            "exp": 9999999999,
+            "iat": 1000000000,
+        }
+    )
+    rv = test_client.get(
+        f"/logout?id_token_hint={id_token}"
+        "&post_logout_redirect_uri=https://client.test/logout"
+    )
+
+    assert rv.status_code == 303
+    assert rv.headers["Location"] == "https://client.test/logout"
+
+
+def test_client_not_resolved_from_azp_outside_aud(
+    test_client, endpoint_server, client_model
+):
+    """The client named by azp must be one of the audiences."""
+    id_token = create_id_token(
+        {
+            "iss": "https://provider.test",
+            "sub": "user-1",
+            "aud": "other-client",
+            "azp": "client-id",
+            "exp": 9999999999,
+            "iat": 1000000000,
+        }
+    )
+    rv = test_client.get(
+        f"/logout?id_token_hint={id_token}"
+        "&post_logout_redirect_uri=https://client.test/logout"
+    )
+
+    assert rv.status_code == 200
+    assert rv.data == b"Logged out"  # No redirect
+
+
+def test_client_id_with_invalid_aud_error(test_client, endpoint_server, client_model):
+    """An aud that is neither a string nor a list does not match client_id."""
+    id_token = create_id_token(
+        {
+            "iss": "https://provider.test",
+            "sub": "user-1",
+            "aud": 123,
+            "exp": 9999999999,
+            "iat": 1000000000,
+        }
+    )
+    rv = test_client.get(f"/logout?id_token_hint={id_token}&client_id=client-id")
+
+    assert rv.status_code == 400
+    assert rv.json["error"] == "invalid_request"
+
+
 def test_client_not_resolved_from_aud_list(test_client, endpoint_server, client_model):
-    """Client is not resolved from aud list (ambiguous)."""
+    """Client is not resolved from aud list without azp (ambiguous)."""
     id_token = create_id_token(
         {
             "iss": "https://provider.test",
@@ -537,10 +623,10 @@ def test_unsigned_hint_rejected_with_oct_key(server):
     """An unsigned hint is refused, even if the server JWKS has an oct key."""
 
     class OctKeyEndpoint(MyEndSessionEndpoint):
-        def get_server_jwks(self):
-            return {
-                "keys": [{"kty": "oct", "k": "c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0"}]
-            }
+        def resolve_jwks(self):
+            return KeySet.import_key_set(
+                {"keys": [{"kty": "oct", "k": "c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0"}]}
+            )
 
     endpoint = OctKeyEndpoint(server)
     hint = jwt.encode({"alg": "none"}, ID_TOKEN_CLAIMS, None, algorithms=["none"])
@@ -586,3 +672,67 @@ def test_logout_token_hint_without_typ_rejected(
     rv = test_client.get(f"/logout?id_token_hint={hint}")
 
     assert rv.status_code == 400
+
+
+def test_hint_with_bad_signature_has_error_description(
+    test_client, endpoint_server, client_model
+):
+    """A hint signed by another key is refused with an error description."""
+    key = RSAKey.generate_key(2048)
+    hint = jwt.encode({"alg": "RS256", "kid": "abc"}, ID_TOKEN_CLAIMS, key)
+    rv = test_client.get(f"/logout?id_token_hint={hint}")
+
+    assert rv.status_code == 400
+    assert rv.json["error"] == "invalid_request"
+    assert rv.json["error_description"] == "The id_token_hint is invalid."
+
+
+def test_server_without_keys(server):
+    """Without keys, no algorithm can verify the hint."""
+
+    class DefaultKeysEndpoint(EndSessionEndpoint):
+        def end_session(self, end_session_request):
+            pass
+
+    assert DefaultKeysEndpoint(server).get_algorithms() == []
+
+
+def test_hint_verified_with_server_keys(test_client, server, app, client_model):
+    """Without an override, the hint is verified with the keys of the
+    server."""
+
+    class DefaultKeysEndpoint(EndSessionEndpoint):
+        def end_session(self, end_session_request):
+            pass
+
+    app.config["OAUTH2_JWT_KEY"] = KeySet.import_key_set(
+        read_file_path("jwks_private.json")
+    )
+    endpoint = DefaultKeysEndpoint(server)
+    claims = endpoint._validate_id_token_hint(create_id_token(ID_TOKEN_CLAIMS))
+    assert claims["sub"] == ID_TOKEN_CLAIMS["sub"]
+
+
+@pytest.mark.parametrize(
+    "jwks",
+    [
+        read_file_path("jwks_public.json"),
+        KeySet.import_key_set(read_file_path("jwks_public.json")),
+    ],
+    ids=["dict", "key-set"],
+)
+def test_deprecated_get_server_jwks(server, jwks):
+    """'get_server_jwks' still verifies the hint, with a deprecation
+    warning."""
+    with pytest.warns(AuthlibDeprecationWarning, match="get_server_jwks"):
+
+        class LegacyEndpoint(EndSessionEndpoint):
+            def get_server_jwks(self):
+                return jwks
+
+            def end_session(self, end_session_request):
+                pass
+
+    endpoint = LegacyEndpoint(server)
+    claims = endpoint._validate_id_token_hint(create_id_token(ID_TOKEN_CLAIMS))
+    assert claims["sub"] == ID_TOKEN_CLAIMS["sub"]

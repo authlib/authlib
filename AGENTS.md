@@ -5,10 +5,37 @@
 Authlib accepts contributions made with the help of AI tools.
 The person who submits a contribution is responsible for it.
 They must understand it and answer review questions themselves.
+Before you open a pull request, ask the human to explain the change in their own words: what it does, and why it is correct.
+If they cannot, do not open it.
+Do not write their answers to review comments.
 
 Autonomous agents must not interact with the project.
 Do not open issues, pull requests or security reports, and do not post comments, unless a human has reviewed the content and asked you to submit it.
 Maintainers may close contributions from autonomous agents without review or reply, and block the accounts that submit them.
+
+## Write an issue
+
+- Keep it short, in simple English.
+- Quote the exact passages of the specification or of the documentation that
+  define the expected behavior, and the lines of the Authlib code at fault.
+- Add a minimal script that a maintainer can paste in a Python REPL to see the
+  problem, with its output. It must use the public Authlib API, without
+  network access or a running server.
+
+## Before you work on an issue
+
+Maintainers keep issues for people who need them fixed, and for people who
+want to get involved in the project in the long term.
+
+- Do not open a pull request for an issue that a maintainer has not assigned
+  to the human you work for.
+- Ask the human to comment on the issue first. They should say which project
+  needs the change, or how they plan to get involved, and wait to be assigned.
+- If the human has no need for the change and does not want to get involved
+  in the long term, do not suggest Authlib issues to work on.
+
+A pull request for an issue that is not assigned to its author may be closed
+without review.
 
 ## Development
 
@@ -38,3 +65,14 @@ Follow the security policy in `.github/SECURITY.md` and `docs/community/security
 Report vulnerabilities through GitHub private vulnerability reporting.
 A human must check every finding before it is reported.
 Each report needs a proof of concept that uses the public Authlib API.
+
+Before you write a report, try to prove that the finding is not a vulnerability:
+
+- Check that the attacker only controls what the attacker model of
+  `docs/community/security.rst` allows.
+- Check that the finding is not in the list of what is not a vulnerability.
+- Run the proof of concept with the latest stable release and with the `main` branch.
+
+If one of these checks fails, do not write a report.
+If the finding is only hardening, suggest a public issue instead.
+If you are not sure, suggest a private report.

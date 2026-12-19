@@ -73,6 +73,7 @@ Here is a full list of the configuration keys:
 - ``{name}_CLIENT_KWARGS``: Extra keyword arguments for OAuth1Session or OAuth2Session
 - ``{name}_SERVER_METADATA_URL``: URL of the OpenID Connect discovery or OAuth 2.0 server metadata document
 - ``{name}_ISSUER``: Issuer of the provider, when it differs from the server metadata URL
+- ``{name}_ENCODE_CLIENT_CREDENTIALS``: Set it to ``False`` for a server that does not decode the ``client_secret_basic`` credentials
 
 
 We suggest that you keep ONLY ``{name}_CLIENT_ID`` and ``{name}_CLIENT_SECRET`` in
@@ -220,6 +221,37 @@ metadata is missing. Unsigned ID Tokens are always refused. If your provider
 uses another algorithm and does not publish this metadata, set it when you
 register the client. For ``HS256``, also add the client secret as an ``oct``
 key in ``jwks``.
+
+Refreshed ID Tokens
+~~~~~~~~~~~~~~~~~~~
+
+A refresh token response may contain a new ID Token. Authlib does not validate
+it automatically. Call ``parse_refreshed_id_token`` with the claims of the ID
+Token issued at login. It validates the new ID Token like ``parse_id_token``,
+and compares it with the original claims (`OpenID Connect Core 12.2`_). The
+``iss``, ``sub`` and ``aud`` claims must be the same. ``auth_time`` must be the
+same when both ID Tokens have one, and ``nonce`` when the new ID Token has one.
+A mismatch raises ``InvalidIDTokenError``.
+
+Always compare with the claims of the first ID Token, even after several
+refreshes. Keep them in their own key of the stored token, and store the new
+claims as ``userinfo``:
+
+.. skip: next "fragment of the application code"
+
+.. code-block:: python
+
+    original = token.get('original_userinfo') or token['userinfo']
+    new_token = oauth.google.fetch_access_token(
+        grant_type='refresh_token', refresh_token=token['refresh_token']
+    )
+    userinfo = oauth.google.parse_refreshed_id_token(new_token, original)
+    new_token['original_userinfo'] = original
+    new_token['userinfo'] = userinfo or token['userinfo']
+
+The automatic token refresh does not validate the ID Token yet.
+
+.. _OpenID Connect Core 12.2: https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse
 
 RP-Initiated Logout
 -------------------

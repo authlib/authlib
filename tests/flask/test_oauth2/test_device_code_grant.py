@@ -3,6 +3,7 @@ import time
 import pytest
 from flask import json
 
+from authlib.oauth2.rfc6749 import InvalidGrantError
 from authlib.oauth2.rfc8628 import (
     DeviceAuthorizationEndpoint as _DeviceAuthorizationEndpoint,
 )
@@ -10,6 +11,7 @@ from authlib.oauth2.rfc8628 import DeviceCodeGrant as _DeviceCodeGrant
 from authlib.oauth2.rfc8628 import DeviceCredentialDict
 
 from .models import Client
+from .models import Token
 from .models import User
 from .models import db
 from .oauth2_server import create_basic_header
@@ -240,6 +242,48 @@ def test_get_access_token(test_client):
     assert "access_token" in resp
 
 
+def request_token(test_client, device_code="grant-code"):
+    return test_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": DeviceCodeGrant.GRANT_TYPE,
+            "device_code": device_code,
+            "client_id": "client-id",
+        },
+    )
+
+
+def test_device_code_reusable_by_default(test_client):
+    """By default, an approved device code gets new tokens on each request."""
+    first = request_token(test_client).json
+    second = request_token(test_client).json
+    assert first["access_token"] != second["access_token"]
+
+
+def test_delete_device_credential(test_client, monkeypatch):
+    """A deleted device code is denied with invalid_grant, and no token is saved."""
+    deleted = set()
+
+    def delete_device_credential(self, credential):
+        if credential["device_code"] in deleted:
+            raise InvalidGrantError()
+
+        deleted.add(credential["device_code"])
+
+    monkeypatch.setattr(
+        DeviceCodeGrant, "delete_device_credential", delete_device_credential
+    )
+
+    rv = request_token(test_client)
+    assert "access_token" in rv.json
+    assert db.session.query(Token).count() == 1
+
+    rv = request_token(test_client)
+    assert rv.status_code == 400
+    assert rv.json["error"] == "invalid_grant"
+    assert db.session.query(Token).count() == 1
+
+
 def test_missing_client_id(test_client):
     rv = test_client.post("/device_authorize", data={"scope": "profile"})
     assert rv.status_code == 401
@@ -269,6 +313,25 @@ def test_client_secret_basic_saves_authenticated_client_id(test_client, db, clie
     )
     assert rv.status_code == 200
     assert saved_credentials[-1]["client_id"] == "client-id"
+
+
+def test_confidential_client_without_secret(test_client, db, client):
+    """A confidential client cannot authenticate with its client_id only."""
+    client.set_client_metadata(
+        {
+            "scope": "profile",
+            "grant_types": [DeviceCodeGrant.GRANT_TYPE],
+            "token_endpoint_auth_method": "client_secret_basic",
+        }
+    )
+    db.session.add(client)
+    db.session.commit()
+
+    rv = test_client.post(
+        "/device_authorize", data={"scope": "profile", "client_id": "client-id"}
+    )
+    assert rv.status_code == 401
+    assert json.loads(rv.data)["error"] == "invalid_client"
 
 
 def test_create_authorization_response(test_client):
@@ -310,3 +373,31 @@ def test_digital_user_code(test_client, monkeypatch):
     groups = resp["user_code"].split("-")
     assert len(groups) == 3
     assert all(len(group) == 3 and group.isdigit() for group in groups)
+
+
+def test_device_authorize_resolves_scope(test_client, client, monkeypatch):
+    """DeviceAuthorizationEndpoint resolves the scope via get_allowed_scope()."""
+    saved_credentials.clear()
+
+    def get_allowed_scope(scope):
+        if not scope:
+            return "openid profile"
+        return "profile" if "profile" in scope.split() else ""
+
+    monkeypatch.setattr(client, "get_allowed_scope", get_allowed_scope)
+
+    rv = test_client.post("/device_authorize", data={"client_id": "client-id"})
+    assert rv.status_code == 200
+    assert saved_credentials[-1]["scope"] == "openid profile"
+
+    rv = test_client.post(
+        "/device_authorize",
+        data={"client_id": "client-id", "scope": "profile admin"},
+    )
+    assert rv.status_code == 200
+    assert saved_credentials[-1]["scope"] == "profile"
+
+    monkeypatch.setattr(client, "get_allowed_scope", lambda scope: None)
+    rv = test_client.post("/device_authorize", data={"client_id": "client-id"})
+    assert rv.status_code == 400
+    assert json.loads(rv.data)["error"] == "invalid_scope"

@@ -50,6 +50,17 @@ The Python examples of some pages run as tests with
 pages. Run them with ``uv run --all-groups pytest docs``. With ``-n``, add
 ``--dist loadfile``, so that the examples of a page run in the same worker.
 
+Pick an Issue
+-------------
+
+Maintainers keep issues for people who need them fixed, and for people who
+want to get involved in the project in the long term. Before you work on an
+issue, comment on it. Say which project needs the change, or how you plan to
+get involved. Then wait until a maintainer assigns the issue to you.
+
+A pull request for an issue that is not assigned to its author may be closed
+without review. You do not need an issue to fix a bug that you hit yourself.
+
 Make a Pull Request
 -------------------
 

@@ -68,6 +68,21 @@ list or is returned by ``get_request_object_signing_algorithms()``. Unsigned
 request objects remain supported when signatures are optional and the algorithm
 configuration permits ``none``.
 
+Request objects signed with an asymmetric algorithm are verified with the keys
+of the client, see :ref:`signing_keys`. Request objects signed with
+``HS256``, ``HS384`` or ``HS512`` are never verified with these keys. RFC 9101
+does not say which key verifies them, so they are rejected, unless
+``resolve_client_secret()`` returns a secret::
+
+    class MyJWTAuthenticationRequest(rfc9101.JWTAuthenticationRequest):
+        def resolve_client_secret(self, client):
+            return client.get_client_secret()
+
+Per OpenID Connect Core §10.1,
+:class:`~authlib.oidc.core.OpenIDJWTAuthenticationRequest` verifies them with
+the client secret by default. Override ``resolve_client_jwks()`` to use other
+keys for request objects only.
+
 Retrieving request objects
 --------------------------
 

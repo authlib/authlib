@@ -60,16 +60,28 @@ secrets between server and client. Most OpenID Connect services are using
 key
 ~~~
 
-A private key is required to generate JWT. The key that you are going to use
-dependents on the ``alg`` you are using. For instance, the alg is ``RS256``,
-you need to use an RSA private key. It can be set with:
+The server signs the ID tokens with a private key. The key depends on the
+``alg``: for instance, ``RS256`` needs an RSA private key. Pass a function
+that returns the keys of the server:
 
 .. code-block:: python
 
-    key = '''-----BEGIN RSA PRIVATE KEY-----\nMIIEog...'''
+    import json
 
-    # or in JWK format
-    key = {"kty": "RSA", "n": ...}
+    from joserfc.jwk import KeySet
+
+
+    def resolve_jwks():
+        with open(jwks_file_path) as f:
+            return KeySet.import_key_set(json.load(f))
+
+
+    server = AuthorizationServer(OAuth2Client, OAuth2Token, resolve_jwks=resolve_jwks)
+
+With an HMAC algorithm like ``HS256``, the key is the client secret. The client
+model returns it from
+:meth:`~authlib.oauth2.rfc6749.ClientMixin.get_client_secret`. See
+:ref:`signing_keys` to rotate the keys.
 
 iss
 ~~~
@@ -135,11 +147,6 @@ First, we need to implement the missing methods for ``OpenIDCode``:
     from authlib.oidc.core import grants, UserInfo
 
     class OpenIDCode(grants.OpenIDCode):
-        def resolve_client_private_key(self, client):
-            with open(jwks_file_path) as f:
-                data = json.load(f)
-            return KeySet.import_key_set(data)
-
         def get_client_claims(self, client):
             return {
                 'iss': 'https://example.com',
@@ -238,11 +245,6 @@ example accepts every nonce:
     from authlib.oidc.core import grants
 
     class OpenIDImplicitGrant(grants.OpenIDImplicitGrant):
-        def resolve_client_private_key(self, client):
-            with open(jwks_file_path) as f:
-                data = json.load(f)
-            return KeySet.import_key_set(data)
-
         def get_client_claims(self, client):
             return {
                 'iss': 'https://example.com',
@@ -277,11 +279,6 @@ is ``save_authorization_code``. You can implement it like this:
     from authlib.oidc.core import grants
 
     class OpenIDHybridGrant(grants.OpenIDHybridGrant):
-        def resolve_client_private_key(self, client):
-            with open(jwks_file_path) as f:
-                data = json.load(f)
-            return KeySet.import_key_set(data)
-
         def get_client_claims(self, client):
             return {
                 'iss': 'https://example.com',
@@ -323,10 +320,10 @@ is ``save_authorization_code``. You can implement it like this:
     # register it to grant endpoint
     server.register_grant(OpenIDHybridGrant)
 
-All OpenID Connect flows require ``exists_nonce``, ``resolve_client_private_key``,
-``get_client_claims`` and ``generate_user_info`` methods. You can create shared
-functions for ``resolve_client_private_key``, ``get_client_claims`` and
-``generate_user_info``.
+All OpenID Connect flows require ``exists_nonce``, ``get_client_claims`` and
+``generate_user_info`` methods. You can create shared functions for
+``get_client_claims`` and ``generate_user_info``. They sign the ID tokens with
+the keys of the server, see :ref:`signing_keys`.
 
 .. _django_oidc_claims_parameter:
 

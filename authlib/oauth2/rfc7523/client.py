@@ -10,6 +10,10 @@ from joserfc.util import to_bytes
 
 from authlib._joserfc_helpers import import_any_key
 from authlib.common.encoding import json_loads
+from authlib.deprecate import deprecate
+from authlib.deprecate import overrides
+from authlib.oauth2.rfc6749.keys import ClientKeysMixin
+from authlib.oauth2.rfc6749.keys import client_key_resolver
 
 from ..rfc6749 import InvalidClientError
 
@@ -17,21 +21,45 @@ ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 log = logging.getLogger(__name__)
 
 
-class JWTBearerClientAssertion:
+class JWTBearerClientAssertion(ClientKeysMixin):
     """Implementation of Using JWTs for Client Authentication, which is
     defined by RFC7523.
+
+    The assertions are verified with the keys of the client, from
+    :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks`. Assertions signed
+    with an HMAC algorithm are rejected, unless :meth:`resolve_client_secret`
+    returns a secret.
+
+    The clients registered with the ``client_assertion_jwt`` method can use it.
+    For the ``client_secret_jwt`` and ``private_key_jwt`` methods of OpenID
+    Connect, use :class:`~authlib.oidc.core.ClientSecretJWTAuthentication` and
+    :class:`~authlib.oidc.core.PrivateKeyJWTAuthentication`.
     """
 
     #: Value of ``client_assertion_type`` of JWTs
     CLIENT_ASSERTION_TYPE = ASSERTION_TYPE
     #: Name of the client authentication method
     CLIENT_AUTH_METHOD = "client_assertion_jwt"
+    #: Allowed signing algorithms. ``None`` allows the algorithms that joserfc
+    #: recommends.
+    ALGORITHMS: list[str] | None = None
 
     def __init__(self, *, validate_jti=True, leeway=60):
         self._validate_jti = validate_jti
         # A small allowance of time, typically no more than a few minutes,
         # to account for clock skew. The default is 60 seconds.
         self.leeway = leeway
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if overrides(cls, "resolve_client_public_key", JWTBearerClientAssertion):
+            deprecate(
+                f"'{cls.__name__}.resolve_client_public_key' is deprecated. "
+                "Implement 'get_jwks' on the client model, or override "
+                "'resolve_client_jwks'. Override 'resolve_client_secret' to "
+                "accept HMAC algorithms.",
+                version="1.11",
+            )
 
     def __call__(self, query_client, request):
         data = request.form
@@ -54,8 +82,13 @@ class JWTBearerClientAssertion:
                     description="The client does not exist on this server."
                 )
 
-            key = import_any_key(self.resolve_client_public_key(client))
+            # Per RFC 7591 §2, token_endpoint_auth_method is the authentication
+            # method of the client at the token endpoint.
+            if not client.check_endpoint_auth_method(self.CLIENT_AUTH_METHOD, "token"):
+                log.debug("Authenticate via %r failed", self.CLIENT_AUTH_METHOD)
+                return None
 
+            key = self._get_verification_key(client)
             request.client = client
             self.process_assertion_claims(assertion, key)
             return self.authenticate_client(request.client)
@@ -120,7 +153,7 @@ class JWTBearerClientAssertion:
         :raise: InvalidClientError
         """
         try:
-            token = jwt.decode(assertion, resolve_key)
+            token = jwt.decode(assertion, resolve_key, algorithms=self.ALGORITHMS)
         except JoseError as e:
             log.debug("Assertion Error: %r", e)
             raise InvalidClientError(description=e.description) from e
@@ -154,25 +187,29 @@ class JWTBearerClientAssertion:
 
     def validate_jti(self, claims, jti):
         """Validate if the given ``jti`` value is used before. Developers
-        MUST implement this method::
+        MUST implement this method. Keep the ``jti`` until the assertion
+        expires, that is until ``exp`` plus ``leeway``::
 
             def validate_jti(self, claims, jti):
                 key = "jti:{}-{}".format(claims["sub"], jti)
-                if redis.get(key):
-                    return False
-                redis.set(key, 1, ex=3600)
-                return True
+                timeout = claims["exp"] - int(time.time()) + self.leeway
+                return bool(redis.set(key, 1, ex=max(timeout, 1), nx=True))
         """
         raise NotImplementedError()
 
     def resolve_client_public_key(self, client) -> jwk.Key | jwk.KeySet:
-        """Resolve the client public key for verifying the JWT signature.
-        Developers MUST implement this method::
-
-            from joserfc.jwk import KeySet
-
-
-            def resolve_client_public_key(self, client):
-                return KeySet.import_key_set(client.public_jwks)
+        """Deprecated: implement
+        :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks` instead, or
+        override :meth:`resolve_client_jwks`. Override
+        :meth:`resolve_client_secret` to accept HMAC algorithms. This method
+        will be removed in 1.11.
         """
         raise NotImplementedError()
+
+    def _get_verification_key(self, client):
+        """Return the key, or the key callable, that verifies the assertions
+        of a client."""
+        if overrides(self, "resolve_client_public_key", JWTBearerClientAssertion):
+            return import_any_key(self.resolve_client_public_key(client))
+
+        return client_key_resolver(self, client)

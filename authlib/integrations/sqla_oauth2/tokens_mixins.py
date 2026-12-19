@@ -69,6 +69,9 @@ class OAuth2TokenMixin(TokenMixin):
     def is_revoked(self):
         return self.access_token_revoked_at or self.refresh_token_revoked_at
 
+    def is_refresh_token_active(self):
+        return not self.refresh_token_revoked_at
+
     def is_expired(self):
         if not self.expires_in:
             return False

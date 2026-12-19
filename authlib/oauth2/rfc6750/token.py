@@ -2,6 +2,8 @@ from authlib.deprecate import call_with_accepted_arguments
 from authlib.deprecate import deprecate_missing_arguments
 
 from ..rfc6749.errors import InvalidScopeError
+from ..rfc6749.util import list_to_scope
+from ..rfc6749.util import scope_to_list
 
 
 class BearerTokenGenerator:
@@ -75,21 +77,31 @@ class BearerTokenGenerator:
 
     @staticmethod
     def get_allowed_scope(client, scope):
-        """Get the allowed scope for token generation.
+        """Remove the scopes that the client may not use.
 
-        Per RFC 6749 Section 3.3, if the client omits the scope parameter,
-        the authorization server MUST either process the request using a
-        pre-defined default value or fail the request indicating an invalid scope.
+        The scopes that ``client.get_allowed_scope()`` does not return are
+        removed. No scope is added. The grant gives the default scope of a
+        request without scope, per :rfc:`6749#section-3.3`. An empty scope stays
+        empty.
 
         :param client: the client making the request
-        :param scope: the requested scope (may be None if omitted)
+        :param scope: the scope resolved by the grant
         :return: the allowed scope string
         :raises InvalidScopeError: if client.get_allowed_scope returns None
         """
-        scope = client.get_allowed_scope(scope)
         if scope is None:
+            return None
+
+        scopes = scope_to_list(scope)
+        if not scopes:
+            return ""
+
+        allowed = client.get_allowed_scope(scope)
+        if allowed is None:
             raise InvalidScopeError()
-        return scope
+
+        allowed = scope_to_list(allowed)
+        return list_to_scope([s for s in scopes if s in allowed])
 
     def generate(
         self,
@@ -107,7 +119,7 @@ class BearerTokenGenerator:
         :param grant_type: current requested grant_type.
         :param user: current authorized user.
         :param expires_in: if provided, use this value as expires_in.
-        :param scope: current requested scope.
+        :param scope: granted scope, already resolved by the grant.
         :param include_refresh_token: should refresh_token be included.
         :param request: the current request.
         :return: Token dict

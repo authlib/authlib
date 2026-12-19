@@ -1,20 +1,24 @@
 import pytest
 from flask import json
 from joserfc import jwt
+from joserfc.errors import UnsupportedAlgorithmError
 from joserfc.jwk import KeySet
 
 import authlib.oidc.core as oidc_core
 from authlib.deprecate import AuthlibDeprecationWarning
 from authlib.integrations.flask_oauth2 import ResourceProtector
+from authlib.integrations.flask_oauth2 import current_token
+from authlib.integrations.flask_oauth2 import token_authenticated
 from authlib.integrations.sqla_oauth2 import create_bearer_token_validator
 from authlib.oauth2.rfc6750 import FormEncodedBodyToken
+from authlib.oauth2.rfc6750 import InvalidTokenError
 from tests.util import read_file_path
 
 from .models import Token
 
 
 @pytest.fixture(autouse=True)
-def server(server, app, db):
+def server(server, app, db, monkeypatch):
     class UserInfoEndpoint(oidc_core.UserInfoEndpoint):
         def get_issuer(self) -> str:
             return "https://provider.test"
@@ -22,9 +26,11 @@ def server(server, app, db):
         def generate_user_info(self, user, scope, claims):
             return user.generate_user_info().filter(scope, claims)
 
-        def resolve_private_key(self):
-            return KeySet.import_key_set(read_file_path("jwks_private.json"))
-
+    jwks = KeySet.import_key_set(read_file_path("jwks_private.json"))
+    app.config["OAUTH2_JWT_KEY"] = jwks
+    monkeypatch.setattr(
+        server, "resolve_signing_key", lambda alg: jwks.get_by_kid("abc")
+    )
     BearerTokenValidator = create_bearer_token_validator(db.session, Token)
     resource_protector = ResourceProtector()
     resource_protector.register_token_validator(BearerTokenValidator())
@@ -110,6 +116,18 @@ def test_get(test_client, db, token):
         "website": "https://resource.test",
         "zoneinfo": "Europe/Paris",
     }
+
+
+def test_client_sub(test_client, monkeypatch):
+    """The sub claim of the UserInfo response comes from get_client_sub."""
+    monkeypatch.setattr(
+        oidc_core.UserInfoEndpoint,
+        "get_client_sub",
+        lambda self, client, sub: f"{client.client_id}:{sub}",
+    )
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert json.loads(rv.data)["sub"] == "client-id:1"
 
 
 def test_post(test_client, db, token):
@@ -444,10 +462,13 @@ def test_scope_signed_secured(test_client, client, token, db):
 
 
 def test_scope_signed_jwks_dict(test_client, client, token, db, server, monkeypatch):
-    """A JWKS dict is still accepted by 'resolve_private_key' but deprecated."""
+    """The deprecated 'resolve_private_key' still signs the responses, and
+    a JWKS dict is still accepted but deprecated."""
     endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
     monkeypatch.setattr(
-        endpoint, "resolve_private_key", lambda: read_file_path("jwks_private.json")
+        type(endpoint),
+        "resolve_private_key",
+        lambda self: read_file_path("jwks_private.json"),
     )
     client.set_client_metadata(
         {
@@ -482,3 +503,132 @@ def test_claims_parameter(test_client, db, token, monkeypatch):
     headers = {"Authorization": "Bearer access-token"}
     rv = test_client.get("/oauth/userinfo", headers=headers)
     assert json.loads(rv.data) == {"sub": "1", "email": "janedoe@example.com"}
+
+
+def test_current_token(test_client, server, monkeypatch):
+    """'current_token' is available in the methods of the endpoint."""
+    endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
+    monkeypatch.setattr(
+        endpoint,
+        "generate_user_info",
+        lambda user, scope, claims: oidc_core.UserInfo(
+            sub="1", access_token=current_token.access_token
+        ),
+    )
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert json.loads(rv.data) == {"sub": "1", "access_token": "access-token"}
+
+
+def test_token_authenticated_signal(test_client):
+    """A UserInfo request sends the 'token_authenticated' signal."""
+    tokens = []
+
+    def on_token_authenticated(sender, token):
+        tokens.append(token.access_token)
+
+    headers = {"Authorization": "Bearer access-token"}
+    with token_authenticated.connected_to(on_token_authenticated):
+        test_client.get("/oauth/userinfo", headers=headers)
+
+    assert tokens == ["access-token"]
+
+
+def test_acquire_token_override(test_client, server, monkeypatch):
+    """The endpoint applies the checks added in 'acquire_token'."""
+    endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
+
+    def acquire_token(scopes=None, **kwargs):
+        assert scopes == ["openid"]
+        raise InvalidTokenError()
+
+    monkeypatch.setattr(endpoint.resource_protector, "acquire_token", acquire_token)
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert rv.status_code == 401
+    assert json.loads(rv.data)["error"] == "invalid_token"
+
+
+def test_signed_alg_from_server_metadata(
+    test_client, client, token, db, server, monkeypatch
+):
+    """UserInfoEndpoint reads userinfo_signing_alg_values_supported from
+    get_server_metadata."""
+    endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
+    monkeypatch.setattr(
+        endpoint,
+        "get_server_metadata",
+        lambda: {"userinfo_signing_alg_values_supported": ["PS256"]},
+    )
+    client.set_client_metadata(
+        {
+            "scope": "profile",
+            "redirect_uris": ["https://client.test/authorized"],
+            "userinfo_signed_response_alg": "PS256",
+        }
+    )
+    db.session.add(client)
+    db.session.commit()
+
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert rv.status_code == 200
+    assert rv.headers["Content-Type"] == "application/jwt"
+
+    pub_key = KeySet.import_key_set(read_file_path("jwks_public.json"))
+    decoded = jwt.decode(rv.data, pub_key, algorithms=["PS256"])
+    assert decoded.header["alg"] == "PS256"
+    assert decoded.claims["sub"] == "1"
+
+
+def test_signed_alg_empty_server_metadata(
+    test_client, client, token, db, server, monkeypatch
+):
+    """An empty userinfo_signing_alg_values_supported disables signing
+    algorithms instead of falling back to the recommended ones."""
+    endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
+    monkeypatch.setattr(
+        endpoint,
+        "get_server_metadata",
+        lambda: {"userinfo_signing_alg_values_supported": []},
+    )
+    assert endpoint.get_supported_algorithms() == []
+
+    client.set_client_metadata(
+        {
+            "scope": "profile",
+            "redirect_uris": ["https://client.test/authorized"],
+            "userinfo_signed_response_alg": "RS256",
+        }
+    )
+    db.session.add(client)
+    db.session.commit()
+
+    headers = {"Authorization": "Bearer access-token"}
+    with pytest.raises(UnsupportedAlgorithmError):
+        test_client.get("/oauth/userinfo", headers=headers)
+
+
+def test_signed_alg_override_takes_precedence(
+    test_client, client, token, db, server, monkeypatch
+):
+    """Overriding get_supported_algorithms still takes precedence over
+    get_server_metadata."""
+    endpoint = server._endpoints[oidc_core.UserInfoEndpoint.ENDPOINT_NAME][0]
+    monkeypatch.setattr(endpoint, "get_supported_algorithms", lambda: ["PS256"])
+    client.set_client_metadata(
+        {
+            "scope": "profile",
+            "redirect_uris": ["https://client.test/authorized"],
+            "userinfo_signed_response_alg": "PS256",
+        }
+    )
+    db.session.add(client)
+    db.session.commit()
+
+    headers = {"Authorization": "Bearer access-token"}
+    rv = test_client.get("/oauth/userinfo", headers=headers)
+    assert rv.status_code == 200
+    pub_key = KeySet.import_key_set(read_file_path("jwks_public.json"))
+    decoded = jwt.decode(rv.data, pub_key, algorithms=["PS256"])
+    assert decoded.header["alg"] == "PS256"

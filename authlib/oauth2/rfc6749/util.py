@@ -5,6 +5,13 @@ from urllib.parse import unquote
 from authlib.common.encoding import to_unicode
 
 
+def bind_server(obj, server):
+    """Give the authorization server to an object registered on it, when the
+    object has a ``server`` attribute that is not set."""
+    if server is not None and getattr(obj, "server", False) is None:
+        obj.server = server
+
+
 def list_to_scope(scope):
     """Convert a list of scopes to a space separated string."""
     if isinstance(scope, (set, tuple, list)):
@@ -43,13 +50,16 @@ def extract_basic_authorization(headers):
     if not auth or " " not in auth:
         return None, None
 
-    auth_type, auth_token = auth.split(None, 1)
+    parts = auth.split(None, 1)
+    if len(parts) != 2:
+        return None, None
+    auth_type, auth_token = parts
     if auth_type.lower() != "basic":
         return None, None
 
     try:
         query = to_unicode(base64.b64decode(auth_token))
-    except (binascii.Error, TypeError, UnicodeDecodeError):
+    except (binascii.Error, TypeError, UnicodeDecodeError, ValueError):
         return None, None
     if ":" in query:
         username, password = query.split(":", 1)

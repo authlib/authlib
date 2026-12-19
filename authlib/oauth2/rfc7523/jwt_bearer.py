@@ -8,6 +8,10 @@ from joserfc.util import to_bytes
 
 from authlib._joserfc_helpers import import_any_key
 from authlib.common.encoding import json_loads
+from authlib.deprecate import deprecate
+from authlib.deprecate import overrides
+from authlib.oauth2.rfc6749.keys import ClientKeysMixin
+from authlib.oauth2.rfc6749.keys import client_key_resolver
 
 from ..rfc6749 import BaseGrant
 from ..rfc6749 import InvalidClientError
@@ -22,7 +26,14 @@ log = logging.getLogger(__name__)
 JWT_BEARER_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 
 
-class JWTBearerGrant(BaseGrant, TokenEndpointMixin):
+class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
+    """The JWT bearer authorization grant of :rfc:`7523`. The assertions are
+    verified with the keys of the client, from
+    :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks`. Assertions signed
+    with an HMAC algorithm are rejected, unless :meth:`resolve_client_secret`
+    returns a secret.
+    """
+
     GRANT_TYPE = JWT_BEARER_GRANT_TYPE
 
     #: Options for verifying JWT payload claims. Developers MAY
@@ -92,7 +103,10 @@ class JWTBearerGrant(BaseGrant, TokenEndpointMixin):
                 description="The client does not exist on this server."
             )
 
-        key = import_any_key(self.resolve_client_public_key(client))
+        if overrides(self, "resolve_client_public_key", JWTBearerGrant):
+            key = import_any_key(self.resolve_client_public_key(client))
+        else:
+            key = client_key_resolver(self, client)
 
         try:
             token = jwt.decode(assertion, key)
@@ -167,6 +181,7 @@ class JWTBearerGrant(BaseGrant, TokenEndpointMixin):
 
         self.request.client = client
         self.validate_requested_scope()
+        self.request.scope = self.resolve_scope(self.request.payload.scope)
 
         subject = claims.get("sub")
         if subject:
@@ -186,7 +201,7 @@ class JWTBearerGrant(BaseGrant, TokenEndpointMixin):
         token.
         """
         token = self.generate_token(
-            scope=self.request.payload.scope,
+            scope=self.request.scope,
             user=self.request.user,
             include_refresh_token=False,
         )
@@ -207,19 +222,23 @@ class JWTBearerGrant(BaseGrant, TokenEndpointMixin):
         """
         raise NotImplementedError()
 
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if overrides(cls, "resolve_client_public_key", JWTBearerGrant):
+            deprecate(
+                "'JWTBearerGrant.resolve_client_public_key' is deprecated. "
+                "Implement 'get_jwks' on the client model, or override "
+                "'resolve_client_jwks'. Override 'resolve_client_secret' to "
+                "accept HMAC algorithms.",
+                version="1.11",
+            )
+
     def resolve_client_public_key(self, client) -> jwk.Key | jwk.KeySet:
-        """Resolve client key to decode assertion data. Developers MUST
-        implement this method in subclass. For instance, there is a
-        "jwks" column on client table, e.g.::
-
-            def resolve_client_public_key(self, client):
-                from joserfc import KeySet
-
-                key_set = KeySet.import_key_set(client.jwks)
-                return key_set
-
-        :param client: instance of OAuth client model
-        :return: OctKey, RSAKey, ECKey, OKPKey or KeySet instance
+        """Deprecated: implement
+        :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks` instead, or
+        override :meth:`resolve_client_jwks`. Override
+        :meth:`resolve_client_secret` to accept HMAC algorithms. This method
+        will be removed in 1.11.
         """
         raise NotImplementedError()
 

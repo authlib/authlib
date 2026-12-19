@@ -40,8 +40,7 @@ This module brings tools to:
 
 - generate JWT access tokens with :class:`~authlib.oauth2.rfc9068.JWTBearerTokenGenerator`
 - protected resources endpoints and validate JWT access tokens with :class:`~authlib.oauth2.rfc9068.JWTBearerTokenValidator`
-- introspect JWT access tokens with :class:`~authlib.oauth2.rfc9068.JWTIntrospectionEndpoint`
-- deny JWT access tokens revokation attempts with :class:`~authlib.oauth2.rfc9068.JWTRevocationEndpoint`
+- introspect JWT access tokens, and refuse their revocation, with :class:`~authlib.oauth2.rfc9068.JWTAccessTokens`
 
 Audience
 --------
@@ -62,6 +61,59 @@ The method can also choose the resources from the client, the user, the
 scope or the request. The resource server gives the same identifier to
 :class:`~authlib.oauth2.rfc9068.JWTBearerTokenValidator` as
 ``resource_server``.
+
+Signing keys
+------------
+
+The access tokens are signed with the keys of the server where the generator
+is registered, see :ref:`signing_keys`:
+
+.. code-block:: python
+
+    token_generator = MyJWTBearerTokenGenerator(
+        issuer="https://authorization-server.example.org"
+    )
+    authorization_server.register_token_generator("default", token_generator)
+
+The ``alg`` parameter of the generator sets the signing algorithm. It defaults
+to ``RS256``. Override ``resolve_jwks`` on the generator to sign the access
+tokens with other keys than the ID tokens. To sign them with a symmetric key,
+like with ``HS256``, override it on the generator: the keys of the extension
+are published.
+
+Introspection and revocation
+----------------------------
+
+:class:`~authlib.oauth2.rfc9068.JWTAccessTokens` is a token format for the
+:ref:`specs/rfc7662` and :ref:`specs/rfc7009` endpoints. Register it on the
+endpoints that handle your other tokens, such as the refresh tokens:
+
+.. skip: next "depends on the application endpoints"
+
+.. code-block:: python
+
+    from authlib.oauth2.rfc9068 import JWTAccessTokens
+
+    jwt_access_tokens = JWTAccessTokens(issuer="https://authorization-server.example.org")
+
+    introspection_endpoint = MyIntrospectionEndpoint()
+    introspection_endpoint.register_token_format(jwt_access_tokens)
+    authorization_server.register_endpoint(introspection_endpoint)
+
+    revocation_endpoint = MyRevocationEndpoint()
+    revocation_endpoint.register_token_format(jwt_access_tokens)
+    authorization_server.register_endpoint(revocation_endpoint)
+
+The endpoints authenticate the client once, then look for a JWT access token of
+this issuer with a valid signature. Other tokens go to the
+:meth:`~authlib.oauth2.rfc6749.TokenEndpoint.query_token` method of the
+endpoint. JWT access tokens cannot be revoked: the revocation endpoint returns
+an ``unsupported_token_type`` error, per
+:rfc:`RFC 7009 §2.2.1 <7009#section-2.2.1>`.
+
+:class:`JWTIntrospectionEndpoint` and :class:`JWTRevocationEndpoint` are
+deprecated, and will be removed in 1.11. Register :class:`JWTAccessTokens` on
+your endpoints instead.
 
 UserInfo endpoint
 -----------------
@@ -133,6 +185,10 @@ API Reference
     :members:
 
 .. autoclass:: JWTBearerTokenValidator
+    :member-order: bysource
+    :members:
+
+.. autoclass:: JWTAccessTokens
     :member-order: bysource
     :members:
 

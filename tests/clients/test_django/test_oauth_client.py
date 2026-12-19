@@ -300,9 +300,35 @@ def test_oauth2_access_token_with_post(factory):
         send.return_value = mock_send_value(get_bearer_token())
         request = factory.post("/token", data=payload)
         request.session = factory.session
-        request.session["_state_dev_b"] = {"data": {}}
+        request.session["_state_dev_b"] = {"data": {"flow": "authorize"}}
         token = client.authorize_access_token(request)
         assert token["access_token"] == "a"
+
+
+def test_oauth2_authorize_session_states(factory):
+    """Expired states are refused, and the oldest pending states are removed."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+    )
+    request = factory.get("/login")
+    request.session = factory.session
+    for i in range(12):
+        client.authorize_redirect(
+            request, "https://client.test/callback", state=f"s{i}"
+        )
+
+    assert set(request.session.keys()) == {f"_state_dev_s{i}" for i in range(2, 12)}
+
+    callback = factory.get("/authorize?code=a&state=s11")
+    callback.session = request.session
+    callback.session["_state_dev_s11"]["exp"] = time.time() - 1
+    with pytest.raises(OAuthError, match="mismatching_state"):
+        client.authorize_access_token(callback)
 
 
 def test_with_fetch_token_in_oauth(factory):
@@ -539,6 +565,58 @@ def test_validate_logout_response_invalid_state(factory):
     request.session = factory.session
     with pytest.raises(OAuthError, match='Invalid "state" parameter'):
         client.validate_logout_response(request)
+
+
+def test_authorize_access_token_rejects_logout_state(factory):
+    """The authorization callback refuses the state of a logout request."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    request = factory.get("/logout")
+    request.session = factory.session
+    resp = client.logout_redirect(
+        request, post_logout_redirect_uri="https://client.test/logged-out"
+    )
+    url = resp.get("Location")
+    state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+
+    request2 = factory.get(f"/callback?code=a&state={state}")
+    request2.session = request.session
+    with pytest.raises(OAuthError, match="mismatching_state"):
+        client.authorize_access_token(request2)
+    assert f"_state_dev_{state}" in request2.session
+
+
+def test_validate_logout_response_rejects_authorization_state(factory):
+    """The logout callback refuses the state of an authorization request."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        end_session_endpoint="https://provider.test/logout",
+    )
+
+    request = factory.get("/login")
+    request.session = factory.session
+    resp = client.authorize_redirect(request, "https://client.test/callback")
+    url = resp.get("Location")
+    state = dict(url_decode(urlparse.urlparse(url).query))["state"]
+
+    request2 = factory.get(f"/logged-out?state={state}")
+    request2.session = request.session
+    with pytest.raises(OAuthError, match='Invalid "state" parameter'):
+        client.validate_logout_response(request2)
+    assert f"_state_dev_{state}" in request2.session
 
 
 def test_userinfo_sub_mismatch_with_fetched_token(factory):

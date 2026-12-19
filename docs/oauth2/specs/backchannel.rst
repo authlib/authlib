@@ -78,11 +78,6 @@ one instance, and keep a reference to it:
         def get_issuer(self):
             return "https://auth.example.com"
 
-        def resolve_client_private_key(self, client):
-            # Return the key that signs the ID tokens of this client:
-            # a joserfc Key, KeySet, JWK dict or JWKS dict.
-            return load_private_jwks()
-
         def get_logout_sessions(self, sub, sid):
             # Return a (client, sid) pair for each active session of this
             # user, or for each client of this session. Each client is a
@@ -90,14 +85,12 @@ one instance, and keep a reference to it:
             return [(s.client, s.sid) for s in query_sessions(sub=sub, sid=sid)]
 
         def deliver_logout_token(self, client, uri, logout_token):
-            # Perform the HTTP POST. Choose your own library and error handling.
-            try:
-                httpx2.post(uri, data={"logout_token": logout_token}, timeout=5)
-            except httpx2.HTTPError:
-                logger.exception("Back-channel logout failed for %s", uri)
+            # Perform the HTTP POST, and raise an exception when it fails.
+            resp = httpx2.post(uri, data={"logout_token": logout_token}, timeout=5)
+            resp.raise_for_status()
 
 
-    backchannel_logout = MyBackchannelLogoutSender()
+    backchannel_logout = MyBackchannelLogoutSender(authorization_server)
 
 Then call :meth:`~BackchannelLogoutSender.send_logout` from anywhere a session
 ends — an endpoint, an admin view, a background task:
@@ -120,9 +113,8 @@ ends — an endpoint, an admin view, a background task:
 Signing Keys and Algorithms
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Logout tokens are signed with the same keys as ID tokens.
-:meth:`~BackchannelLogoutSender.resolve_client_private_key` returns the key
-for each client, like in :class:`~authlib.oidc.core.grants.OpenIDCode`.
+Logout tokens are signed with the same keys as ID tokens: the keys of the
+server that you pass to the sender. See :ref:`signing_keys`.
 
 The algorithm comes from the ``id_token_signed_response_alg`` client metadata.
 It defaults to ``RS256`` when this metadata is missing or ``none``. Override
@@ -163,15 +155,21 @@ A common pattern is to trigger backchannel logout from
     from authlib.oidc.rpinitiated import EndSessionEndpoint
 
     class MyEndSessionEndpoint(EndSessionEndpoint):
-        def get_server_jwks(self):
-            return load_public_jwks()
-
         def end_session(self, end_session_request):
             user_id = session.get("user_id")
             sid = session.get("sid")
             session.clear()
-            if user_id or sid:
+            if not user_id and not sid:
+                return
+
+            try:
                 backchannel_logout.send_logout(sub=user_id, sid=sid)
+            except ExceptionGroup as group:
+                logger.error("Back-channel logout failed", exc_info=group)
+
+The user is logged out at the OP even when some RPs cannot be notified, so
+catch the errors of :meth:`~BackchannelLogoutSender.send_logout`. See
+`Handling Errors`_.
 
 Use the identifiers of the OP session that you are closing.
 Do not use the claims of the ``id_token_hint``.
@@ -202,21 +200,53 @@ with this session share the same ``sid``. The RP learns it from the ``sid``
 claim of the ID token, and uses it to find its local session when it receives
 a logout token.
 
-Authlib does not add the ``sid`` claim to ID tokens. If you advertise
-``backchannel_logout_session_supported``, the spec requires the ``sid`` claim
-in the ID tokens. With the authorization code flow, you can add it with
-:class:`~authlib.oidc.core.grants.OpenIDCode`:
+If you advertise ``backchannel_logout_session_supported``, the spec requires
+the ``sid`` claim in the ID tokens. Its value must be the ``sid`` of the logout
+tokens. Add :class:`SessionIDClaimMixin` to your OpenID grants:
 
 .. code-block:: python
 
-    class MyOpenIDCode(OpenIDCode):
-        def get_authorization_code_claims(self, authorization_code):
-            claims = super().get_authorization_code_claims(authorization_code)
-            claims["sid"] = authorization_code.sid
-            return claims
+    from authlib.oidc.backchannel import SessionIDClaimMixin
+    from authlib.oidc.core.grants import OpenIDCode
+    from authlib.oidc.core.grants import OpenIDHybridGrant
+    from authlib.oidc.core.grants import OpenIDImplicitGrant
 
-Here, ``authorization_code.sid`` is a column of your authorization code model.
-Fill it with the session ID of the user when you create the code.
+    class MyOpenIDCode(SessionIDClaimMixin, OpenIDCode):
+        ...
+
+    class MyOpenIDImplicitGrant(SessionIDClaimMixin, OpenIDImplicitGrant):
+        ...
+
+    class MyOpenIDHybridGrant(SessionIDClaimMixin, OpenIDHybridGrant):
+        ...
+
+Implement ``get_sid()`` on your authorization session and on your
+authorization code model. Your models do not have it by default. At the
+authorization endpoint, with the implicit and hybrid flows, the ``sid`` comes
+from the session. At the token endpoint, it comes from the code. Store the
+``sid`` of the session when you create the code, so that both ID tokens of the
+hybrid flow have the same ``sid``:
+
+.. code-block:: python
+
+    from authlib.oauth2 import AuthorizationSession
+    from authlib.oauth2.rfc6749.grants import AuthorizationCodeGrant
+    from authlib.oidc.core import AuthorizationCodeMixin
+
+    class MyAuthorizationSession(AuthorizationSession):
+        def get_sid(self):
+            return self.session.get("sid")
+
+    class MyAuthorizationCode(AuthorizationCodeMixin):
+        def get_sid(self):
+            return self.sid
+
+    class MyAuthorizationCodeGrant(AuthorizationCodeGrant):
+        def save_authorization_code(self, code, request):
+            sid = self.authorization_session.get_sid()
+            save_code(code, request, sid=sid)
+
+When ``get_sid()`` returns ``None``, the ID token has no ``sid``.
 
 Call ``send_logout`` with the identifiers that you have.
 At least one of ``sub`` and ``sid`` is required.
@@ -243,18 +273,10 @@ and a ``logout_token`` parameter. Implement this in
 .. code-block:: python
 
     def deliver_logout_token(self, client, uri, logout_token):
-        try:
-            resp = httpx2.post(uri, data={"logout_token": logout_token}, timeout=5)
-            resp.raise_for_status()
-        except httpx2.HTTPError:
-            logger.exception("Back-channel logout failed for %s", uri)
+        resp = httpx2.post(uri, data={"logout_token": logout_token}, timeout=5)
+        resp.raise_for_status()
 
-By default, the tokens are sent one after another. Authlib does not catch the
-exceptions raised by
-:meth:`~BackchannelLogoutSender.deliver_logout_token`. An exception stops
-the loop, and the next clients are not notified. It also reaches the caller of
-:meth:`~BackchannelLogoutSender.send_logout`. Catch the errors you expect in
-your implementation.
+By default, the tokens are sent one after another.
 
 The spec encourages OPs to send the logout requests in parallel. To do so,
 override :meth:`~BackchannelLogoutSender.deliver_logout_tokens`. It receives
@@ -276,6 +298,42 @@ then be replayed for a longer time.
 The OP should not send a logout token again, unless the previous request may
 have failed because of a temporary error, such as a network outage. In this
 case, wait before sending it again.
+
+Handling Errors
+~~~~~~~~~~~~~~~
+
+A client is not notified when its logout token cannot be created, for instance
+when no key matches its algorithm. It is not notified either when
+:meth:`~BackchannelLogoutSender.deliver_logout_token` raises an exception. In
+both cases, the other clients are still notified. Then
+:meth:`~BackchannelLogoutSender.send_logout` raises an :class:`ExceptionGroup`
+with one error for each logout token that was not created or delivered:
+
+- :class:`LogoutTokenError` when the logout token was not created, and
+  therefore not sent;
+- :class:`LogoutDeliveryError` when the delivery failed.
+
+Both errors have a ``client`` attribute, and :class:`LogoutDeliveryError` has
+a ``uri`` attribute. The original exception is available as ``__cause__``:
+
+.. code-block:: python
+
+    from authlib.oidc.backchannel import LogoutDeliveryError
+    from authlib.oidc.backchannel import LogoutTokenError
+
+    try:
+        backchannel_logout.send_logout(sub="user-123")
+    except* LogoutTokenError as group:
+        for error in group.exceptions:
+            logger.error("No logout token for %s", error.client, exc_info=error)
+    except* LogoutDeliveryError as group:
+        for error in group.exceptions:
+            logger.warning("Logout failed at %s: %s", error.uri, error.__cause__)
+
+When you override :meth:`~BackchannelLogoutSender.deliver_logout_tokens`, the
+exceptions that it raises are added to the group as they are. If it pushes the
+tokens to a task queue, the delivery errors happen in the workers. They do not
+reach :meth:`~BackchannelLogoutSender.send_logout`.
 
 Logout Token
 ------------
@@ -391,6 +449,16 @@ API Reference
     :members:
 
 .. autofunction:: create_logout_token
+
+.. autoclass:: BackchannelLogoutError
+
+.. autoclass:: LogoutTokenError
+
+.. autoclass:: LogoutDeliveryError
+
+.. autoclass:: SessionIDClaimMixin
+    :member-order: bysource
+    :members:
 
 .. autoclass:: ClientMetadataClaims
     :member-order: bysource

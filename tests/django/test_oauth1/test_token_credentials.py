@@ -7,6 +7,8 @@ from authlib.oauth1.rfc5849 import signature
 from tests.util import decode_response
 from tests.util import read_file_path
 
+from .models import Client
+
 
 def prepare_temporary_credential(server):
     token = {
@@ -171,3 +173,34 @@ def test_rsa_sha1_signature(factory, rsa_server):
     resp = server.create_token_response(request)
     data = decode_response(resp.content)
     assert data["error"] == "invalid_signature"
+
+
+def test_temporary_credential_of_another_client(factory, rsa_server, user):
+    """A client cannot exchange the temporary credential of another client.
+
+    Per RFC 5849 §2.3, the server must ensure that the resource owner has
+    authorized the client.
+    """
+    Client.objects.create(
+        user_id=user.pk, client_id="other", client_secret="other-secret"
+    )
+    prepare_temporary_credential(rsa_server)
+    params = [
+        ("oauth_consumer_key", "other"),
+        ("oauth_token", "abc"),
+        ("oauth_verifier", "abc-verifier"),
+        ("oauth_signature_method", "RSA-SHA1"),
+        ("oauth_timestamp", str(int(time.time()))),
+        ("oauth_nonce", "other-client-nonce"),
+    ]
+    base_string = signature.construct_base_string(
+        "POST", "http://testserver/oauth/token", params
+    )
+    sig = signature.rsa_sha1_signature(base_string, read_file_path("rsa_private.pem"))
+    params.append(("oauth_signature", sig))
+    auth_header = "OAuth " + ",".join([f'{k}="{v}"' for k, v in params])
+
+    request = factory.post("/oauth/token", HTTP_AUTHORIZATION=auth_header)
+    resp = rsa_server.create_token_response(request)
+    data = decode_response(resp.content)
+    assert data["error"] == "invalid_token"

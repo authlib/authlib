@@ -247,6 +247,11 @@ can take the advantage with:
     register_nonce_hooks(server, cache)
     register_temporary_credential_hooks(server, cache)
 
+.. warning::
+
+    The cache must define an atomic ``add`` method. With a custom cache class
+    that does not define it, replayed requests can be accepted.
+
 Without a cache, register the hooks with the database models:
 
 .. code-block:: python

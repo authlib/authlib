@@ -3,17 +3,29 @@ import time
 
 from joserfc import jwt
 
+from authlib._joserfc_helpers import add_key_id
 from authlib._joserfc_helpers import import_any_key
 from authlib.common.security import generate_token
 from authlib.deprecate import accepts_argument
 from authlib.deprecate import deprecate
+from authlib.deprecate import overrides
+from authlib.oauth2.rfc6749.keys import ServerKeysMixin
+from authlib.oauth2.rfc6749.util import list_to_scope
 from authlib.oauth2.rfc6750.token import BearerTokenGenerator
 
 
-class JWTBearerTokenGenerator(BearerTokenGenerator):
+class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
     r"""A JWT formatted access token generator.
 
     :param issuer: The issuer identifier. Will appear in the JWT ``iss`` claim.
+
+    :param alg: The algorithm of the access tokens.
+
+    :param server: The authorization server, to use the generator without
+        registering it on the server. The access tokens are signed with the
+        keys of the server, from
+        :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks`.
+        Override :meth:`resolve_jwks` to sign them with other keys.
 
     :param \\*\\*kwargs: Other parameters are inherited from
         :class:`~authlib.oauth2.rfc6750.token.BearerTokenGenerator`.
@@ -21,8 +33,6 @@ class JWTBearerTokenGenerator(BearerTokenGenerator):
     This token generator can be registered into the authorization server::
 
         class MyJWTBearerTokenGenerator(JWTBearerTokenGenerator):
-            def get_jwks(self): ...
-
             def get_extra_claims(self, client, grant_type, user, scope, request): ...
 
             def get_audiences(self, client, user, scope, request):
@@ -43,21 +53,31 @@ class JWTBearerTokenGenerator(BearerTokenGenerator):
         alg="RS256",
         refresh_token_generator=None,
         expires_generator=None,
+        server=None,
     ):
         super().__init__(
             self.access_token_generator, refresh_token_generator, expires_generator
         )
         self.issuer = issuer
         self.alg = alg
+        self.server = server
         self._client_id_audience_warned = False
         self._hooks_warned = set()
 
-    def get_jwks(self):
-        """Return the JWKs that will be used to sign the JWT access token.
-        Developers MUST re-implement this method::
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if overrides(cls, "get_jwks", JWTBearerTokenGenerator):
+            deprecate(
+                "'JWTBearerTokenGenerator.get_jwks' is deprecated. Implement "
+                "'resolve_jwks' on the authorization server, or override "
+                "'resolve_jwks'.",
+                version="1.11",
+            )
 
-            def get_jwks(self):
-                return load_jwks("jwks.json")
+    def get_jwks(self):
+        """Deprecated: implement
+        :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks` instead,
+        or override :meth:`resolve_jwks`. This method will be removed in 1.11.
         """
         raise NotImplementedError()
 
@@ -215,8 +235,14 @@ class JWTBearerTokenGenerator(BearerTokenGenerator):
             "jti": self._call_hook(
                 "get_jti", client, grant_type, user, scope, request=request
             ),
-            "scope": scope,
         }
+
+        # If an authorization request includes a scope parameter, the corresponding
+        # issued JWT access token SHOULD include a 'scope' claim as defined in Section
+        # 4.2 of [RFC8693].
+
+        if scope:
+            token_data["scope"] = list_to_scope(scope)
 
         # In cases of access tokens obtained through grants where a resource owner is
         # involved, such as the authorization code grant, the value of 'sub' SHOULD
@@ -293,7 +319,12 @@ class JWTBearerTokenGenerator(BearerTokenGenerator):
         # SHOULD be 'at+jwt'.
 
         header = {"alg": self.alg, "typ": "at+jwt"}
-        key = import_any_key(self.get_jwks())
+        if overrides(self, "get_jwks", JWTBearerTokenGenerator):
+            key = import_any_key(self.get_jwks())
+        else:
+            key = self.resolve_signing_key(self.alg)
+
+        add_key_id(header, key)
         access_token = jwt.encode(
             header,
             token_data,

@@ -10,17 +10,17 @@ Breaking changes
   ``grant`` returned by ``get_consent_grant``.
 - ``JWTBearerClientAssertion`` no longer takes ``token_url``. Override
   ``get_audiences`` instead. Its other parameters are keyword-only.
-- ``JWTBearerClientAssertion.resolve_client_public_key`` only receives the
-  client.
+- ``JWTBearerClientAssertion.resolve_client_public_key`` no longer receives
+  the headers. Implement ``ClientMixin.get_jwks`` on the client model
+  instead.
 - ``JWTBearerGrant`` no longer calls ``resolve_client_key``. Implement
-  ``resolve_client_public_key`` instead.
+  ``ClientMixin.get_jwks`` on the client model instead.
 - ``ClientRegistrationEndpoint.generate_client_id`` and
   ``generate_client_secret`` receive the request.
 - ``IssuerParameter`` can only be registered on the authorization server.
 - The OpenID Connect grants no longer call ``get_jwt_config`` and
-  ``get_audiences``. Implement ``resolve_client_private_key``,
-  ``get_client_claims`` and ``get_client_algorithm`` instead, and set ``aud``
-  in ``get_client_claims``. ``OpenIDImplicitGrant.get_audiences`` is removed.
-- The OpenID Connect grants and ``OpenIDToken`` require
-  ``resolve_client_private_key`` and ``get_client_claims``. Without
-  ``get_client_claims``, they used to issue ID tokens without ``iss``.
+  ``get_audiences``. Return the keys from the authorization server, and
+  implement ``get_client_claims`` instead. Set ``aud`` in
+  ``get_client_claims``. ``OpenIDImplicitGrant.get_audiences`` is removed.
+- The OpenID Connect grants and ``OpenIDToken`` require ``get_client_claims``.
+  Without it, they used to issue ID tokens without ``iss``.

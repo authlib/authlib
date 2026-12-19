@@ -2,6 +2,7 @@ import time
 
 from joserfc import jwt
 from joserfc.errors import InvalidKeyIdError
+from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
 from joserfc.jws import JWSRegistry
 
@@ -10,9 +11,11 @@ from authlib.common.urls import add_params_to_uri
 from authlib.oauth2.claims import JWTClaims
 from authlib.oidc.core import CodeIDToken
 from authlib.oidc.core import ImplicitIDToken
+from authlib.oidc.core import RefreshIDToken
 from authlib.oidc.core import UserInfo
 
-from .errors import OAuthError
+from .errors import InvalidIDTokenError
+from .errors import InvalidUserInfoError
 
 
 class _SignedUserInfo(JWTClaims):
@@ -66,7 +69,7 @@ def _parse_json_userinfo(resp, metadata):
     # Per OpenID Connect Registration §2, if userinfo_signed_response_alg is
     # specified, the response will be JWT serialized.
     if metadata.get("userinfo_signed_response_alg", "none") != "none":
-        raise OAuthError(description="The UserInfo response is not signed.")
+        raise InvalidUserInfoError(description="The UserInfo response is not signed.")
 
     return UserInfo(resp.json())
 
@@ -108,7 +111,7 @@ def _check_userinfo_sub(userinfo, token):
     # MUST be verified to exactly match the sub Claim in the ID Token; if they
     # do not match, the UserInfo Response values MUST NOT be used.
     if userinfo.get("sub") != claims["sub"]:
-        raise OAuthError(
+        raise InvalidUserInfoError(
             description="The UserInfo sub does not match the ID token sub."
         )
 
@@ -175,7 +178,7 @@ class OpenIDMixin:
         try:
             return jwt.decode(value, key=key_set, registry=registry)
         except InvalidKeyIdError:
-            if metadata.get("jwks_uri") and not _may_refresh_jwk_set(self):
+            if not metadata.get("jwks_uri") or not _may_refresh_jwk_set(self):
                 raise
 
         key_set = KeySet.import_key_set(self.fetch_jwk_set(force=True))
@@ -202,10 +205,14 @@ class OpenIDMixin:
         resp = self.get(metadata["userinfo_endpoint"], token=token, **kwargs)
         resp.raise_for_status()
         if _is_jwt_response(resp):
-            decoded = self._decode_jwt(
-                resp.text, metadata, _get_userinfo_algorithms(metadata)
-            )
-            userinfo = _validate_signed_userinfo(decoded, metadata, self.client_id)
+            algorithms = _get_userinfo_algorithms(metadata)
+            try:
+                decoded = self._decode_jwt(resp.text, metadata, algorithms)
+                userinfo = _validate_signed_userinfo(decoded, metadata, self.client_id)
+            except JoseError as error:
+                raise InvalidUserInfoError(
+                    error.error or None, error.description
+                ) from error
         else:
             userinfo = _parse_json_userinfo(resp, metadata)
 
@@ -227,21 +234,72 @@ class OpenIDMixin:
             nonce=nonce,
             client_id=self.client_id,
         )
+        if "access_token" in token:
+            claims_params["access_token"] = token["access_token"]
 
         if claims_cls is None:
-            if "access_token" in token:
-                claims_params["access_token"] = token["access_token"]
-                claims_cls = CodeIDToken
-            else:
-                claims_cls = ImplicitIDToken
+            claims_cls = CodeIDToken if "access_token" in token else ImplicitIDToken
 
+        return self._validate_id_token(
+            token["id_token"], claims_cls, claims_options, claims_params, leeway
+        )
+
+    def parse_refreshed_id_token(
+        self, token, original, claims_options=None, claims_cls=None, leeway=120
+    ):
+        """Return UserInfo after validating the ``id_token`` of a refresh
+        token response.
+
+        Per OpenID Connect Core §12.2, the ID token is compared with the ID
+        token issued at the original authentication. Its ``iss``, ``sub`` and
+        ``aud`` must be the same. Its ``auth_time`` must be the same when both
+        ID tokens have one, and its ``nonce`` when it has one.
+
+        :param token: The refresh token response.
+        :param original: The claims of the original ID token, such as the
+            ``userinfo`` of the token returned by ``authorize_access_token``.
+        :param claims_options: Options for the claims validation.
+        :param claims_cls: The claims class, :class:`RefreshIDToken` by default.
+        :param leeway: Leeway in seconds for the time claims.
+        :return: UserInfo, or ``None`` when the response has no ``id_token``.
+        :raises ValueError: if ``original`` is empty.
+        :raises InvalidIDTokenError: if the ID token is not valid.
+        """
+        if not original:
+            raise ValueError("The claims of the original ID token are required.")
+
+        if "id_token" not in token:
+            return None
+
+        claims_params = dict(client_id=self.client_id, original=original)
+        if "access_token" in token:
+            claims_params["access_token"] = token["access_token"]
+
+        return self._validate_id_token(
+            token["id_token"],
+            claims_cls or RefreshIDToken,
+            claims_options,
+            claims_params,
+            leeway,
+        )
+
+    def _validate_id_token(
+        self, id_token, claims_cls, claims_options, claims_params, leeway
+    ):
+        """Decode and validate an ID token, and return its claims."""
         metadata = self.load_server_metadata()
         claims_options = _get_claims_options(claims_options, metadata)
         alg_values = _get_id_token_algorithms(metadata)
 
-        token = self._decode_jwt(token["id_token"], metadata, alg_values)
-        claims = claims_cls(token.claims, token.header, claims_options, claims_params)
-        claims.validate(leeway=leeway)
+        try:
+            token = self._decode_jwt(id_token, metadata, alg_values)
+            claims = claims_cls(
+                token.claims, token.header, claims_options, claims_params
+            )
+            claims.validate(leeway=leeway)
+        except JoseError as error:
+            raise InvalidIDTokenError(error.error or None, error.description) from error
+
         return UserInfo(claims)
 
     def create_logout_url(

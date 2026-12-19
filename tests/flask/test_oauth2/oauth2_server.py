@@ -3,6 +3,7 @@ import base64
 from flask import Flask
 from flask import current_app
 from flask import request
+from joserfc.jwk import OctKey
 
 from authlib.common.encoding import to_bytes
 from authlib.common.encoding import to_unicode
@@ -13,13 +14,22 @@ from authlib.integrations.sqla_oauth2 import create_save_token_func
 from authlib.oauth2 import OAuth2Error
 from authlib.oauth2.form_post import FormPost
 from authlib.oauth2.multiple_response_types import MultipleResponseTypes
+from authlib.oauth2.rfc7523 import client_secret_jwt_sign
+from authlib.oidc.core import ClientSecretJWTAuthentication
 from authlib.oidc.prompt_create import PromptValues
+from tests.util import HMAC_SECRET
 
 from .models import AuthorizationSession
 from .models import Client
 from .models import Token
 from .models import User
 from .models import db
+
+
+def use_hmac_secret(monkeypatch):
+    """Make HMAC_SECRET the secret of every client, for the JWTs signed with
+    an HMAC algorithm."""
+    monkeypatch.setattr(Client, "get_client_secret", lambda self: HMAC_SECRET)
 
 
 class SupportedPromptValues(PromptValues):
@@ -50,11 +60,14 @@ def create_authorization_server(app, lazy=False):
     query_client = create_query_client_func(db.session, Client)
     save_token = create_save_token_func(db.session, Token)
 
+    def resolve_jwks():
+        return app.config.get("OAUTH2_JWT_KEY")
+
     if lazy:
         server = AuthorizationServer()
-        server.init_app(app, query_client, save_token)
+        server.init_app(app, query_client, save_token, resolve_jwks)
     else:
-        server = AuthorizationServer(app, query_client, save_token)
+        server = AuthorizationServer(app, query_client, save_token, resolve_jwks)
 
     @app.route("/oauth/authorize", methods=["GET", "POST"])
     def authorize():
@@ -121,3 +134,40 @@ class FormPostResponseModes(MultipleResponseTypes):
 
 def register_form_post(server):
     server.register_extension(FormPostResponseModes([FormPost()]))
+
+
+ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+
+
+def use_client_secret_jwt(server, client, audience):
+    """Authenticate the client with client_secret_jwt, and return the list
+    of the checked jti."""
+    jtis = []
+
+    class ClientSecretJWTAuth(ClientSecretJWTAuthentication):
+        def get_audiences(self):
+            return [audience]
+
+        def validate_jti(self, claims, jti):
+            if jti in jtis:
+                return False
+
+            jtis.append(jti)
+            return True
+
+    server.register_client_auth_method("client_secret_jwt", ClientSecretJWTAuth())
+    client.client_secret = HMAC_SECRET
+    client.set_client_metadata(
+        {**client.client_metadata, "token_endpoint_auth_method": "client_secret_jwt"}
+    )
+    db.session.add(client)
+    db.session.commit()
+    assertion = client_secret_jwt_sign(
+        OctKey.import_key(HMAC_SECRET),
+        client_id=client.client_id,
+        token_endpoint=audience,
+    )
+    return jtis, {
+        "client_assertion_type": ASSERTION_TYPE,
+        "client_assertion": assertion,
+    }

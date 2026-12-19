@@ -59,6 +59,12 @@ def test_unparsable_authority(url):
     assert is_valid_url(url) is False
 
 
+def test_host_not_required():
+    assert is_valid_url("com.example.app:/cb") is False
+    assert is_valid_url("com.example.app:/cb", host_required=False) is True
+    assert is_valid_url("/cb", host_required=False) is False
+
+
 def test_fragments_not_allowed():
     assert is_valid_url("https://provider.test/cb", fragments_allowed=False) is True
     assert (
@@ -87,6 +93,10 @@ def test_extract_params_empty(raw):
         pytest.param("a=1&b=2", [("a", "1"), ("b", "2")], id="query-string"),
         pytest.param({"a": "1"}, [("a", "1")], id="dict"),
         pytest.param([("a", "1")], [("a", "1")], id="list-of-pairs"),
+        pytest.param("a=1&a=2", [("a", "1"), ("a", "2")], id="repeated-string"),
+        pytest.param(
+            [("a", "1"), ("a", "2")], [("a", "1"), ("a", "2")], id="repeated-pairs"
+        ),
     ],
 )
 def test_extract_params(raw, expected):
@@ -99,6 +109,8 @@ def test_extract_params(raw, expected):
         pytest.param(None, id="none"),
         pytest.param(5, id="int"),
         pytest.param(object(), id="object"),
+        pytest.param(["abc"], id="list-of-strings"),
+        pytest.param([1], id="list-of-ints"),
     ],
 )
 def test_extract_params_unsupported(raw):

@@ -74,6 +74,9 @@ the missing methods of :class:`~authlib.oauth2.rfc6749.ClientMixin`:
             return redirect_uri in self.redirect_uris.split()
 
         def check_client_secret(self, client_secret):
+            if not self.client_secret:
+                return False
+
             return secrets.compare_digest(
                 to_bytes(self.client_secret), to_bytes(client_secret)
             )
@@ -149,6 +152,10 @@ the missing methods of :class:`~authlib.oauth2.rfc6749.TokenMixin`:
         def is_revoked(self):
             return self.revoked
 
+        def is_refresh_token_active(self):
+            # if refresh tokens expire, also check the expiration here
+            return not self.revoked
+
         def get_user(self):
             return self.user
 
@@ -179,6 +186,7 @@ The ``AuthorizationServer`` has provided built-in methods to handle these endpoi
 
     from django.contrib.auth.views import redirect_to_login
     from django.shortcuts import render
+    from django.views.decorators.csrf import csrf_exempt
     from django.views.decorators.http import require_http_methods
 
     # use ``server.create_authorization_response`` to handle authorization endpoint
@@ -207,9 +215,19 @@ The ``AuthorizationServer`` has provided built-in methods to handle these endpoi
 
     # use ``server.create_token_response`` to handle token endpoint
 
+    @csrf_exempt  # clients call the token endpoint without a CSRF token
     @require_http_methods(["POST"])  # we only allow POST for token endpoint
     def issue_token(request):
         return server.create_token_response(request)
+
+.. warning::
+
+    Protect the consent form against CSRF, per :rfc:`6749#section-10.12`.
+    Otherwise, another website can approve a request in the name of the user,
+    with any scope allowed for the client. Keep the ``CsrfViewMiddleware`` of
+    Django, and add ``{% csrf_token %}`` to the form in ``authorize.html``. The
+    endpoints that clients call directly, like the token endpoint, need
+    ``csrf_exempt``.
 
 To let Authlib know if the user must give their consent, pass an
 :class:`~authlib.oauth2.rfc6749.AuthorizationSessionMixin` to

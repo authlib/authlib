@@ -60,6 +60,15 @@ Token Model
 .. autoclass:: TokenMixin
     :members:
 
+Token Formats
+~~~~~~~~~~~~~
+
+.. autoclass:: TokenFormat
+    :members:
+
+.. autoclass:: TokenEndpoint
+    :members: register_token_format, search_token, query_token, SUPPORTED_TOKEN_TYPES
+
 Authorization Session
 ~~~~~~~~~~~~~~~~~~~~~
 

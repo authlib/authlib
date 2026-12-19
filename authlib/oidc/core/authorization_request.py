@@ -3,15 +3,26 @@ from authlib.oauth2.rfc6749.requests import OAuth2Request
 from authlib.oauth2.rfc9101 import JWTAuthenticationRequest
 from authlib.oauth2.rfc9101.errors import InvalidRequestUriError
 
+from .keys import ClientAlgorithmMixin
+from .keys import OpenIDClientKeysMixin
 
-class OpenIDJWTAuthenticationRequest(JWTAuthenticationRequest):
+
+class OpenIDJWTAuthenticationRequest(
+    OpenIDClientKeysMixin, ClientAlgorithmMixin, JWTAuthenticationRequest
+):
     """JAR extension with OpenID Connect request URI registration checks.
 
     When provider metadata ``require_request_uri_registration`` is true,
     references must match :meth:`get_client_request_uris` before the application's
     :meth:`validate_request_uri` policy is called. Registration alone does not
     permit retrieval; a secure validation policy must also accept the URI.
+
+    When the client registered a ``request_object_signing_alg``, request
+    objects signed with another algorithm are rejected, as required by OpenID
+    Connect Core §6.3.2. :meth:`get_client_algorithm` reads it.
     """
+
+    CLIENT_ALGORITHM_METADATA = "request_object_signing_alg"
 
     def _get_raw_request_object(
         self, request: OAuth2Request, client: ClientMixin
@@ -37,3 +48,14 @@ class OpenIDJWTAuthenticationRequest(JWTAuthenticationRequest):
         metadata alone does not establish that a destination is safe.
         """
         return []
+
+    def _restrict_signing_algorithms(
+        self, client: ClientMixin, algorithms: list[str]
+    ) -> list[str]:
+        # Per OpenID Connect Registration §2, request objects from the client
+        # MUST be rejected if they are not signed with request_object_signing_alg,
+        # including unsigned request objects when it is not none.
+        registered = self.get_client_algorithm(client)
+        if not registered:
+            return algorithms
+        return [algorithm for algorithm in algorithms if algorithm == registered]

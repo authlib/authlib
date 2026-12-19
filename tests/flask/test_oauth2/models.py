@@ -7,6 +7,7 @@ from authlib.integrations.sqla_oauth2 import OAuth2AuthorizationCodeMixin
 from authlib.integrations.sqla_oauth2 import OAuth2ClientMixin
 from authlib.integrations.sqla_oauth2 import OAuth2TokenMixin
 from authlib.oauth2 import AuthorizationSession as DefaultAuthorizationSession
+from authlib.oauth2.rfc6749 import InvalidGrantError
 from authlib.oidc.core import AuthorizationSessionMixin
 from authlib.oidc.core import UserInfo
 
@@ -81,9 +82,6 @@ class Token(db.Model, OAuth2TokenMixin):
     user = db.relationship("User")
     claims_request = db.Column(db.JSON)
 
-    def is_refresh_token_active(self):
-        return not self.refresh_token_revoked_at
-
     def get_client(self):
         return db.session.query(Client).filter_by(client_id=self.client_id).one()
 
@@ -100,7 +98,10 @@ class CodeGrantMixin:
             return item
 
     def delete_authorization_code(self, authorization_code):
-        db.session.delete(authorization_code)
+        query = AuthorizationCode.query.filter_by(code=self.request.form["code"])
+        if not query.first() or not query.delete():
+            raise InvalidGrantError()
+
         db.session.commit()
 
     def authenticate_user(self, authorization_code):

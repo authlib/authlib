@@ -11,20 +11,22 @@ import logging
 
 from joserfc import jwt
 
-from authlib._joserfc_helpers import import_any_key
+from authlib._joserfc_helpers import add_key_id
 from authlib.oauth2.rfc6749 import OAuth2Request
 from authlib.oauth2.rfc6749 import OAuth2Response
+from authlib.oauth2.rfc6749.util import bind_server
 from authlib.oauth2.rfc6749.util import list_to_scope
 from authlib.oauth2.rfc6749.util import scope_to_list
 
 from ..models import AuthorizationCodeMixin
 from ._legacy import LegacyMixin
 from .util import OPENID_AUTHORIZATION_PARAMETERS
-from .util import call_generate_user_info
 from .util import create_half_hash
+from .util import generate_client_user_info
 from .util import get_requested_claims
 from .util import is_openid_scope
 from .util import is_requested_sub_unmet
+from .util import require_redirect_uri
 from .util import resolve_auth_time
 from .util import resolve_authentication
 from .util import set_id_token_hint_sub
@@ -78,6 +80,26 @@ class OpenIDToken(LegacyMixin):
         """
         raise NotImplementedError()
 
+    def get_client_sub(self, client, sub):
+        """Return the ``sub`` claim of the user for this client.
+
+        ``sub`` is the ``sub`` claim that :meth:`generate_user_info` returns.
+        Override this method when the ``sub`` claim depends on the client, for
+        instance with pairwise subject identifiers, per OpenID Connect Core
+        §8.1::
+
+            def get_client_sub(self, client, sub):
+                if client.client_metadata.get("subject_type") == "pairwise":
+                    return compute_pairwise_sub(client, sub)
+                return sub
+
+        The ID token and the check of the requested ``sub`` use it. Override it with the same result in
+        every class that implements :meth:`generate_user_info`, and in
+        :meth:`~authlib.oidc.backchannel.BackchannelLogoutSender.get_client_sub`.
+        Defaults to ``sub`` unchanged.
+        """
+        return sub
+
     def encode_id_token(self, token, request: OAuth2Request):
         alg = self.get_client_algorithm(request.client)
         header = self.get_encode_header(request.client)
@@ -100,19 +122,19 @@ class OpenIDToken(LegacyMixin):
             if at_hash is not None:
                 claims["at_hash"] = at_hash.decode("utf-8")
 
-        user_info = call_generate_user_info(
-            self.generate_user_info,
+        user_info = generate_client_user_info(
+            self,
+            request.client,
             request.user,
             token["scope"],
             get_requested_claims(claims_request, "id_token"),
         )
         claims = {**user_info, **claims}
 
-        if alg == "none":
-            private_key = None
-        else:
-            key = self.resolve_client_private_key(request.client)
-            private_key = import_any_key(key)
+        private_key = None
+        if alg != "none":
+            private_key = self._get_id_token_signing_key(request.client, alg)
+            add_key_id(header, private_key)
 
         return jwt.encode(header, claims, private_key, [alg])
 
@@ -135,6 +157,7 @@ class OpenIDToken(LegacyMixin):
         return token
 
     def __call__(self, grant):
+        bind_server(self, grant.server)
         grant.register_hook(self.process_token, after=grant.create_token_response)
 
 
@@ -143,11 +166,6 @@ class OpenIDCode(OpenIDToken):
     MUST implement the missing methods::
 
         class MyOpenIDCode(OpenIDCode):
-            def resolve_client_private_key(self, client):
-                with open(jwks_file_path) as f:
-                    data = json.load(f)
-                return KeySet.import_key_set(data)
-
             def exists_nonce(self, nonce, request):
                 return check_if_nonce_in_cache(request.payload.client_id, nonce)
 
@@ -159,6 +177,10 @@ class OpenIDCode(OpenIDToken):
         authorization_server.register_grant(
             AuthorizationCodeGrant, extensions=[MyOpenIDCode()]
         )
+
+    The ID tokens are signed with the keys of the server, from
+    :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks`, or with the client secret
+    for an HMAC algorithm.
 
     Also pass an :class:`~authlib.oauth2.rfc6749.AuthorizationSessionMixin`
     to ``get_consent_grant``. It gives the time of the user authentication.
@@ -182,6 +204,15 @@ class OpenIDCode(OpenIDToken):
         :return: Boolean
         """
         raise NotImplementedError()
+
+    def validate_openid_redirect_uri(self, grant, client):
+        """Reject the request when it has no ``redirect_uri``. The error is
+        not redirected to a default redirect URI of the client.
+
+        :param grant: the grant that validates the authorization request
+        :param client: the client of the authorization request
+        """
+        require_redirect_uri(grant)
 
     def validate_openid_authorization_request(self, grant, redirect_uri):
         validate_request_object_support(grant.request)
@@ -255,6 +286,7 @@ class OpenIDCode(OpenIDToken):
         validate_prompt_none(grant)
 
     def __call__(self, grant):
+        bind_server(self, grant.server)
         grant.register_hook(self.process_token, after=grant.create_token_response)
         grant.register_hook(
             self.set_request_authentication,
@@ -268,6 +300,10 @@ class OpenIDCode(OpenIDToken):
             return
 
         grant.register_authorization_parameters(OPENID_AUTHORIZATION_PARAMETERS)
+        grant.register_hook(
+            self.validate_openid_redirect_uri,
+            after=grant.query_authorization_client,
+        )
         grant.register_hook(
             self.validate_openid_authorization_request,
             after=grant.validate_authorization_request_payload,

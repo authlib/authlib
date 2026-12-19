@@ -16,6 +16,7 @@ from .util import create_half_hash
 __all__ = [
     "IDToken",
     "CodeIDToken",
+    "RefreshIDToken",
     "ImplicitIDToken",
     "HybridIDToken",
     "UserInfo",
@@ -155,6 +156,54 @@ class IDToken(JWTClaims):
 class CodeIDToken(IDToken):
     RESPONSE_TYPES = ("code",)
     REGISTERED_CLAIMS = _REGISTERED_CLAIMS
+
+
+class RefreshIDToken(CodeIDToken):
+    """Claims of an ID Token returned in a refresh token response.
+
+    Per OpenID Connect Core §12.2, the ID Token is compared with the ID Token
+    issued at the original authentication. Its claims are given as the
+    ``original`` parameter.
+    """
+
+    def validate(self, now=None, leeway=0):
+        if not self.params.get("original"):
+            raise ValueError("The claims of the original ID Token are required.")
+
+        super().validate(now=now, leeway=leeway)
+        self.validate_original_claims()
+
+    def validate_original_claims(self):
+        """Its iss, sub and aud Claim Values MUST be the same as in the ID
+        Token issued when the original authentication occurred.
+        """
+        original = self.params["original"]
+        for name in ("iss", "sub"):
+            if self.get(name) != original.get(name):
+                raise InvalidClaimError(name)
+
+        if _audiences(self.get("aud")) != _audiences(original.get("aud")):
+            raise InvalidClaimError("aud")
+
+    def validate_auth_time(self):
+        """If the ID Token contains an auth_time Claim, its value MUST
+        represent the time of the original authentication. It is compared
+        when the original ID Token has one too.
+        """
+        super().validate_auth_time()
+        original = self.params["original"]
+        if "auth_time" in self and "auth_time" in original:
+            if self["auth_time"] != original["auth_time"]:
+                raise InvalidClaimError("auth_time")
+
+    def validate_nonce(self):
+        """It SHOULD NOT have a nonce Claim, even when the original ID Token
+        contained nonce. However, if it is present, its value MUST be the same
+        as in the original ID Token.
+        """
+        original = self.params["original"]
+        if "nonce" in self and self["nonce"] != original.get("nonce"):
+            raise InvalidClaimError("nonce")
 
 
 class ImplicitIDToken(IDToken):
@@ -303,6 +352,14 @@ def get_claim_cls_by_response_type(response_type):
             normalize_response_type(rt) for rt in claims_cls.RESPONSE_TYPES
         }:
             return claims_cls
+
+
+def _audiences(aud):
+    """Return the audiences of an aud claim as a set."""
+    if isinstance(aud, str):
+        return {aud}
+
+    return set(aud or [])
 
 
 def _verify_hash(signature, s, alg):

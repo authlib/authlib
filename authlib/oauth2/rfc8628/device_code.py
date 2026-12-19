@@ -118,7 +118,9 @@ class DeviceCodeGrant(BaseGrant, TokenEndpointMixin):
         token.
         """
         client = self.request.client
-        scope = self.request.credential.get_scope()
+        credential = self.request.credential
+        scope = credential.get_scope()
+        self.delete_device_credential(credential)
         token = self.generate_token(
             user=self.request.user,
             scope=scope,
@@ -157,6 +159,27 @@ class DeviceCodeGrant(BaseGrant, TokenEndpointMixin):
         :return: DeviceCredential instance
         """
         raise NotImplementedError()
+
+    def delete_device_credential(self, credential):
+        """Delete the device credential before the token is issued, so that
+        the ``device_code`` can be used only once. RFC 8628 does not require
+        it. By default, this method does nothing: an approved ``device_code``
+        gets new tokens on each request, until it expires. Implement it in
+        subclass, e.g.::
+
+            def delete_device_credential(self, credential):
+                deleted = DeviceCredential.delete(device_code=credential.device_code)
+                if not deleted:
+                    raise InvalidGrantError()
+
+        Two requests can send the same ``device_code`` at the same time. Delete
+        the credential in one atomic operation, and raise
+        :class:`~authlib.oauth2.rfc6749.InvalidGrantError` if it was already
+        deleted. Otherwise, both requests get a token.
+
+        :param credential: the credential returned by
+            :meth:`query_device_credential`.
+        """
 
     def query_user_grant(self, user_code):
         """Get user and grant via the given user code. Developers MUST

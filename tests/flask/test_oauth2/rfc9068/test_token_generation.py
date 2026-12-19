@@ -8,10 +8,12 @@ from joserfc.jwk import KeySet
 from authlib.common.urls import url_decode
 from authlib.common.urls import urlparse
 from authlib.deprecate import AuthlibDeprecationWarning
+from authlib.oauth2.rfc6749 import AuthorizationServer
 from authlib.oauth2.rfc6749.grants import (
     AuthorizationCodeGrant as _AuthorizationCodeGrant,
 )
 from authlib.oauth2.rfc9068 import JWTBearerTokenGenerator
+from authlib.oauth2.rfc9068 import JWTBearerTokenValidator
 from tests.util import read_file_path
 
 from ..models import CodeGrantMixin
@@ -61,8 +63,8 @@ def server(server):
 @pytest.fixture(autouse=True)
 def token_generator(server, jwks):
     class MyJWTBearerTokenGenerator(JWTBearerTokenGenerator):
-        def get_jwks(self):
-            return jwks
+        def resolve_signing_key(self, alg):
+            return jwks.get_by_kid("abc")
 
         def get_audiences(self, client, user, scope, request):
             return resource
@@ -236,8 +238,8 @@ def test_authentication_hooks_receive_request(test_client, server, user, client,
     from the request."""
 
     class MyJWTBearerTokenGenerator(JWTBearerTokenGenerator):
-        def get_jwks(self):
-            return jwks
+        def resolve_signing_key(self, alg):
+            return jwks.get_by_kid("abc")
 
         def get_audiences(self, client, user, scope, request):
             return resource
@@ -267,8 +269,8 @@ def test_authentication_hooks_with_user(test_client, server, user, client, jwks)
     deprecated but still work, also when they are set on the instance."""
 
     class MyJWTBearerTokenGenerator(JWTBearerTokenGenerator):
-        def get_jwks(self):
-            return jwks
+        def resolve_signing_key(self, alg):
+            return jwks.get_by_kid("abc")
 
         def get_audiences(self, client, user, scope, request):
             return resource
@@ -307,8 +309,8 @@ def test_authentication_hooks_signatures(client, user, jwks):
             return ["pwd"]
 
     class MyJWTBearerTokenGenerator(JWTBearerTokenGenerator):
-        def get_jwks(self):
-            return jwks
+        def resolve_signing_key(self, alg):
+            return jwks.get_by_kid("abc")
 
         def get_audiences(self, client, user, scope, request):
             return resource
@@ -337,8 +339,8 @@ def test_hooks_without_request(client, user, jwks):
     are deprecated but still work."""
 
     class MyJWTBearerTokenGenerator(JWTBearerTokenGenerator):
-        def get_jwks(self):
-            return jwks
+        def resolve_signing_key(self, alg):
+            return jwks.get_by_kid("abc")
 
         def get_extra_claims(self, client, grant_type, user, scope):
             return {"extra": "value"}
@@ -364,14 +366,17 @@ def test_hooks_without_request(client, user, jwks):
 
 
 def test_jwks_dict(client, user, jwks):
-    """A JWKS dict is still accepted by 'get_jwks' but deprecated."""
+    """The deprecated 'get_jwks' still signs the access tokens, and a JWKS
+    dict is still accepted but deprecated."""
 
-    class DictJWTBearerTokenGenerator(JWTBearerTokenGenerator):
-        def get_jwks(self):
-            return read_file_path("jwks_private.json")
+    with pytest.warns(AuthlibDeprecationWarning, match="get_jwks"):
 
-        def get_audiences(self, client, user, scope, request):
-            return resource
+        class DictJWTBearerTokenGenerator(JWTBearerTokenGenerator):
+            def get_jwks(self):
+                return read_file_path("jwks_private.json")
+
+            def get_audiences(self, client, user, scope, request):
+                return resource
 
     token_generator = DictJWTBearerTokenGenerator(issuer=issuer)
     with pytest.warns(AuthlibDeprecationWarning, match="KeySet.import_key_set"):
@@ -387,8 +392,8 @@ def test_non_recommended_algorithm(client, user, jwks):
     joserfc does not recommend it."""
 
     class RS512JWTBearerTokenGenerator(JWTBearerTokenGenerator):
-        def get_jwks(self):
-            return jwks
+        def resolve_signing_key(self, alg):
+            return jwks.get_by_kid("abc")
 
         def get_audiences(self, client, user, scope):
             return resource
@@ -405,8 +410,8 @@ def test_default_audiences(client, user, jwks):
     """Without a get_audiences override, the client ID is used, with a warning."""
 
     class MyJWTBearerTokenGenerator(JWTBearerTokenGenerator):
-        def get_jwks(self):
-            return jwks
+        def resolve_signing_key(self, alg):
+            return jwks.get_by_kid("abc")
 
     token_generator = MyJWTBearerTokenGenerator(issuer=issuer)
     with pytest.warns(AuthlibDeprecationWarning, match="get_audiences") as record:
@@ -423,8 +428,8 @@ def test_default_audiences_with_super(client, user, jwks):
     """An override that calls the default get_audiences gets the warning."""
 
     class MyJWTBearerTokenGenerator(JWTBearerTokenGenerator):
-        def get_jwks(self):
-            return jwks
+        def resolve_signing_key(self, alg):
+            return jwks.get_by_kid("abc")
 
         def get_audiences(self, client, user, scope, request):
             return [super().get_audiences(client, user, scope, request), resource]
@@ -462,8 +467,8 @@ def test_expires_generator(client, user, jwks):
     """The JWT lifetime matches the lifetime given by expires_generator."""
 
     class MyJWTBearerTokenGenerator(JWTBearerTokenGenerator):
-        def get_jwks(self):
-            return jwks
+        def resolve_signing_key(self, alg):
+            return jwks.get_by_kid("abc")
 
         def get_audiences(self, client, user, scope, request):
             return resource
@@ -480,8 +485,8 @@ def test_override_without_expires_in(client, user, jwks):
     """An override without expires_in is deprecated but still works."""
 
     class MyJWTBearerTokenGenerator(JWTBearerTokenGenerator):
-        def get_jwks(self):
-            return jwks
+        def resolve_signing_key(self, alg):
+            return jwks.get_by_kid("abc")
 
         def get_audiences(self, client, user, scope, request):
             return resource
@@ -494,3 +499,48 @@ def test_override_without_expires_in(client, user, jwks):
 
     token = token_generator.generate("authorization_code", client, user, "profile")
     assert jwt.decode(token["access_token"], jwks).claims["sub"] == str(user.id)
+
+
+@pytest.mark.parametrize("scope", ["", None])
+def test_no_scope(client, token_generator, jwks, scope):
+    """A token without scope has no scope claim, and the resource server
+    accepts it."""
+    access_token = token_generator.access_token_generator(
+        client, "client_credentials", None, scope
+    )
+    claims = jwt.decode(access_token, jwks).claims
+    assert "scope" not in claims
+
+    validator = JWTBearerTokenValidator(issuer=issuer, resource_server=resource)
+    validator.get_jwks = lambda: jwks
+    token = validator.authenticate_token(access_token)
+    validator.validate_token(token, None, None)
+
+
+def test_scope_list(client, token_generator, jwks):
+    access_token = token_generator.access_token_generator(
+        client, "client_credentials", None, ["profile", "email"]
+    )
+    claims = jwt.decode(access_token, jwks).claims
+    assert claims["scope"] == "profile email"
+
+
+def test_server_keys(client, user, jwks):
+    """Without an override, the access tokens are signed with the keys of
+    the server, and carry the kid."""
+
+    class MyAuthorizationServer(AuthorizationServer):
+        def resolve_signing_key(self, alg):
+            return jwks.get_by_kid("abc")
+
+    class DefaultKeysGenerator(JWTBearerTokenGenerator):
+        def get_audiences(self, client, user, scope, request):
+            return resource
+
+    server = MyAuthorizationServer()
+    token_generator = DefaultKeysGenerator(issuer=issuer)
+    server.register_token_generator("default", token_generator)
+    access_token = token_generator.access_token_generator(
+        client, "authorization_code", user, "profile", request=None
+    )
+    assert jwt.decode(access_token, jwks).header["kid"] == "abc"

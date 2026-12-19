@@ -1,6 +1,29 @@
+import functools
+
+from authlib.deprecate import deprecate
+
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import JsonResponse
 from ..rfc6749 import TokenEndpoint
+from ..rfc6749 import TokenFormat
+
+
+class IntrospectionTokenFormat(TokenFormat):
+    """Base class for a token format that the introspection endpoint handles.
+    Register it with
+    :meth:`~authlib.oauth2.rfc6749.TokenEndpoint.register_token_format`.
+    """
+
+    def introspect_token(self, token, request):
+        """Return the introspection response of a token of this format, as a
+        dictionary following :rfc:`7662#section-2.2`. Return
+        ``{"active": False}`` if the token is not active.
+
+        :param token: The token returned by
+            :meth:`~authlib.oauth2.rfc6749.TokenFormat.query_token`.
+        :param request: The introspection request.
+        """
+        raise NotImplementedError()
 
 
 class IntrospectionEndpoint(TokenEndpoint):
@@ -31,18 +54,24 @@ class IntrospectionEndpoint(TokenEndpoint):
             introspection.
         """
         self.check_params(request, client)
-        # Per RFC 7662 §2.1, the server searches all its supported token types
-        # when the hint does not help, so an unknown hint is ignored.
-        hint = request.form.get("token_type_hint")
-        if hint not in self.SUPPORTED_TOKEN_TYPES:
-            hint = None
+        token = self.search_token(request)
+        if token is None:
+            return None
 
-        token = self.query_token(request.form["token"], hint)
-        if not token and hint is not None:
-            token = self.query_token(request.form["token"], None)
+        if token is request.refresh_token:
+            allowed = self.check_refresh_token_permission(token, client, request)
+        else:
+            allowed = self.check_permission(token, client, request)
 
-        if token and self.check_permission(token, client, request):
-            return token
+        return token if allowed else None
+
+    def _get_token_formats(self):
+        """Ignore the registered formats that cannot introspect their tokens."""
+        return [
+            token_format
+            for token_format in self.token_formats
+            if isinstance(token_format, IntrospectionTokenFormat)
+        ]
 
     def check_params(self, request, client):
         params = request.form
@@ -61,8 +90,15 @@ class IntrospectionEndpoint(TokenEndpoint):
         # the revocation request
         token = self.authenticate_token(request, client)
 
-        # the authorization server invalidates the token
-        body = self.create_introspection_payload(token)
+        if token is None:
+            body = {"active": False}
+        elif request.token_format is not None:
+            body = request.token_format.introspect_token(token, request)
+        elif token is request.refresh_token:
+            body = self._create_refresh_token_payload(token)
+        else:
+            body = self.create_introspection_payload(token)
+
         return JsonResponse(body)
 
     def create_introspection_payload(self, token):
@@ -79,17 +115,50 @@ class IntrospectionEndpoint(TokenEndpoint):
             payload["active"] = True
         return payload
 
+    def _create_refresh_token_payload(self, token):
+        """Create the introspection response of a refresh token."""
+        if not _is_refresh_token_active(token):
+            return {"active": False}
+
+        return {"active": True, **self.introspect_refresh_token(token)}
+
     def check_permission(self, token, client, request):
         """Check if the request has permission to introspect the token. Developers
         MUST implement this method::
 
             def check_permission(self, token, client, request):
-                # only allow a special client to introspect the token
-                return client.client_id == "introspection_client"
+                if token.check_client(client):
+                    return True
+
+                return client.client_id in token.get_resource_servers()
+
+        Per :rfc:`7662#section-4`, if the token can be used only at certain
+        resource servers, check that it can be used at the one that sends the
+        request. Otherwise, a resource server accepts the tokens issued for the
+        other ones.
+
+        The endpoint calls this method for all the tokens, whatever their
+        format. For refresh tokens, it calls it from
+        :meth:`check_refresh_token_permission`.
 
         :return: bool
         """
         raise NotImplementedError()
+
+    def check_refresh_token_permission(self, token, client, request):
+        """Check if the request has permission to introspect the refresh token.
+        By default, only the client the refresh token was issued to has this
+        permission, and :meth:`check_permission` must accept it too.
+
+        Per :rfc:`6749#section-1.5`, refresh tokens are never sent to resource
+        servers. The response does not tell that a token is a refresh token, so
+        a resource server would accept it as an access token.
+
+        :return: bool
+        """
+        return token.check_client(client) and self.check_permission(
+            token, client, request
+        )
 
     def query_token(self, token_string, token_type_hint):
         """Get the token from database/storage by the given token string.
@@ -97,18 +166,19 @@ class IntrospectionEndpoint(TokenEndpoint):
 
             def query_token(self, token_string, token_type_hint):
                 if token_type_hint == "access_token":
-                    tok = Token.query_by_access_token(token_string)
-                elif token_type_hint == "refresh_token":
-                    tok = Token.query_by_refresh_token(token_string)
-                else:
-                    tok = Token.query_by_access_token(token_string)
-                    if not tok:
-                        tok = Token.query_by_refresh_token(token_string)
-                return tok
+                    return Token.query_by_access_token(token_string)
+                if token_type_hint == "refresh_token":
+                    return Token.query_by_refresh_token(token_string)
 
-        ``token_type_hint`` is ``None`` when the request has no hint or an
-        unknown one. If no token is found with the hint, the endpoint calls
-        this method again with ``None``.
+        The endpoint calls this method for each type of
+        :attr:`SUPPORTED_TOKEN_TYPES`, the type of the request hint first. Per
+        :rfc:`7662#section-2.1`, the hint only changes the order of the search.
+        The ``token_type_hint`` argument is the type to search, not the hint
+        of the request.
+
+        Only search the given type. If this method returns a refresh token for
+        ``"access_token"``, the endpoint handles it as an access token, and a
+        resource server can introspect it.
         """
         raise NotImplementedError()
 
@@ -124,10 +194,53 @@ class IntrospectionEndpoint(TokenEndpoint):
                     "username": get_token_username(token),
                     "scope": token.get_scope(),
                     "sub": get_token_user_sub(token),
-                    "aud": token.client_id,
+                    "aud": token.get_resource_servers(),
                     "iss": "https://server.example.com/",
                     "exp": token.expires_at,
                     "iat": token.issued_at,
                 }
         """
         raise NotImplementedError()
+
+    def introspect_refresh_token(self, token):
+        """Return the introspection metadata of an active refresh token. By
+        default, it returns the result of :meth:`introspect_token` without
+        ``exp`` and ``token_type``, which describe the access token. If your
+        refresh tokens expire, return their own ``exp``::
+
+            def introspect_refresh_token(self, token):
+                return {
+                    "client_id": token.client_id,
+                    "scope": token.get_scope(),
+                    "exp": token.refresh_token_expires_at,
+                }
+        """
+        payload = self.introspect_token(token)
+        return {
+            key: value
+            for key, value in payload.items()
+            if key not in ("exp", "token_type")
+        }
+
+
+def _is_refresh_token_active(token):
+    """Tell if a refresh token is active, with the 1.9 behavior as a fallback."""
+    is_active = getattr(token, "is_refresh_token_active", None)
+    if is_active is not None:
+        try:
+            return is_active()
+        except NotImplementedError:
+            pass
+
+    _deprecate_missing_refresh_token_active()
+    return not token.is_expired() and not token.is_revoked()
+
+
+@functools.cache
+def _deprecate_missing_refresh_token_active():
+    """Warn once that the token model lacks ``is_refresh_token_active``."""
+    deprecate(
+        "Implement 'is_refresh_token_active' in your token model. Until then, "
+        "a refresh token is inactive once its access token is expired or revoked.",
+        version="1.11.0",
+    )
