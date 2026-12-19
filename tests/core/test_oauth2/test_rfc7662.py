@@ -3,6 +3,7 @@ import time
 import pytest
 
 from authlib.oauth2.rfc6750 import InsufficientScopeError
+from authlib.oauth2.rfc6750 import InvalidTokenError
 from authlib.oauth2.rfc7662 import IntrospectionToken
 from authlib.oauth2.rfc7662 import IntrospectTokenValidator
 
@@ -66,6 +67,8 @@ def test_invalid_attr():
 
 
 def test_is_expired():
+    """A token is expired when its exp is in the past. A token without exp
+    does not expire."""
     token = IntrospectionToken()
     assert token.is_expired() is False
 
@@ -77,6 +80,7 @@ def test_is_expired():
 
 
 def test_is_revoked():
+    """A token is revoked when active is false or missing."""
     token = IntrospectionToken({"active": True})
     assert token.is_revoked() is False
 
@@ -88,6 +92,8 @@ def test_is_revoked():
 
 
 def test_check_client():
+    """The client_id of the token must match the client."""
+
     class Client:
         def get_client_id(self):
             return "foo"
@@ -97,6 +103,61 @@ def test_check_client():
 
     token = IntrospectionToken({"client_id": "bar"})
     assert token.check_client(Client()) is False
+
+
+class Validator(IntrospectTokenValidator):
+    """Validator that returns a fixed introspection response."""
+
+    def __init__(self, response, **kwargs):
+        super().__init__(**kwargs)
+        self.response = response
+
+    def introspect_token(self, token_string):
+        return self.response
+
+
+def test_validator_returns_introspection_token():
+    """The validator wraps the introspection response in an
+    IntrospectionToken."""
+    validator = Validator({"active": True, "sub": "alice"})
+    token = validator.authenticate_token("token")
+    assert isinstance(token, IntrospectionToken)
+    assert token.sub == "alice"
+    assert token["sub"] == "alice"
+
+
+class CustomDict(dict):
+    """Dict subclass returned by introspect_token."""
+
+
+class CustomToken(IntrospectionToken):
+    """IntrospectionToken subclass returned by introspect_token."""
+
+
+@pytest.mark.parametrize("cls", [CustomDict, CustomToken])
+def test_validator_keeps_dict_subclass(cls):
+    """A dict subclass returned by introspect_token is kept as is."""
+    response = cls({"active": True})
+    assert Validator(response).authenticate_token("token") is response
+
+
+@pytest.mark.parametrize("response", [None, False])
+def test_validator_no_response(response):
+    """A missing introspection response is refused."""
+    validator = Validator(response)
+    token = validator.authenticate_token("token")
+    assert token is response
+    with pytest.raises(InvalidTokenError):
+        validator.validate_token(token, [], None)
+
+
+@pytest.mark.parametrize("response", [{"active": False}, {"scope": "profile"}])
+def test_validator_inactive_token(response):
+    """A response where active is false or missing is refused."""
+    validator = Validator(response)
+    token = validator.authenticate_token("token")
+    with pytest.raises(InvalidTokenError):
+        validator.validate_token(token, [], None)
 
 
 def test_insufficient_scope_error_realm():

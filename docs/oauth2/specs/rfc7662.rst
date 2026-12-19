@@ -272,8 +272,10 @@ We can then register this token validator in to resource protector:
     require_oauth = ResourceProtector()
     require_oauth.register_token_validator(MyIntrospectTokenValidator())
 
-Please note, when using ``IntrospectTokenValidator``, the ``current_token`` will be
-a dict.
+With ``IntrospectTokenValidator``, ``current_token`` is an
+:class:`IntrospectionToken`. It is a dict that holds the introspection
+response. Its members are also available as attributes, such as
+``current_token.sub``.
 
 ``IntrospectTokenValidator`` does not check the ``aud`` of the response. The
 authorization server refuses the tokens of the other resource servers. If yours
@@ -293,6 +295,9 @@ API Reference
 
 .. autoclass:: IntrospectTokenValidator
     :members:
+
+.. autoclass:: IntrospectionToken
+    :members: check_client, is_expired, is_revoked
 
 .. invisible-code-block: python
 
