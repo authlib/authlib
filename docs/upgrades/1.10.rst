@@ -271,6 +271,16 @@ raises a ``TypeError`` with custom hook names, such as
 Token endpoint
 ~~~~~~~~~~~~~~
 
+The grants resolve the requested scope with ``client.get_allowed_scope()``.
+The token generators no longer do it. They no longer give the default scope
+to an empty scope. Custom grants must resolve the scope with
+``BaseGrant.resolve_scope()``.
+
+``DeviceAuthorizationEndpoint`` passes the scope returned by
+``client.get_allowed_scope()`` to ``save_device_credential``, not the
+requested scope. A check of the requested scope in ``save_device_credential``
+must move to ``get_allowed_scope``.
+
 The ``get_audiences`` method of ``JWTBearerClientAssertion`` and of
 ``IDJAGGrant`` must return a non-empty list. An empty list used to skip the
 ``aud`` check. The assertions are now rejected.
