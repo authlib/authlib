@@ -134,19 +134,21 @@ def test_code_challenge():
     assert "code_challenge_method=S256" in auth_url
 
 
-def test_token_from_fragment():
+@pytest.mark.asyncio
+async def test_token_from_fragment():
     sess = AsyncOAuth2Client("foo")
     response_url = "https://provider.test/callback#" + url_encode(default_token.items())
     assert sess.token_from_fragment(response_url) == default_token
-    token = sess.fetch_token(authorization_response=response_url)
+    token = await sess.fetch_token(authorization_response=response_url)
     assert token == default_token
 
 
-def test_fetch_token_from_fragment_is_expired():
+@pytest.mark.asyncio
+async def test_fetch_token_from_fragment_is_expired():
     """The token of an implicit response is an OAuth2Token, like the token of
     the token endpoint."""
     sess = AsyncOAuth2Client("foo")
-    token = sess.fetch_token(
+    token = await sess.fetch_token(
         authorization_response="https://provider.test/callback"
         "#access_token=a&token_type=bearer&expires_at=100"
     )

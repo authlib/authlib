@@ -1,6 +1,7 @@
 # ruff: noqa: I001
 # The import order below is intentional: httpx compatibility must be loaded
 # before anyio so import errors refer to httpx.
+import inspect
 from collections.abc import Generator
 from contextlib import asynccontextmanager
 
@@ -166,6 +167,36 @@ class AsyncOAuth2Client(_OAuth2Client, httpx2.AsyncClient):
                 await self.update_token(new_token, access_token=access_token)
 
             return True
+
+    async def fetch_token(
+        self,
+        url=None,
+        body="",
+        method="POST",
+        headers=None,
+        auth=None,
+        grant_type=None,
+        state=None,
+        **kwargs,
+    ):
+        """Fetch an access token, as :meth:`OAuth2Client.fetch_token` does.
+
+        :param url: Token endpoint URL.
+        :param body: Optional application/x-www-form-urlencoded body.
+        :param method: The HTTP method used to make the request.
+        :param headers: Dict to default request headers with.
+        :param auth: An auth tuple or method as accepted by httpx.
+        :param grant_type: Use specified grant_type to fetch token.
+        :param state: The state of the authorization request.
+        :param kwargs: Extra parameters to include in the token request.
+        """
+        token = super().fetch_token(
+            url, body, method, headers, auth, grant_type, state, **kwargs
+        )
+        if inspect.isawaitable(token):
+            token = await token
+
+        return token
 
     async def _fetch_token(
         self,
