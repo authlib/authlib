@@ -1626,3 +1626,23 @@ def test_validate_logout_response_rejects_authorization_state():
         with pytest.raises(OAuthError, match='Invalid "state" parameter'):
             client.validate_logout_response()
         assert f"_state_dev_{state}" in session
+
+
+def test_openid_authorize_redirect_with_scope_set():
+    """A scope given as a set is accepted, and an OpenID scope adds a nonce."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        authorize_url="https://provider.test/authorize",
+        client_kwargs={"scope": {"openid", "profile"}},
+    )
+
+    with app.test_request_context():
+        resp = client.authorize_redirect("https://client.test/callback")
+        query_data = dict(url_decode(urlparse.urlparse(resp.headers["Location"]).query))
+
+    assert set(query_data["scope"].split()) == {"openid", "profile"}
+    assert query_data["nonce"]

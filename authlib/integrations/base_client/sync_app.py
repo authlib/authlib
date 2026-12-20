@@ -4,6 +4,7 @@ import time
 from authlib.common.security import generate_token
 from authlib.common.urls import urlparse
 from authlib.consts import default_user_agent
+from authlib.oauth2.rfc6749.util import scope_to_list
 from authlib.oauth2.rfc8414.well_known import (
     get_well_known_url as get_oauth_well_known_url,
 )
@@ -321,13 +322,8 @@ class OAuth2Base:
             rv["code_verifier"] = code_verifier
             log.debug(f"Using code_verifier: {code_verifier!r}")
 
-        scope = kwargs.get("scope", client.scope)
-        scope = (
-            (scope if isinstance(scope, (list, tuple)) else scope.split())
-            if scope
-            else None
-        )
-        if scope and "openid" in scope:
+        scopes = scope_to_list(kwargs.get("scope", client.scope))
+        if scopes and "openid" in scopes:
             # this is an OpenID Connect service
             nonce = kwargs.get("nonce")
             if not nonce:
