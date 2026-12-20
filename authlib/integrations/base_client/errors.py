@@ -1,16 +1,9 @@
-from authlib.common.errors import AuthlibBaseError
-
-
-class OAuthError(AuthlibBaseError):
-    error = "oauth_error"
+from authlib.common.errors import OAuthError as OAuthError
+from authlib.oauth2.base import MissingTokenError as MissingTokenError
 
 
 class MissingRequestTokenError(OAuthError):
     error = "missing_request_token"
-
-
-class MissingTokenError(OAuthError):
-    error = "missing_token"
 
 
 class TokenExpiredError(OAuthError):

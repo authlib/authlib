@@ -26,6 +26,12 @@ class AuthlibBaseError(Exception):
         return f'<{self.__class__.__name__} "{self.error}">'
 
 
+class OAuthError(AuthlibBaseError):
+    """Base Exception for the errors of the OAuth clients."""
+
+    error = "oauth_error"
+
+
 class AuthlibHTTPError(AuthlibBaseError):
     #: HTTP status code
     status_code = 400

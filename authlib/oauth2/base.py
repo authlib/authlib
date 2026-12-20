@@ -1,4 +1,5 @@
 from authlib.common.errors import AuthlibHTTPError
+from authlib.common.errors import OAuthError
 from authlib.common.urls import add_params_to_uri
 
 
@@ -71,3 +72,9 @@ class OAuth2Error(AuthlibHTTPError):
             loc = add_params_to_uri(self.redirect_uri, params, self.redirect_fragment)
             return 303, "", [("Location", loc)]
         return super().__call__(uri=uri)
+
+
+class MissingTokenError(OAuthError):
+    """Raised when the client has no token."""
+
+    error = "missing_token"
