@@ -1069,3 +1069,28 @@ def test_fetch_token_authorization_response_without_code(authorization_response)
         )
 
     sess.send.assert_not_called()
+
+
+def test_refresh_token_keeps_the_refresh_token_missing_from_the_response():
+    """A refresh response without refresh_token keeps the previous one."""
+    old_token = dict(access_token="a", refresh_token="b", token_type="bearer")
+    sess = OAuth2Session("foo", token=old_token)
+    sess.send = mock_json_response(
+        {"access_token": "c", "token_type": "bearer", "expires_in": 3600}
+    )
+    sess.refresh_token("https://provider.test/token")
+    assert sess.token["access_token"] == "c"
+    assert sess.token["refresh_token"] == "b"
+
+
+def test_ensure_active_token_without_argument(token):
+    """Without argument, ensure_active_token refreshes the token of the session."""
+    old_token = dict(
+        access_token="a", refresh_token="b", token_type="bearer", expires_at=100
+    )
+    sess = OAuth2Session(
+        "foo", token=old_token, token_endpoint="https://provider.test/token"
+    )
+    sess.send = mock_json_response(token)
+    assert sess.ensure_active_token() is True
+    assert sess.token["access_token"] == token["access_token"]

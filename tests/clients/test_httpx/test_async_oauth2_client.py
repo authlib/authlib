@@ -814,3 +814,20 @@ async def test_fetch_token_authorization_response_without_code(
                 authorization_response=authorization_response,
                 state="saved",
             )
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_keeps_the_refresh_token_missing_from_the_response():
+    """A refresh response without refresh_token keeps the previous one."""
+
+    async def mock_handler(request):
+        return httpx2.Response(
+            200, json={"access_token": "c", "token_type": "bearer", "expires_in": 3600}
+        )
+
+    old_token = dict(access_token="a", refresh_token="b", token_type="bearer")
+    transport = httpx2.MockTransport(mock_handler)
+    async with AsyncOAuth2Client("foo", token=old_token, transport=transport) as client:
+        await client.refresh_token("https://provider.test/token")
+        assert client.token["access_token"] == "c"
+        assert client.token["refresh_token"] == "b"
