@@ -124,7 +124,7 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
             # the OP's Issuer Identifier URL. The aud value MUST be or
             # include the RP's Client ID value.
             user_info["iss"] = self.get_issuer()
-            user_info["aud"] = client.client_id
+            user_info["aud"] = client.get_client_id()
 
             key = self._get_signing_key(client, alg)
             header = add_key_id({"alg": alg}, key)

@@ -111,7 +111,7 @@ def test_signed_userinfo_with_server_keys(factory, token, user):
 
         def get_token_client(self, token):
             return SimpleNamespace(
-                client_id=token.client_id,
+                get_client_id=lambda: token.client_id,
                 client_metadata={"userinfo_signed_response_alg": "RS256"},
             )
 
