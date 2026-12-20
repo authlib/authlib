@@ -315,6 +315,24 @@ def test_client_secret_basic_saves_authenticated_client_id(test_client, db, clie
     assert saved_credentials[-1]["client_id"] == "client-id"
 
 
+def test_authenticate_client_override_without_return(test_client, monkeypatch):
+    """An authenticate_client override can set request.client and return
+    nothing."""
+
+    def authenticate_client(self, request):
+        _DeviceAuthorizationEndpoint.authenticate_client(self, request)
+
+    monkeypatch.setattr(
+        DeviceAuthorizationEndpoint, "authenticate_client", authenticate_client
+    )
+    saved_credentials.clear()
+    rv = test_client.post(
+        "/device_authorize", data={"scope": "profile", "client_id": "client-id"}
+    )
+    assert rv.status_code == 200
+    assert saved_credentials[-1]["client_id"] == "client-id"
+
+
 def test_confidential_client_without_secret(test_client, db, client):
     """A confidential client cannot authenticate with its client_id only."""
     client.set_client_metadata(

@@ -78,6 +78,21 @@ def test_hook_changes_token_responses(test_client, server, secret, status_code):
     assert rv.headers["X-Custom"] == "value"
 
 
+def test_error_response_is_a_json_response(test_client, server):
+    """An error that is not redirected gives a JsonResponse to the hooks."""
+    responses = []
+    server.register_grant(ClientCredentialsGrant)
+    server.register_hook(
+        lambda server, response: responses.append(response),
+        before=AuthorizationServer.encode_response,
+    )
+
+    rv = post_token(test_client, "invalid-secret")
+
+    assert rv.status_code == 401
+    assert isinstance(responses[0], JsonResponse)
+
+
 @pytest.mark.parametrize("user_id,param", [("1", "code="), ("", "error=")])
 def test_hook_changes_authorization_responses(test_client, server, user_id, param):
     """A hook on encode_response changes authorization responses and error
