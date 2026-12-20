@@ -4,6 +4,7 @@ from authlib.common.urls import url_decode
 
 from .auth import ClientAuth
 from .auth import TokenAuth
+from .base import MissingTokenError
 from .base import OAuth2Error
 from .rfc6749.parameters import parse_authorization_code_response
 from .rfc6749.parameters import parse_implicit_response
@@ -211,6 +212,16 @@ class OAuth2Client:
     def token(self, token):
         self.token_auth.set_token(token)
 
+    def _require_token(self):
+        """Return the token of the client.
+
+        :raises MissingTokenError: if the client has no token
+        """
+        if not self.token:
+            raise MissingTokenError()
+
+        return self.token
+
     def create_authorization_url(self, url, state=None, code_verifier=None, **kwargs):
         """Generate an authorization URL and state.
 
@@ -367,7 +378,7 @@ class OAuth2Client:
         :return: A :class:`OAuth2Token` object (a dict too).
         """
         session_kwargs = self._extract_session_request_params(kwargs)
-        refresh_token = refresh_token or self.token.get("refresh_token")
+        refresh_token = refresh_token or self._require_token().get("refresh_token")
         if "scope" not in kwargs and self.scope:
             kwargs["scope"] = self.scope
         body = prepare_token_request(
@@ -398,7 +409,7 @@ class OAuth2Client:
 
     def ensure_active_token(self, token=None):
         if token is None:
-            token = self.token
+            token = self._require_token()
         if not token.is_expired(leeway=self.leeway):
             return True
         refresh_token = token.get("refresh_token")
@@ -564,8 +575,11 @@ class OAuth2Client:
         **kwargs,
     ):
         url = to_unicode(url)
-        if token is None and self.token:
-            token = self.token.get("refresh_token") or self.token.get("access_token")
+        if token is None:
+            current_token = self._require_token()
+            token = current_token.get("refresh_token") or current_token.get(
+                "access_token"
+            )
 
         if body is None:
             body = ""

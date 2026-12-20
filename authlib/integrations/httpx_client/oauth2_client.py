@@ -149,6 +149,9 @@ class AsyncOAuth2Client(_OAuth2Client, httpx2.AsyncClient):
     async def ensure_active_token(self, token=None):
         async with self._token_refresh_lock:
             token = self.token or token
+            if not token:
+                raise MissingTokenError()
+
             if not token.is_expired(leeway=self.leeway):
                 return True
 

@@ -1094,3 +1094,25 @@ def test_ensure_active_token_without_argument(token):
     sess.send = mock_json_response(token)
     assert sess.ensure_active_token() is True
     assert sess.token["access_token"] == token["access_token"]
+
+
+def test_ensure_active_token_without_token():
+    """Without a token, ensure_active_token raises MissingTokenError."""
+    sess = OAuth2Session("foo")
+    with pytest.raises(MissingTokenError):
+        sess.ensure_active_token()
+
+
+def test_refresh_token_without_token():
+    """Without a refresh token or a token, refresh_token raises
+    MissingTokenError."""
+    sess = OAuth2Session("foo")
+    with pytest.raises(MissingTokenError):
+        sess.refresh_token("https://provider.test/token")
+
+
+def test_revoke_token_without_token():
+    """Without a token to revoke, revoke_token raises MissingTokenError."""
+    sess = OAuth2Session("foo")
+    with pytest.raises(MissingTokenError):
+        sess.revoke_token("https://provider.test/revoke")

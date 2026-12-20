@@ -14,6 +14,7 @@ from authlib.common.urls import url_decode
 from authlib.common.urls import url_encode
 from authlib.integrations.httpx_client import AsyncOAuth2Client
 from authlib.integrations.httpx_client import OAuthError
+from authlib.oauth2 import MissingTokenError
 from authlib.oauth2.rfc6749 import MissingCodeException
 
 from ..asgi_helper import AsyncMockDispatch
@@ -831,3 +832,11 @@ async def test_refresh_token_keeps_the_refresh_token_missing_from_the_response()
         await client.refresh_token("https://provider.test/token")
         assert client.token["access_token"] == "c"
         assert client.token["refresh_token"] == "b"
+
+
+@pytest.mark.asyncio
+async def test_ensure_active_token_without_token():
+    """Without a token, ensure_active_token raises MissingTokenError."""
+    async with AsyncOAuth2Client("foo") as client:
+        with pytest.raises(MissingTokenError):
+            await client.ensure_active_token()
