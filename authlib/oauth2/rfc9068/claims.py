@@ -80,10 +80,10 @@ class JWTAccessTokenClaims(JWTClaims):
         """
         return self.get("client_id") == client.get_client_id()
 
-    def validate(self, **kwargs):
+    def validate(self, now=None, leeway=0):
         # Per RFC 9068 §4, the resource server MUST verify that the typ header
         # value is at+jwt or application/at+jwt.
         if not _is_access_token(self):
             raise InvalidClaimError("typ")
 
-        super().validate(**kwargs)
+        super().validate(now, leeway)

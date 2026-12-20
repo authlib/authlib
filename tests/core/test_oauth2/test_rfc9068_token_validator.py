@@ -8,12 +8,14 @@ import time
 
 import pytest
 from joserfc import jwt
+from joserfc.errors import ExpiredTokenError
 from joserfc.jwk import KeySet
 from joserfc.jwk import OctKey
 from joserfc.jwk import RSAKey
 
 from authlib.oauth2.rfc6750.errors import InvalidTokenError
 from authlib.oauth2.rfc9068 import JWTBearerTokenValidator
+from authlib.oauth2.rfc9068.claims import JWTAccessTokenClaims
 
 ISSUER = "https://auth.example.com"
 RESOURCE_SERVER = "https://api.example.com"
@@ -96,3 +98,14 @@ def test_garbage_token_raises_invalid_token_error():
 
     with pytest.raises(InvalidTokenError):
         validator.authenticate_token("not.a.jwt")
+
+
+def test_claims_validate_accepts_positional_arguments():
+    """JWTAccessTokenClaims.validate takes now and leeway as positional
+    arguments, like JWTClaims.validate."""
+    now = int(time.time())
+    claims = JWTAccessTokenClaims({"exp": now - 10}, {"typ": "at+jwt"})
+
+    claims.validate(now, 60)
+    with pytest.raises(ExpiredTokenError):
+        claims.validate(now, 0)
