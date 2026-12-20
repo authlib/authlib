@@ -1,6 +1,7 @@
 import base64
 import logging
 import time
+from types import MappingProxyType
 from types import SimpleNamespace
 
 import pytest
@@ -197,6 +198,13 @@ def test_oauth2token_is_expired_with_valid_token():
     future = int(time.time()) + 7200
     token = OAuth2Token({"access_token": "a", "expires_at": future})
     assert token.is_expired() is False
+
+
+def test_oauth2token_from_mapping():
+    """A token given as a read-only mapping becomes an OAuth2Token."""
+    token = OAuth2Token.from_dict(MappingProxyType({"access_token": "a"}))
+    assert isinstance(token, OAuth2Token)
+    assert token == {"access_token": "a"}
 
 
 def test_grant_prompt_is_the_first_interaction():

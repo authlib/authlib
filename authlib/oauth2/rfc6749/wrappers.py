@@ -30,6 +30,7 @@ class OAuth2Token(dict):
 
     @classmethod
     def from_dict(cls, token):
-        if isinstance(token, dict) and not isinstance(token, cls):
-            token = cls(token)
-        return token
+        if token is None or isinstance(token, cls):
+            return token
+
+        return cls(token if isinstance(token, dict) else dict(token))
