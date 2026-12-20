@@ -424,6 +424,8 @@ class OAuth2Client:
                 self.update_token(new_token, access_token=access_token)
             return True
 
+        return False
+
     def revoke_token(
         self,
         url,
