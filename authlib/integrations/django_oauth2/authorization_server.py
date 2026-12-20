@@ -86,12 +86,12 @@ class AuthorizationServer(_AuthorizationServer):
     def create_json_request(self, request):
         return DjangoJsonRequest(request)
 
-    def handle_response(self, status_code, payload, headers):
-        if isinstance(payload, dict):
-            payload = json_dumps(payload)
-        resp = HttpResponse(payload, status=status_code)
+    def handle_response(self, status, body, headers):
+        if isinstance(body, dict):
+            body = json_dumps(body)
+        resp = HttpResponse(body, status=status)
         # Per RFC 9110 §15.3.5, a 204 response has no content.
-        if status_code == 204:
+        if status == 204:
             del resp["Content-Type"]
 
         for k, v in headers:

@@ -21,26 +21,22 @@ class OAuth2Auth(AuthBase, TokenAuth):
         if self.client and not self.client.ensure_active_token(self.token):
             raise InvalidTokenError()
 
-    def __call__(self, req):
+    def __call__(self, r):
         self.ensure_active_token()
         try:
-            req.url, req.headers, req.body = self.prepare(
-                req.url, req.headers, req.body
-            )
+            r.url, r.headers, r.body = self.prepare(r.url, r.headers, r.body)
         except KeyError as error:
             description = f"Unsupported token_type: {str(error)}"
             raise UnsupportedTokenTypeError(description=description) from error
-        return req
+        return r
 
 
 class OAuth2ClientAuth(AuthBase, ClientAuth):
     """Attaches OAuth Client Authentication to the given Request object."""
 
-    def __call__(self, req):
-        req.url, req.headers, req.body = self.prepare(
-            req.method, req.url, req.headers, req.body
-        )
-        return req
+    def __call__(self, r):
+        r.url, r.headers, r.body = self.prepare(r.method, r.url, r.headers, r.body)
+        return r
 
 
 class OAuth2Session(OAuth2Client, Session):

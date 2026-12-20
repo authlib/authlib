@@ -22,17 +22,17 @@ class RevocationEndpoint(_RevocationEndpoint):
             )
     """
 
-    def query_token(self, token, token_type_hint):
+    def query_token(self, token_string, token_type_hint):
         """Query requested token from database."""
         token_model = self.server.token_model
         if token_type_hint == "access_token":
-            rv = _query_access_token(token_model, token)
+            rv = _query_access_token(token_model, token_string)
         elif token_type_hint == "refresh_token":
-            rv = _query_refresh_token(token_model, token)
+            rv = _query_refresh_token(token_model, token_string)
         else:
-            rv = _query_access_token(token_model, token)
+            rv = _query_access_token(token_model, token_string)
             if not rv:
-                rv = _query_refresh_token(token_model, token)
+                rv = _query_refresh_token(token_model, token_string)
 
         return rv
 

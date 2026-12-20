@@ -14,14 +14,14 @@ from .utils import update_session_configure
 class OAuth1Auth(AuthBase, ClientAuth):
     """Signs the request using OAuth 1 (RFC5849)."""
 
-    def __call__(self, req):
-        url, headers, body = self.prepare(req.method, req.url, req.headers, req.body)
+    def __call__(self, r):
+        url, headers, body = self.prepare(r.method, r.url, r.headers, r.body)
 
-        req.url = to_native(url)
-        req.prepare_headers(headers)
+        r.url = to_native(url)
+        r.prepare_headers(headers)
         if body:
-            req.body = body
-        return req
+            r.body = body
+        return r
 
 
 class OAuth1Session(OAuth1Client, Session):

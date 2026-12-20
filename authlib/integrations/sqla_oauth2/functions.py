@@ -72,8 +72,8 @@ def create_revocation_endpoint(session, token_model):
     query_token = create_query_token_func(session, token_model)
 
     class _RevocationEndpoint(RevocationEndpoint):
-        def query_token(self, token, token_type_hint):
-            return query_token(token, token_type_hint)
+        def query_token(self, token_string, token_type_hint):
+            return query_token(token_string, token_type_hint)
 
         def revoke_token(self, token, request):
             now = int(time.time())

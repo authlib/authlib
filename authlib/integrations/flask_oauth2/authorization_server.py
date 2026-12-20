@@ -106,13 +106,13 @@ class AuthorizationServer(_AuthorizationServer):
             request = flask_req
         return FlaskJsonRequest(request)
 
-    def handle_response(self, status_code, payload, headers):
-        if isinstance(payload, dict):
-            payload = json.dumps(payload)
+    def handle_response(self, status, body, headers):
+        if isinstance(body, dict):
+            body = json.dumps(body)
 
-        response = Response(payload, status=status_code, headers=headers)
+        response = Response(body, status=status, headers=headers)
         # Per RFC 9110 §15.3.5, a 204 response has no content.
-        if status_code == 204:
+        if status == 204:
             response.headers.pop("Content-Type", None)
 
         return response
