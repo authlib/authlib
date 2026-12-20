@@ -1,6 +1,10 @@
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from authlib.oauth1 import ClientAuth
+from authlib.oauth1.rfc5849.rsa import sign_sha1
+from authlib.oauth1.rfc5849.rsa import verify_sha1
 from authlib.oauth1.rfc5849.signature import normalize_base_string_uri
 
 
@@ -59,3 +63,22 @@ def test_client_cannot_sign_malformed_request():
     headers = {"Authorization": "Basic Y2xpZW50OnNlY3JldA=="}
     with pytest.raises(ValueError, match="Malformed authorization header"):
         client.prepare("GET", "https://provider.test/", headers, b"")
+
+
+def test_rsa_sha1_rejects_a_key_that_is_not_rsa():
+    """RSA-SHA1 raises ValueError with an EC key."""
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    private_pem = private_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    public_pem = private_key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+
+    with pytest.raises(ValueError, match="RSA private key"):
+        sign_sha1(b"msg", private_pem)
+
+    with pytest.raises(ValueError, match="RSA public key"):
+        verify_sha1(b"sig", b"msg", public_pem)
