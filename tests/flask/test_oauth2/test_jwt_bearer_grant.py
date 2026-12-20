@@ -531,6 +531,26 @@ def test_client_keys_from_client_model(test_client, client, db):
     assert "access_token" in resp
 
 
+def test_unknown_issuer_with_custom_claims_processing(test_client, server):
+    """An unknown issuer yields an 'invalid_grant' error, even when
+    'process_assertion_claims' is overridden and does not resolve the
+    client."""
+
+    class CustomJWTBearerGrant(JWTBearerGrant):
+        def process_assertion_claims(self, assertion):
+            return {"iss": "unknown-client", "sub": None}
+
+    server._token_grants.clear()
+    server.register_grant(CustomJWTBearerGrant)
+    rv = test_client.post(
+        "/oauth/token",
+        data={"grant_type": JWTBearerGrant.GRANT_TYPE, "assertion": "assertion"},
+    )
+    resp = json.loads(rv.data)
+    assert resp["error"] == "invalid_grant"
+    assert resp["error_description"] == "The client does not exist on this server."
+
+
 def test_hmac_assertion_without_secret(test_client, server, client, db):
     """Without resolve_client_secret, HS256 assertions are rejected, even
     when the client has a secret."""

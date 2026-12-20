@@ -172,6 +172,11 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
 
         claims = self.process_assertion_claims(assertion)
         client = self.resolve_issuer_client(claims["iss"])
+        if not client:
+            raise InvalidGrantError(
+                description="The client does not exist on this server."
+            )
+
         log.debug("Validate token request of %s", client)
 
         if not client.check_grant_type(self.GRANT_TYPE):
