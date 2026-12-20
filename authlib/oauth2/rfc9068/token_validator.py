@@ -9,14 +9,14 @@ from joserfc.errors import JoseError
 
 from authlib._joserfc_helpers import import_any_key
 from authlib.oauth2.claims import ClaimsOption
+from authlib.oauth2.rfc6749.resource_protector import TokenValidator
 from authlib.oauth2.rfc6750.errors import InsufficientScopeError
 from authlib.oauth2.rfc6750.errors import InvalidTokenError
-from authlib.oauth2.rfc6750.validator import BearerTokenValidator
 
 from .claims import JWTAccessTokenClaims
 
 
-class JWTBearerTokenValidator(BearerTokenValidator):
+class JWTBearerTokenValidator(TokenValidator):
     """JWTBearerTokenValidator can protect your resource server endpoints.
 
     :param issuer: The issuer from which tokens will be accepted.
