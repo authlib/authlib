@@ -103,6 +103,8 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
         if self.check_permission(token, client, request):
             return token
 
+        return None
+
     def create_introspection_payload(self, token: JWTAccessTokenClaims):
         if not token:
             return {"active": False}

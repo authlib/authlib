@@ -81,10 +81,14 @@ class JWTBearerTokenValidator(TokenValidator):
         """"""
         # empty docstring avoids to display the irrelevant parent docstring
 
+        aud_option: ClaimsOption = {"essential": True}
+        if self.resource_server is not None:
+            aud_option["value"] = self.resource_server
+
         claims_options: dict[str, ClaimsOption] = {
             "iss": {"essential": True, "validate": self.validate_iss},
             "exp": {"essential": True},
-            "aud": {"essential": True, "value": self.resource_server},
+            "aud": aud_option,
             "sub": {"essential": True},
             "client_id": {"essential": True},
             "iat": {"essential": True},

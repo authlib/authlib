@@ -68,6 +68,8 @@ class ClientConfigurationEndpoint:
         elif request.method == "PUT":
             return self.create_update_client_response(client, request)
 
+        return None
+
     def create_endpoint_request(self, request):
         return self.server.create_json_request(request)
 
@@ -134,9 +136,10 @@ class ClientConfigurationEndpoint:
         client_metadata = {}
         server_metadata = self.get_server_metadata()
         for claims_class in self.claims_classes:
+            get_claims_options = getattr(claims_class, "get_claims_options", None)
             options = (
-                claims_class.get_claims_options(server_metadata)
-                if hasattr(claims_class, "get_claims_options") and server_metadata
+                get_claims_options(server_metadata)
+                if get_claims_options and server_metadata
                 else {}
             )
             claims = claims_class(json_data, {}, options, server_metadata)

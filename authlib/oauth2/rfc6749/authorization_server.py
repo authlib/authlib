@@ -205,7 +205,7 @@ class AuthorizationServer(Hookable):
         """Authenticate client via HTTP request information with the given
         methods, such as ``client_secret_basic``, ``client_secret_post``.
         """
-        if self._client_auth is None and self.query_client:
+        if self._client_auth is None:
             self._client_auth = ClientAuthentication(self.query_client)
         return self._client_auth(request, methods, endpoint)
 
@@ -233,7 +233,7 @@ class AuthorizationServer(Hookable):
                 "custom", authenticate_client_via_custom
             )
         """
-        if self._client_auth is None and self.query_client:
+        if self._client_auth is None:
             self._client_auth = ClientAuthentication(self.query_client)
 
         bind_server(func, self)

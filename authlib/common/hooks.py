@@ -132,8 +132,7 @@ def _hook_method(func, name):
 
         self.execute_hook(before_name, *args, **kwargs)
 
-        def effective_call(*a, **kw):
-            return func(self, *a, **kw)
+        effective_call = functools.partial(func, self)
 
         def chain(hook, prev):
             def call(*a, **kw):
@@ -141,7 +140,7 @@ def _hook_method(func, name):
 
             return call
 
-        for hook in list(self._hooks.get(replace_name, ())):
+        for hook in list(hooks.get(replace_name, ())):
             effective_call = chain(hook, effective_call)
 
         result = effective_call(*args, **kwargs)

@@ -131,3 +131,8 @@ class JsonRequest:
         self.method = method
         self.uri = uri
         self.headers = headers or {}
+        #: The client of the request, once the endpoint has authenticated it.
+        self.client = None
+        #: The token that authenticated the request, such as an initial or
+        #: registration access token.
+        self.credential = None

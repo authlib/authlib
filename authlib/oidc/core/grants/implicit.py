@@ -246,7 +246,8 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
         return claims
 
     def process_implicit_token(self, token, code=None):
-        alg = self.get_client_algorithm(self.request.client)
+        client = self.request.client
+        alg = self.get_client_algorithm(client)
         if alg == "none":
             # According to oidc-registration §2 the 'none' alg is not valid in
             # implicit flows:
@@ -276,7 +277,7 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
 
         user_info = generate_client_user_info(
             self,
-            self.request.client,
+            client,
             self.request.user,
             token["scope"],
             get_requested_claims(
@@ -284,8 +285,8 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
             ),
         )
         claims = {**user_info, **claims}
-        private_key = self._get_id_token_signing_key(self.request.client, alg)
-        header = add_key_id(self.get_encode_header(self.request.client), private_key)
+        private_key = self._get_id_token_signing_key(client, alg)
+        header = add_key_id(self.get_encode_header(client), private_key)
         id_token = jwt.encode(header, claims, private_key, [alg])
         token["id_token"] = id_token
         return token

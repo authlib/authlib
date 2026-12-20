@@ -74,6 +74,7 @@ def authenticate_client_secret_basic(query_client, request):
             log.debug('Authenticate %r via "client_secret_basic" success', client_id)
             return client
     log.debug('Authenticate %r via "client_secret_basic" failed', client_id)
+    return None
 
 
 def authenticate_client_secret_post(query_client, request):
@@ -89,6 +90,7 @@ def authenticate_client_secret_post(query_client, request):
             log.debug('Authenticate %r via "client_secret_post" success', client_id)
             return client
     log.debug('Authenticate %r via "client_secret_post" failed', client_id)
+    return None
 
 
 def authenticate_none(query_client, request):
@@ -101,6 +103,7 @@ def authenticate_none(query_client, request):
         log.debug('Authenticate %r via "none" success', client_id)
         return client
     log.debug('Authenticate %r via "none" failed', client_id)
+    return None
 
 
 def _validate_client(query_client, client_id, status_code=400):

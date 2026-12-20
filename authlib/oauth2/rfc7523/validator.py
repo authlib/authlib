@@ -87,7 +87,7 @@ class JWTBearerTokenValidator(BearerTokenValidator):
             return None
 
         claims_requests = jwt.JWTClaimsRegistry(
-            leeway=self.leeway, **self.claims_options
+            now=None, leeway=self.leeway, **self.claims_options
         )
         try:
             claims_requests.validate(token.claims)

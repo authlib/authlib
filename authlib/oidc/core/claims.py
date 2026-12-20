@@ -316,10 +316,10 @@ class UserInfo(dict):
         """Return a new UserInfo object containing only the claims matching
         the scope, and the claims that a member of the ``claims`` parameter
         requests (OIDC Core §5.5)."""
-        scope = scope_to_list(scope)
+        scopes = scope_to_list(scope)
         filtered_claims = [
             claim
-            for scope_part in scope
+            for scope_part in scopes
             for claim in self.SCOPES_CLAIMS_MAPPING.get(scope_part, [])
         ]
         filtered_claims.extend(claims or {})

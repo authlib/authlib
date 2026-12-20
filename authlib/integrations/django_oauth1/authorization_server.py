@@ -70,7 +70,8 @@ class BaseServer(_AuthorizationServer):
         return OAuth1Request(request.method, url, body, request.headers)
 
     def handle_response(self, status_code, payload, headers):
-        resp = HttpResponse(url_encode(payload), status=status_code)
+        body = payload if isinstance(payload, str) else url_encode(payload)
+        resp = HttpResponse(body, status=status_code)
         for k, v in headers:
             resp[k] = v
         return resp

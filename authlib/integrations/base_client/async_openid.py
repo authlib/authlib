@@ -148,14 +148,12 @@ class AsyncOpenIDMixin:
     ):
         """Decode and validate an ID token, and return its claims."""
         metadata = await self.load_server_metadata()
-        claims_options = _get_claims_options(claims_options, metadata)
+        options = _get_claims_options(claims_options, metadata)
         alg_values = _get_id_token_algorithms(metadata)
 
         try:
-            token = await self._decode_jwt(id_token, metadata, alg_values)
-            claims = claims_cls(
-                token.claims, token.header, claims_options, claims_params
-            )
+            decoded = await self._decode_jwt(id_token, metadata, alg_values)
+            claims = claims_cls(decoded.claims, decoded.header, options, claims_params)
             claims.validate(leeway=leeway)
         except JoseError as error:
             raise InvalidIDTokenError(error.error or None, error.description) from error

@@ -231,7 +231,7 @@ class MissingAuthorizationError(ForbiddenError):
 
     def get_headers(self):
         headers = OAuth2Error.get_headers(self)
-        challenge = self.auth_type
+        challenge = self.auth_type or "Bearer"
         if challenge.lower() == "bearer":
             challenge = "Bearer"
         if self.realm:

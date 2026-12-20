@@ -80,11 +80,9 @@ def url_decode(query):
 
 def add_params_to_qs(query, params):
     """Extend a query with a list of two-tuples."""
-    if isinstance(params, dict):
-        params = params.items()
-
+    items = params.items() if isinstance(params, dict) else params
     qs = urlparse.parse_qsl(query, keep_blank_values=True)
-    qs.extend(params)
+    qs.extend(items)
     return url_encode(qs)
 
 

@@ -344,7 +344,7 @@ class IDJAGGrant(BaseGrant, TokenEndpointMixin):
             )
         options["aud"] = {"essential": True, "values": audiences}
 
-        claims_requests = jwt.JWTClaimsRegistry(leeway=self.LEEWAY, **options)
+        claims_requests = jwt.JWTClaimsRegistry(now=None, leeway=self.LEEWAY, **options)
         try:
             claims_requests.validate(claims)
         except JoseError as e:

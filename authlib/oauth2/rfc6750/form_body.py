@@ -50,7 +50,7 @@ class FormEncodedBodyToken:
         """Return the access token sent in the request body, or None."""
         # Per RFC 6750 §2.2, the "Content-Type" header field is set to
         # "application/x-www-form-urlencoded".
-        content_type = request.headers.get("Content-Type", "")
+        content_type = request.headers.get("Content-Type") or ""
         if content_type.split(";")[0].strip().lower() != (
             "application/x-www-form-urlencoded"
         ):

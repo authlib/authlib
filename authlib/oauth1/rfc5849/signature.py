@@ -232,7 +232,7 @@ def normalize_parameters(params):
 
 def generate_signature_base_string(request):
     """Generate signature base string from request."""
-    host = request.headers.get("Host", None)
+    host = request.headers.get("Host")
     return construct_base_string(request.method, request.uri, request.params, host)
 
 
@@ -290,7 +290,6 @@ def rsa_sha1_signature(base_string, rsa_private_key):
     """
     from .rsa import sign_sha1
 
-    base_string = to_bytes(base_string)
     s = sign_sha1(to_bytes(base_string), rsa_private_key)
     sig = binascii.b2a_base64(s)[:-1]
     return to_unicode(sig)

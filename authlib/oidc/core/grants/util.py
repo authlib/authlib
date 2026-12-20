@@ -62,8 +62,7 @@ def has_multiple_response_types(server):
 
 
 def is_openid_scope(scope):
-    scopes = scope_to_list(scope)
-    return scopes and "openid" in scopes
+    return "openid" in (scope_to_list(scope) or [])
 
 
 def get_prompt_values(request):
@@ -304,7 +303,7 @@ def validate_nonce(request, exists_nonce, required=False):
     if not nonce:
         if required:
             raise InvalidRequestError("Missing 'nonce' in request.")
-        return True
+        return
 
     if exists_nonce(nonce, request):
         raise InvalidRequestError("Replay attack")

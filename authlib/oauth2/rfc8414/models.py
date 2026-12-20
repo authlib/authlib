@@ -376,7 +376,7 @@ class AuthorizationServerMetadata(dict):
         if metadata_classes:
             for cls in metadata_classes:
                 instance = cls(self)
-                for key in cls.REGISTRY_KEYS:
+                for key in instance.REGISTRY_KEYS:
                     object.__getattribute__(instance, f"validate_{key}")()
 
     def __getattr__(self, key):

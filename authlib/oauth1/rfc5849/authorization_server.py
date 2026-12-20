@@ -51,7 +51,7 @@ class AuthorizationServer(BaseServer):
 
         # REQUIRED parameter
         oauth_callback = request.redirect_uri
-        if not request.redirect_uri:
+        if not oauth_callback:
             raise MissingRequiredParameterError("oauth_callback")
 
         # An absolute URI or

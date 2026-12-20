@@ -29,7 +29,7 @@ class StarletteAppMixin:
         :return: A HTTP redirect response.
         """
         # Handle Starlette >= 0.26.0 where redirect_uri may now be a URL and not a string
-        if redirect_uri and isinstance(redirect_uri, URL):
+        if isinstance(redirect_uri, URL):
             redirect_uri = str(redirect_uri)
         rv = await self.create_authorization_url(redirect_uri, **kwargs)
         await self.save_authorize_data(request, redirect_uri=redirect_uri, **rv)
@@ -71,7 +71,7 @@ class StarletteOAuth2App(
         :param kwargs: Extra parameters (state, client_id, logout_hint, ui_locales).
         :return: A HTTP redirect response.
         """
-        if post_logout_redirect_uri and isinstance(post_logout_redirect_uri, URL):
+        if isinstance(post_logout_redirect_uri, URL):
             post_logout_redirect_uri = str(post_logout_redirect_uri)
         result = await self.create_logout_url(
             post_logout_redirect_uri=post_logout_redirect_uri,

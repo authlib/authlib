@@ -167,4 +167,5 @@ class AuthorizationServer(_AuthorizationServer):
         return OAuth1Request(request.method, request.url, body, request.headers)
 
     def handle_response(self, status_code, payload, headers):
-        return Response(url_encode(payload), status=status_code, headers=headers)
+        body = payload if isinstance(payload, str) else url_encode(payload)
+        return Response(body, status=status_code, headers=headers)

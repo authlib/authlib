@@ -138,13 +138,14 @@ class ResourceOwnerPasswordCredentialsGrant(BaseGrant, TokenEndpointMixin):
         :returns: an :class:`~authlib.oauth2.rfc6749.OAuth2Response`
         """
         user = self.request.user
+        client = self.client
         scope = self.request.scope
         token = self.generate_token(
             user=user,
             scope=scope,
-            include_refresh_token=self.client.check_grant_type("refresh_token"),
+            include_refresh_token=client.check_grant_type("refresh_token"),
         )
-        log.debug("Issue token %r to %r", token, self.client)
+        log.debug("Issue token %r to %r", token, client)
         self.save_token(token)
         return JsonResponse(token, headers=self.TOKEN_RESPONSE_HEADER)
 

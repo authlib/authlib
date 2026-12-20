@@ -64,7 +64,7 @@ class BaseClaims(dict):
     def _run_validate_hooks(self):
         for key in self._validate_hooks:
             validate = self._validate_hooks[key]
-            if validate and key in self and not validate(self, self[key]):
+            if key in self and not validate(self, self[key]):
                 raise InvalidClaimError(key)
 
     def _validate_claim_types(self):
@@ -97,9 +97,6 @@ class JWTClaims(BaseClaims):
 
     def validate(self, now=None, leeway=0):
         self._validate_claim_types()
-        if self.options:
-            validator = self.registry_cls(now, leeway, **self.options)
-        else:
-            validator = self.registry_cls(now, leeway)
+        validator = self.registry_cls(now, leeway, **self.options)
         validator.validate(self)
         self._run_validate_hooks()

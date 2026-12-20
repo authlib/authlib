@@ -161,14 +161,13 @@ class JWTAuthenticationRequest(ClientKeysMixin):
         if not isinstance(payload, _RequestObjectPayload):
             return
 
+        client = grant.request.client
         try:
             _validate_parameter_types(
                 payload.data, grant.authorization_parameters, payload.state
             )
         except OAuth2Error as error:
-            error.redirect_uri = _get_error_redirect_uri(
-                grant.request, grant.request.client
-            )
+            error.redirect_uri = _get_error_redirect_uri(grant.request, client)
             error.redirect_fragment = grant.ERROR_RESPONSE_FRAGMENT
             raise
 
@@ -257,7 +256,10 @@ class JWTAuthenticationRequest(ClientKeysMixin):
                     "asymmetric algorithm."
                 )
 
-            return key(obj) if callable(key) else key
+            if callable(key):
+                return key(obj)
+
+            return key
 
         algorithms = self.get_request_object_signing_algorithms(client)
         metadata = self.get_server_metadata() or {}

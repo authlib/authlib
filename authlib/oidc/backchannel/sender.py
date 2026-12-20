@@ -268,7 +268,7 @@ class BackchannelLogoutSender(
         # RS256. Additionally, an alg with the value none MUST NOT be used for
         # Logout Tokens."
         alg = super().get_client_algorithm(client)
-        if alg == "none":
+        if alg is None or alg == "none":
             return self.DEFAULT_ALGORITHM
 
         return alg

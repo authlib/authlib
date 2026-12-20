@@ -84,10 +84,11 @@ class CodeChallenge:
             self.validate_code_challenge,
             after=grant.validate_authorization_request_payload,
         )
-        if hasattr(grant, "validate_token_request"):
+        validate_token_request = getattr(grant, "validate_token_request", None)
+        if validate_token_request is not None:
             grant.register_hook(
                 self.validate_code_verifier,
-                after=grant.validate_token_request,
+                after=validate_token_request,
             )
 
     def validate_code_challenge(self, grant, redirect_uri):
@@ -137,7 +138,7 @@ class CodeChallenge:
         # RFC 9700 Section 4.8: the authorization server MUST ensure that if
         # there was no code_challenge in the authorization request, a request
         # to the token endpoint containing a code_verifier is rejected.
-        if not challenge and verifier:
+        if not challenge:
             raise InvalidRequestError(
                 "The authorization request had no 'code_challenge', "
                 "but a 'code_verifier' was provided."

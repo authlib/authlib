@@ -91,8 +91,9 @@ class JWTBearerClientAssertion(ClientKeysMixin):
             key = self._get_verification_key(client)
             request.client = client
             self.process_assertion_claims(assertion, key)
-            return self.authenticate_client(request.client)
+            return self.authenticate_client(client)
         log.debug("Authenticate via %r failed", self.CLIENT_AUTH_METHOD)
+        return None
 
     def verify_claims(self, claims: jwt.Claims):
         audiences = self.get_audiences()
@@ -108,7 +109,7 @@ class JWTBearerClientAssertion(ClientKeysMixin):
             "aud": {"essential": True, "values": audiences},
             "exp": {"essential": True},
         }
-        claims_requests = jwt.JWTClaimsRegistry(leeway=self.leeway, **options)
+        claims_requests = jwt.JWTClaimsRegistry(now=None, leeway=self.leeway, **options)
 
         try:
             claims_requests.validate(claims)

@@ -365,7 +365,7 @@ class ClientMetadataClaims(BaseClaims):
             options["scope"] = {"validate": _validate_scope}
 
         if response_types_supported is not None:
-            response_types_supported = [
+            supported_response_types = [
                 set(items.split()) for items in response_types_supported
             ]
 
@@ -382,7 +382,7 @@ class ClientMetadataClaims(BaseClaims):
                     response_types = []
 
                 return all(
-                    response_type in response_types_supported
+                    response_type in supported_response_types
                     for response_type in response_types
                 )
 

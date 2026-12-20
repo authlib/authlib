@@ -67,8 +67,8 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
         if not original_scope:
             raise InvalidScopeError()
 
-        original_scope = set(scope_to_list(original_scope))
-        if not original_scope.issuperset(set(scope_to_list(scope))):
+        original_scopes = set(scope_to_list(original_scope))
+        if not original_scopes.issuperset(set(scope_to_list(scope))):
             raise InvalidScopeError()
 
     def validate_token_request(self):

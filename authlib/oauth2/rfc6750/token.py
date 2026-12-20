@@ -67,10 +67,10 @@ class BearerTokenGenerator:
             expires_in = self.GRANT_TYPES_EXPIRES_IN.get(
                 grant_type, self.DEFAULT_EXPIRES_IN
             )
-        elif callable(self.expires_generator):
-            expires_in = self.expires_generator(client, grant_type)
         elif isinstance(self.expires_generator, int):
             expires_in = self.expires_generator
+        elif callable(self.expires_generator):
+            expires_in = self.expires_generator(client, grant_type)
         else:
             expires_in = self.DEFAULT_EXPIRES_IN
         return expires_in

@@ -26,14 +26,14 @@ class TokenValidator:
         if not required_scopes:
             return False
 
-        token_scopes = scope_to_list(token_scopes)
-        if not token_scopes:
+        scopes = scope_to_list(token_scopes)
+        if not scopes:
             return True
 
-        token_scopes = set(token_scopes)
+        granted_scopes = set(scopes)
         for scope in required_scopes:
             resource_scopes = set(scope_to_list(scope))
-            if token_scopes.issuperset(resource_scopes):
+            if granted_scopes.issuperset(resource_scopes):
                 return False
 
         return True

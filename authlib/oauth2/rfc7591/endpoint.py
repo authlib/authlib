@@ -88,9 +88,10 @@ class ClientRegistrationEndpoint:
         client_metadata = {}
         server_metadata = self.get_server_metadata()
         for claims_class in self.claims_classes:
+            get_claims_options = getattr(claims_class, "get_claims_options", None)
             options = (
-                claims_class.get_claims_options(server_metadata)
-                if hasattr(claims_class, "get_claims_options") and server_metadata
+                get_claims_options(server_metadata)
+                if get_claims_options and server_metadata
                 else {}
             )
             claims = claims_class(json_data, {}, options, server_metadata)
@@ -274,12 +275,13 @@ def _get_json_object(request):
 
 def _needs_client_secret(claims_classes, client_metadata):
     """Ask the claims classes whether a client needs a ``client_secret``."""
-    answers = [
-        claims_class.needs_client_secret(client_metadata)
-        for claims_class in claims_classes
-        if hasattr(claims_class, "needs_client_secret")
-    ]
-    answers = [answer for answer in answers if answer is not None]
+    answers = []
+    for claims_class in claims_classes:
+        needs_client_secret = getattr(claims_class, "needs_client_secret", None)
+        answer = needs_client_secret(client_metadata) if needs_client_secret else None
+        if answer is not None:
+            answers.append(answer)
+
     if not answers:
         return True
 

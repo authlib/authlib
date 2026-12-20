@@ -120,18 +120,16 @@ def _get_claims_options(claims_options, metadata):
     """Add the issuer check to the claims options, unless they check the
     issuer themselves.
     """
-    claims_options = {
-        key: dict(option) for key, option in (claims_options or {}).items()
-    }
+    options = {key: dict(option) for key, option in (claims_options or {}).items()}
     issuer = metadata.get("issuer")
     if not issuer:
-        return claims_options
+        return options
 
-    iss = claims_options.setdefault("iss", {})
+    iss = options.setdefault("iss", {})
     if not {"value", "values", "validate"} & iss.keys():
         iss["values"] = [issuer]
 
-    return claims_options
+    return options
 
 
 def _may_refresh_jwk_set(client):
@@ -290,14 +288,12 @@ class OpenIDMixin:
     ):
         """Decode and validate an ID token, and return its claims."""
         metadata = self.load_server_metadata()
-        claims_options = _get_claims_options(claims_options, metadata)
+        options = _get_claims_options(claims_options, metadata)
         alg_values = _get_id_token_algorithms(metadata)
 
         try:
-            token = self._decode_jwt(id_token, metadata, alg_values)
-            claims = claims_cls(
-                token.claims, token.header, claims_options, claims_params
-            )
+            decoded = self._decode_jwt(id_token, metadata, alg_values)
+            claims = claims_cls(decoded.claims, decoded.header, options, claims_params)
             claims.validate(leeway=leeway)
         except JoseError as error:
             raise InvalidIDTokenError(error.error or None, error.description) from error

@@ -12,7 +12,7 @@ def get_form(request: HttpRequest) -> QueryDict:
     :raises django.http.RawPostDataException: if the body was already read as
         a stream.
     """
-    if request.content_type.lower() != _URLENCODED:
+    if (request.content_type or "").lower() != _URLENCODED:
         return request.POST
 
     return QueryDict(request.body, encoding="utf-8")

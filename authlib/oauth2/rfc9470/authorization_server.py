@@ -83,7 +83,7 @@ def is_login_required(request, session, max_age=None, fresh_login=False):
     if not request.user:
         return True
 
-    if fresh_login:
+    if fresh_login or max_age is None:
         return not session.is_interaction_done(request, "login")
 
     auth_time = session.get_interaction_time(request, "login")
