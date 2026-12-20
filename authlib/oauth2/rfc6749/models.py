@@ -89,6 +89,45 @@ class ClientMixin:
         """
         raise NotImplementedError()
 
+    def get_jwks(self):
+        """Return the public keys of the client, from its ``jwks`` or
+        ``jwks_uri`` metadata (:rfc:`7591#section-2`). They verify the JWTs
+        that the client signs with an asymmetric algorithm, like client
+        assertions and Request Objects::
+
+            def get_jwks(self):
+                if jwks := self.client_metadata.get("jwks"):
+                    return KeySet.import_key_set(jwks)
+
+                return None
+
+        To read ``jwks_uri``, fetch it with a timeout, without following
+        redirects, and preferably from a cache. Request Objects are verified
+        at the authorization endpoint, before the client and the user are
+        authenticated.
+
+        By default, the client has no key.
+
+        :return: a joserfc ``Key`` or ``KeySet``, or ``None``
+        """
+        return None
+
+    def get_client_secret(self):
+        """Return the secret of the client, in plain text. Per OpenID Connect
+        Core §10.1, it is the key of the JWTs signed with ``HS256``,
+        ``HS384`` or ``HS512``, by the client or by the server::
+
+            def get_client_secret(self):
+                return self.client_secret
+
+        Return ``None`` when the secret is stored as a hash, or when it has
+        expired. By default, the client has no secret, and these JWTs are
+        rejected.
+
+        :return: the secret, or ``None``
+        """
+        return None
+
     def check_endpoint_auth_method(self, method, endpoint):
         """Check if client support the given method for the given endpoint.
         There is a ``token_endpoint_auth_method`` defined via :rfc:`7591`.
@@ -231,6 +270,25 @@ class TokenMixin:
 
             def is_revoked(self):
                 return self.revoked
+
+        :return: boolean
+        """
+        raise NotImplementedError()
+
+    def is_refresh_token_active(self):
+        """A method to define if the refresh token of this token is active:
+        not expired and not revoked. It does not depend on the access token.
+        For instance, there are columns ``refresh_token_expires_at`` and
+        ``refresh_token_revoked`` in the table::
+
+            def is_refresh_token_active(self):
+                if self.refresh_token_revoked:
+                    return False
+                return self.refresh_token_expires_at > now
+
+        The introspection endpoint calls it for refresh tokens. Use it in
+        :meth:`~authlib.oauth2.rfc6749.grants.RefreshTokenGrant.authenticate_refresh_token`
+        too, so that both endpoints agree.
 
         :return: boolean
         """

@@ -3,6 +3,7 @@ import time
 import pytest
 from flask import json
 
+from authlib.oauth2.rfc6749 import InvalidGrantError
 from authlib.oauth2.rfc8628 import (
     DeviceAuthorizationEndpoint as _DeviceAuthorizationEndpoint,
 )
@@ -10,6 +11,7 @@ from authlib.oauth2.rfc8628 import DeviceCodeGrant as _DeviceCodeGrant
 from authlib.oauth2.rfc8628 import DeviceCredentialDict
 
 from .models import Client
+from .models import Token
 from .models import User
 from .models import db
 from .oauth2_server import create_basic_header
@@ -238,6 +240,48 @@ def test_get_access_token(test_client):
     )
     resp = json.loads(rv.data)
     assert "access_token" in resp
+
+
+def request_token(test_client, device_code="grant-code"):
+    return test_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": DeviceCodeGrant.GRANT_TYPE,
+            "device_code": device_code,
+            "client_id": "client-id",
+        },
+    )
+
+
+def test_device_code_reusable_by_default(test_client):
+    """By default, an approved device code gets new tokens on each request."""
+    first = request_token(test_client).json
+    second = request_token(test_client).json
+    assert first["access_token"] != second["access_token"]
+
+
+def test_delete_device_credential(test_client, monkeypatch):
+    """A deleted device code is denied with invalid_grant, and no token is saved."""
+    deleted = set()
+
+    def delete_device_credential(self, credential):
+        if credential["device_code"] in deleted:
+            raise InvalidGrantError()
+
+        deleted.add(credential["device_code"])
+
+    monkeypatch.setattr(
+        DeviceCodeGrant, "delete_device_credential", delete_device_credential
+    )
+
+    rv = request_token(test_client)
+    assert "access_token" in rv.json
+    assert db.session.query(Token).count() == 1
+
+    rv = request_token(test_client)
+    assert rv.status_code == 400
+    assert rv.json["error"] == "invalid_grant"
+    assert db.session.query(Token).count() == 1
 
 
 def test_missing_client_id(test_client):

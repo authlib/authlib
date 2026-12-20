@@ -270,9 +270,15 @@ class ClientMetadataClaims(BaseClaims):
 
         # Per OpenID Connect Core §8.1, if there are multiple hostnames in the
         # registered redirect_uris, the Client MUST register a
-        # sector_identifier_uri.
+        # sector_identifier_uri. A private-use URI scheme without a host is
+        # based on a domain name, per RFC 8252 §7.1, so it counts as a host.
         redirect_uris = self.get("redirect_uris") or []
-        if len({urlparse(uri).hostname for uri in redirect_uris}) > 1:
+        hosts = set()
+        for uri in redirect_uris:
+            parsed = urlparse(uri)
+            hosts.add(parsed.hostname or parsed.scheme)
+
+        if len(hosts) > 1:
             raise InvalidClaimError("sector_identifier_uri")
 
     def validate_id_token_signed_response_alg(self):

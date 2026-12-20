@@ -102,8 +102,13 @@ grant with the ``"login"`` interaction only. After the login,
 ``get_consent_grant`` raises the error, and you redirect the user with
 ``handle_error_response``. If ``create_authorization_response`` gets the grant
 of the anonymous user, it returns the error without redirection, and never
-issues a code. ``unsupported_response_type`` is returned without redirection
-to an anonymous user, because there is no grant.
+issues a code.
+
+It is the same for the errors raised before a grant is found, such as
+``unsupported_response_type`` or the errors of a request object
+(:rfc:`9101`). ``get_consent_grant`` then returns a grant that only keeps the
+error: it is not an instance of the grant classes you registered. Do not read
+the parameters of the request from it before the login.
 
 The user is anonymous when ``get_user`` returns ``None``. The anonymous users
 of Django and Flask-Login are objects, so return ``None`` for them:

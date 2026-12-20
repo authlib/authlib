@@ -78,11 +78,6 @@ one instance, and keep a reference to it:
         def get_issuer(self):
             return "https://auth.example.com"
 
-        def resolve_client_private_key(self, client):
-            # Return the key that signs the ID tokens of this client:
-            # a joserfc Key, KeySet, JWK dict or JWKS dict.
-            return load_private_jwks()
-
         def get_logout_sessions(self, sub, sid):
             # Return a (client, sid) pair for each active session of this
             # user, or for each client of this session. Each client is a
@@ -95,7 +90,7 @@ one instance, and keep a reference to it:
             resp.raise_for_status()
 
 
-    backchannel_logout = MyBackchannelLogoutSender()
+    backchannel_logout = MyBackchannelLogoutSender(authorization_server)
 
 Then call :meth:`~BackchannelLogoutSender.send_logout` from anywhere a session
 ends — an endpoint, an admin view, a background task:
@@ -118,9 +113,8 @@ ends — an endpoint, an admin view, a background task:
 Signing Keys and Algorithms
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Logout tokens are signed with the same keys as ID tokens.
-:meth:`~BackchannelLogoutSender.resolve_client_private_key` returns the key
-for each client, like in :class:`~authlib.oidc.core.grants.OpenIDCode`.
+Logout tokens are signed with the same keys as ID tokens: the keys of the
+server that you pass to the sender. See :ref:`signing_keys`.
 
 The algorithm comes from the ``id_token_signed_response_alg`` client metadata.
 It defaults to ``RS256`` when this metadata is missing or ``none``. Override
@@ -161,9 +155,6 @@ A common pattern is to trigger backchannel logout from
     from authlib.oidc.rpinitiated import EndSessionEndpoint
 
     class MyEndSessionEndpoint(EndSessionEndpoint):
-        def get_server_jwks(self):
-            return load_public_jwks()
-
         def end_session(self, end_session_request):
             user_id = session.get("user_id")
             sid = session.get("sid")

@@ -169,6 +169,26 @@ def validate_request_prompt(
     return grant
 
 
+def is_silent_request(request):
+    """Tell if an OpenID Connect request asks for no user interaction.
+
+    Per OIDC Core §3.1.2.1, with ``prompt=none``, the server MUST NOT display
+    any authentication or consent user interface pages.
+
+    The request can have an error, so the parameters can have any type.
+
+    :param request: the authorization request
+    """
+    scope = request.payload.data.get("scope")
+    prompt = request.payload.data.get("prompt")
+    return (
+        isinstance(scope, str)
+        and bool(is_openid_scope(scope))
+        and isinstance(prompt, str)
+        and prompt.split() == ["none"]
+    )
+
+
 def set_silent(grant):
     """Mark the request as silent when ``prompt`` is ``none``.
 
@@ -490,9 +510,10 @@ def set_id_token_hint_sub(
     ``id_token_hint`` parameter, or to ``None``.
 
     Per OIDC Core §3.1.2.1, the hint is an ID token that the server issued
-    before. Its signature is checked with the key and the algorithm of the ID
-    tokens of the client. When these ID tokens are not signed, the ``sub`` is
-    read without a check. Its expiration time is not checked.
+    before. Its signature is checked with the algorithm of the ID tokens of
+    the client, and with every key that the server publishes, retired keys
+    included. When these ID tokens are not signed, the ``sub`` is read without
+    a check. Its expiration time is not checked.
 
     :param request: the authorization request
     :param generator: the extension or the grant that generates the ID tokens
@@ -520,14 +541,14 @@ def _decode_id_token_hint(hint, generator, client):
     """Return the sub of an ID token of the client, or None. The signature of
     an unsigned ID token is not checked."""
     alg = generator.get_client_algorithm(client)
-    key = None
-    if alg != "none":
-        key = import_any_key(generator.resolve_client_private_key(client))
-
     try:
-        if key is None:
+        if alg == "none":
             claims = json.loads(jws.extract_compact(hint.encode()).payload)
         else:
+            key = generator._get_id_token_verification_key(client, alg)
+            if key is None:
+                return None
+
             claims = jwt.decode(hint, key, algorithms=[alg]).claims
     except (JoseError, ValueError):
         return None

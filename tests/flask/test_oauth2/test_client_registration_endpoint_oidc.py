@@ -814,6 +814,20 @@ def test_oidc_claims_alone():
             },
             True,
         ),
+        (
+            {
+                "subject_type": "pairwise",
+                "redirect_uris": ["com.a.app:/cb", "org.b.app:/cb"],
+            },
+            False,
+        ),
+        (
+            {
+                "subject_type": "pairwise",
+                "redirect_uris": ["com.a.app:/cb", "com.a.app:/other"],
+            },
+            True,
+        ),
     ],
 )
 def test_pairwise_redirect_uris_hosts(test_client, metadata, body, valid):

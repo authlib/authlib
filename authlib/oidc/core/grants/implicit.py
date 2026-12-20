@@ -2,7 +2,7 @@ import logging
 
 from joserfc import jwt
 
-from authlib._joserfc_helpers import import_any_key
+from authlib._joserfc_helpers import add_key_id
 from authlib.deprecate import deprecate
 from authlib.oauth2.form_post import FormPost
 from authlib.oauth2.rfc6749 import AccessDeniedError
@@ -20,6 +20,7 @@ from .util import get_requested_claims
 from .util import has_multiple_response_types
 from .util import is_openid_scope
 from .util import is_requested_sub_unmet
+from .util import is_silent_request
 from .util import require_redirect_uri
 from .util import resolve_authentication
 from .util import set_id_token_hint_sub
@@ -52,6 +53,15 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
                 version="1.11",
             )
             cls.RESPONSE_MODE = cls.DEFAULT_RESPONSE_MODE
+
+    @classmethod
+    def is_silent_request(cls, request):
+        """Tell if the request asks for no user interaction with
+        ``prompt=none``. Per OIDC Core §3.1.2.1.
+
+        :param request: the authorization request
+        """
+        return is_silent_request(request)
 
     def exists_nonce(self, nonce, request):
         """Check if the given nonce was already used. Developers should
@@ -274,9 +284,8 @@ class OpenIDImplicitGrant(LegacyMixin, ImplicitGrant):
             ),
         )
         claims = {**user_info, **claims}
-        key = self.resolve_client_private_key(self.request.client)
-        private_key = import_any_key(key)
-        header = self.get_encode_header(self.request.client)
+        private_key = self._get_id_token_signing_key(self.request.client, alg)
+        header = add_key_id(self.get_encode_header(self.request.client), private_key)
         id_token = jwt.encode(header, claims, private_key, [alg])
         token["id_token"] = id_token
         return token

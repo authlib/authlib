@@ -9,6 +9,7 @@ from authlib.common.urls import add_params_to_uri
 from authlib.common.urls import url_decode
 from authlib.common.urls import url_encode
 from authlib.common.urls import urlparse
+from authlib.deprecate import AuthlibDeprecationWarning
 from authlib.oauth2 import rfc7591
 from authlib.oauth2 import rfc9101
 from authlib.oauth2.multiple_response_types import MultipleResponseTypes
@@ -23,6 +24,7 @@ from authlib.oidc.prompt_create import PromptValues
 from tests.util import parse_form
 from tests.util import read_file_path
 
+from .models import AuthorizationSession
 from .models import Client
 from .models import CodeGrantMixin
 from .models import exists_nonce
@@ -39,6 +41,21 @@ ignore_alg_none_warning = pytest.mark.filterwarnings(
 @pytest.fixture
 def metadata():
     return {}
+
+
+class ErrorPageAuthorizationSession(AuthorizationSession):
+    """An authorization session that does not trust the redirect URIs."""
+
+    def can_redirect_error(self, request, error):
+        return False
+
+
+@pytest.fixture
+def error_page(app, server):
+    """Return the errors to the user agent instead of redirecting them to the
+    client, for the tests that read the errors of the request objects."""
+    server.defer_anonymous_errors = False
+    app.config["AUTHORIZATION_SESSION"] = ErrorPageAuthorizationSession
 
 
 @pytest.fixture(autouse=True)
@@ -131,7 +148,7 @@ def register_request_object_extension(
     use_default_uri_validator=False,
 ):
     class JWTAuthenticationRequest(extension_cls):
-        def resolve_client_public_key(self, client):
+        def resolve_client_jwks(self, client):
             return read_file_path("jwk_public.json")
 
         def get_request_object(self, request_uri: str):
@@ -172,10 +189,11 @@ def test_request_parameter_get(test_client, server):
 
 
 @ignore_alg_none_warning
+@pytest.mark.usefixtures("error_page")
 def test_client_without_keys(test_client, server):
     """A client without keys can send unsigned request objects only."""
     extension = register_request_object_extension(server)
-    extension.resolve_client_public_key = lambda client: None
+    extension.resolve_client_jwks = lambda client: None
     payload = {"response_type": "code", "client_id": "client-id"}
 
     request_obj = jwt.encode({"alg": "none"}, payload, None, algorithms=["none"])
@@ -233,6 +251,7 @@ def test_request_uri_parameter_get(test_client, server):
     assert rv.data == b"login"
 
 
+@pytest.mark.usefixtures("error_page")
 def test_request_and_request_uri_parameters(test_client, server):
     """Passing both requests and request_uri parameters should return an error."""
 
@@ -270,6 +289,7 @@ def test_neither_request_nor_request_uri_parameter(test_client, server):
     assert rv.data == b"login"
 
 
+@pytest.mark.usefixtures("error_page")
 def test_server_require_request_object(test_client, server, metadata):
     """When server metadata 'require_signed_request_object' is true, request objects must be used."""
     metadata["require_signed_request_object"] = True
@@ -287,6 +307,7 @@ def test_server_require_request_object(test_client, server, metadata):
 
 
 @ignore_alg_none_warning
+@pytest.mark.usefixtures("error_page")
 def test_server_require_request_object_alg_none(test_client, server, metadata):
     """When server metadata 'require_signed_request_object' is true, the JWT alg cannot be none."""
 
@@ -311,6 +332,7 @@ def test_server_require_request_object_alg_none(test_client, server, metadata):
     )
 
 
+@pytest.mark.usefixtures("error_page")
 def test_client_require_signed_request_object(test_client, client, server, db):
     """When client metadata 'require_signed_request_object' is true, request objects must be used."""
 
@@ -342,6 +364,7 @@ def test_client_require_signed_request_object(test_client, client, server, db):
 
 
 @ignore_alg_none_warning
+@pytest.mark.usefixtures("error_page")
 def test_client_require_signed_request_object_alg_none(test_client, client, server, db):
     """When client metadata 'require_signed_request_object' is true, the JWT alg cannot be none."""
 
@@ -376,6 +399,7 @@ def test_client_require_signed_request_object_alg_none(test_client, client, serv
     )
 
 
+@pytest.mark.usefixtures("error_page")
 def test_unsupported_request_parameter(test_client, server):
     """Passing the request parameter when unsupported should raise a 'request_not_supported' error."""
 
@@ -396,6 +420,7 @@ def test_unsupported_request_parameter(test_client, server):
     )
 
 
+@pytest.mark.usefixtures("error_page")
 def test_unsupported_request_uri_parameter(test_client, server):
     """Passing the request parameter when unsupported should raise a 'request_uri_not_supported' error."""
 
@@ -423,6 +448,7 @@ def test_unsupported_request_uri_parameter(test_client, server):
     )
 
 
+@pytest.mark.usefixtures("error_page")
 def test_invalid_request_uri_parameter(test_client, server):
     """Invalid request_uri (or unreachable etc.) should raise a invalid_request_uri error."""
 
@@ -443,6 +469,7 @@ def test_invalid_request_uri_parameter(test_client, server):
     )
 
 
+@pytest.mark.usefixtures("error_page")
 def test_invalid_request_object(test_client, server):
     """Invalid request object should raise a invalid_request_object error."""
 
@@ -499,6 +526,7 @@ def test_invalid_client_id(test_client, server):
     assert params["error_description"] == "The client does not exist on this server."
 
 
+@pytest.mark.usefixtures("error_page")
 def test_different_client_id(test_client, server):
     """The client_id parameter should be the same in the request payload and the request object."""
 
@@ -519,6 +547,7 @@ def test_different_client_id(test_client, server):
     )
 
 
+@pytest.mark.usefixtures("error_page")
 def test_request_param_in_request_object(test_client, server):
     """The request and request_uri parameters should not be present in the request object."""
 
@@ -786,19 +815,79 @@ def test_error_redirected_for_anonymous_user_without_deferral(test_client, serve
     assert query["state"] == "foo"
 
 
-def test_error_not_redirected_for_anonymous_user(test_client, server):
-    """With the default defer_anonymous_errors, the errors of anonymous users
-    are not redirected."""
-    register_request_object_extension(server, support_request=False)
+@pytest.mark.parametrize("error", ERROR_NAMES)
+def test_error_deferred_for_anonymous_user(test_client, server, error):
+    """Per RFC 9700 §4.11.2, with the default defer_anonymous_errors, the
+    errors raised before the grant is found ask anonymous users to log in."""
+    params, extension_kwargs = _error_request_params(error)
+    register_request_object_extension(server, **extension_kwargs)
     url = add_params_to_uri(
-        authorize_url,
-        {"client_id": "client-id", "request": "x", "state": "foo"},
+        authorize_url, {"client_id": "client-id", "state": "foo", **params}
     )
     rv = test_client.get(url)
-    assert rv.status_code == 400
-    assert "Location" not in rv.headers
-    assert rv.json["error"] == "request_not_supported"
-    assert rv.json["state"] == "foo"
+    assert rv.status_code == 200
+    assert rv.data == b"login"
+
+
+@pytest.mark.parametrize(
+    "params,extension_kwargs,error",
+    [
+        ({"response_type": "unknown"}, {}, "unsupported_response_type"),
+        (
+            {"request_uri": "https://client.test/request_object"},
+            {"support_request_uri": False},
+            "request_uri_not_supported",
+        ),
+    ],
+)
+def test_error_without_grant_redirected_with_prompt_none(
+    test_client, server, params, extension_kwargs, error
+):
+    """With prompt=none there is no login, so an error raised before the
+    grant is found is redirected at once to an anonymous user."""
+    register_request_object_extension(server, **extension_kwargs)
+    url = add_params_to_uri(
+        authorize_url,
+        {
+            "client_id": "client-id",
+            "scope": "openid",
+            "prompt": "none",
+            "state": "foo",
+            **params,
+        },
+    )
+    rv = test_client.get(url)
+    assert rv.status_code == 303
+    query = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert query["error"] == error
+    assert query["state"] == "foo"
+
+
+@pytest.mark.parametrize(
+    "query_prompt,object_prompt,silent",
+    [(None, "none", True), ("none", None, False)],
+)
+def test_prompt_none_of_request_object_for_error_without_grant(
+    test_client, server, query_prompt, object_prompt, silent
+):
+    """Per RFC 9101 §6.3, only the parameters of the request object are used.
+    Its prompt=none, and not the one of the query, makes the error of an
+    anonymous user redirected at once."""
+    register_request_object_extension(server)
+    claims = {"response_type": "unknown", "scope": "openid", "state": "foo"}
+    if object_prompt:
+        claims["prompt"] = object_prompt
+    params = {"client_id": "client-id", "request": _signed_request_object(**claims)}
+    if query_prompt:
+        params["prompt"] = query_prompt
+    rv = test_client.get(add_params_to_uri(authorize_url, params))
+    if silent:
+        assert rv.status_code == 303
+        query = dict(url_decode(urlparse.urlparse(rv.location).query))
+        assert query["error"] == "unsupported_response_type"
+        assert query["state"] == "foo"
+    else:
+        assert rv.data == b"login"
 
 
 @pytest.mark.parametrize("error", ERROR_NAMES)
@@ -894,6 +983,7 @@ def test_registration(test_client, server):
 @pytest.mark.parametrize("algorithm_source", ["metadata", "override", "only_none"])
 @pytest.mark.parametrize("parameter", ["request", "request_uri"])
 @pytest.mark.parametrize("algorithm", ["none", "RS256"])
+@pytest.mark.usefixtures("error_page")
 def test_signature_requirement_with_explicit_algorithms(
     test_client,
     server,
@@ -961,6 +1051,7 @@ def test_signature_requirement_with_explicit_algorithms(
         "",
     ],
 )
+@pytest.mark.usefixtures("error_page")
 def test_unapproved_request_uri_rejected_before_fetch(test_client, server, request_uri):
     extension = register_request_object_extension(server)
     extension.get_request_object = Mock(return_value="unexpected fetch")
@@ -979,6 +1070,7 @@ def test_unapproved_request_uri_rejected_before_fetch(test_client, server, reque
 @pytest.mark.parametrize("require_registration", [False, True])
 @pytest.mark.parametrize("registered", [False, True])
 @pytest.mark.parametrize("parameter", ["request", "request_uri"])
+@pytest.mark.usefixtures("error_page")
 def test_oidc_request_uri_validator_and_registration(
     test_client, server, client, db, require_registration, registered, parameter
 ):
@@ -1031,6 +1123,7 @@ def test_oidc_request_uri_validator_and_registration(
 @pytest.mark.parametrize(
     "extension_cls", [rfc9101.JWTAuthenticationRequest, OpenIDJWTAuthenticationRequest]
 )
+@pytest.mark.usefixtures("error_page")
 def test_request_uri_without_validation_policy(test_client, server, extension_cls):
     extension = register_request_object_extension(
         server,
@@ -1054,6 +1147,7 @@ def test_request_uri_without_validation_policy(test_client, server, extension_cl
 
 
 @pytest.mark.parametrize("parameter", ["request", "request_uri"])
+@pytest.mark.usefixtures("error_page")
 def test_invalid_request_object_signature(test_client, server, parameter):
     request_object = jwt.encode(
         {"alg": "RS256"},
@@ -1078,6 +1172,7 @@ def test_invalid_request_object_signature(test_client, server, parameter):
 
 
 @pytest.mark.parametrize("require_registration", [False, True])
+@pytest.mark.usefixtures("error_page")
 def test_oidc_request_uri_policy_rejects_registered_uri(
     test_client, server, require_registration
 ):
@@ -1130,6 +1225,7 @@ def test_jar_request_uri_does_not_require_oidc_registration(
     extension.get_client_request_uris.assert_not_called()
 
 
+@pytest.mark.usefixtures("error_page")
 def test_oidc_request_uri_without_registration_hook(test_client, server, monkeypatch):
     extension = register_request_object_extension(
         server,
@@ -1160,6 +1256,7 @@ def test_oidc_request_uri_without_registration_hook(test_client, server, monkeyp
 @pytest.mark.parametrize(
     "extension_cls", [rfc9101.JWTAuthenticationRequest, OpenIDJWTAuthenticationRequest]
 )
+@pytest.mark.usefixtures("error_page")
 def test_empty_request_uri_rejected_before_policy(test_client, server, extension_cls):
     extension = register_request_object_extension(server, extension_cls=extension_cls)
     extension.validate_request_uri = Mock(return_value=True)
@@ -1209,6 +1306,7 @@ def authorize_with_request_object(test_client, claims):
         {"scope": "openid", "registration": "{}"},
     ],
 )
+@pytest.mark.usefixtures("error_page")
 def test_request_object_parameter_types(test_client, server, extension_cls, claims):
     """Request object parameters with an invalid JSON type are rejected."""
     register_request_object_extension(server, extension_cls=extension_cls)
@@ -1218,6 +1316,7 @@ def test_request_object_parameter_types(test_client, server, extension_cls, clai
     assert rv.json["error_description"].endswith("parameter has an invalid type.")
 
 
+@pytest.mark.usefixtures("error_page")
 def test_request_object_server_extension_parameter_type(test_client, server):
     """The parameters of the server extensions are checked."""
     server.register_extension(MultipleResponseTypes())
@@ -1333,6 +1432,7 @@ def test_request_object_audience(test_client, server, aud):
         ({}, "https://provider.test"),
     ],
 )
+@pytest.mark.usefixtures("error_page")
 def test_request_object_unexpected_audience(test_client, server, metadata, aud):
     """A request object whose aud does not contain the issuer is rejected."""
     register_request_object_extension(server, metadata=metadata)
@@ -1341,6 +1441,7 @@ def test_request_object_unexpected_audience(test_client, server, metadata, aud):
     assert params["error"] == "invalid_request_object"
 
 
+@pytest.mark.usefixtures("error_page")
 def test_request_object_custom_audiences(test_client, server):
     """get_audiences can accept other aud values than the issuer."""
 
@@ -1388,6 +1489,7 @@ def _hmac_request(test_client, alg="HS256", secret=HMAC_SECRET):
 
 @pytest.mark.parametrize("extension_cls", [_SecretExtension, _OpenIDSecretExtension])
 @pytest.mark.parametrize("alg", ["HS256", "HS384", "HS512"])
+@pytest.mark.usefixtures("error_page")
 def test_hmac_request_object(test_client, server, extension_cls, alg):
     """An HMAC Request Object is verified with the client secret."""
     register_request_object_extension(
@@ -1402,6 +1504,7 @@ def test_hmac_request_object(test_client, server, extension_cls, alg):
     assert rv.data == b"login"
 
 
+@pytest.mark.usefixtures("error_page")
 def test_hmac_request_object_without_secret(test_client, server):
     """Without resolve_client_secret, HS256 Request Objects are rejected."""
     register_request_object_extension(server)
@@ -1409,10 +1512,32 @@ def test_hmac_request_object_without_secret(test_client, server):
     assert json.loads(rv.data)["error"] == "invalid_request_object"
 
 
+@pytest.mark.parametrize(
+    "extension_cls,accepted",
+    [(OpenIDJWTAuthenticationRequest, True), (rfc9101.JWTAuthenticationRequest, False)],
+)
+@pytest.mark.usefixtures("error_page")
+def test_hmac_request_object_with_client_secret(
+    test_client, server, client, db, extension_cls, accepted
+):
+    """Per OpenID Connect Core §10.1, the OpenID Connect extension verifies
+    HS256 Request Objects with the client secret by default. The OAuth
+    extension does not."""
+    client.client_secret = HMAC_SECRET
+    db.session.commit()
+    register_request_object_extension(server, extension_cls=extension_cls)
+    rv = _hmac_request(test_client)
+    if accepted:
+        assert rv.data == b"login"
+    else:
+        assert json.loads(rv.data)["error"] == "invalid_request_object"
+
+
+@pytest.mark.usefixtures("error_page")
 def test_hmac_request_object_with_secret_in_public_keys(test_client, server):
     """A symmetric key returned as a public key does not verify HS256."""
     extension = register_request_object_extension(server)
-    extension.resolve_client_public_key = lambda client: jwk.KeySet(
+    extension.resolve_client_jwks = lambda client: jwk.KeySet(
         [jwk.import_key(HMAC_SECRET, "oct")]
     )
     rv = _hmac_request(test_client)
@@ -1420,10 +1545,10 @@ def test_hmac_request_object_with_secret_in_public_keys(test_client, server):
 
 
 def test_callable_public_key(test_client, server):
-    """resolve_client_public_key can return a key resolver."""
+    """resolve_client_jwks can return a key resolver."""
     extension = register_request_object_extension(server)
     public_key = jwk.import_key(read_file_path("jwk_public.json"))
-    extension.resolve_client_public_key = lambda client: lambda obj: public_key
+    extension.resolve_client_jwks = lambda client: lambda obj: public_key
     payload = {"response_type": "code", "client_id": "client-id"}
     request_obj = jwt.encode(
         {"alg": "RS256"}, payload, jwk.import_key(read_file_path("jwk_private.json"))
@@ -1457,7 +1582,7 @@ def _signed_or_unsigned_request(test_client, alg):
 class _RegisteredAlgExtension(_OpenIDSecretExtension):
     registered_alg = None
 
-    def get_client_request_object_signing_alg(self, client):
+    def get_client_algorithm(self, client):
         return self.registered_alg
 
 
@@ -1494,6 +1619,7 @@ def test_oidc_request_object_matching_registered_alg(test_client, server):
 
 @ignore_alg_none_warning
 @pytest.mark.parametrize("alg", ["none", "HS256"])
+@pytest.mark.usefixtures("error_page")
 def test_oidc_request_object_mismatching_registered_alg(test_client, server, alg):
     """A request object signed with another alg than the registered one,
     including an unsigned one, is rejected."""
@@ -1507,6 +1633,7 @@ def test_oidc_request_object_mismatching_registered_alg(test_client, server, alg
 
 
 @ignore_alg_none_warning
+@pytest.mark.usefixtures("error_page")
 def test_oidc_request_object_registered_alg_none(test_client, server):
     """A client that registered the none alg can only send unsigned objects."""
     _register_registered_alg_extension(server, "none")
@@ -1516,6 +1643,7 @@ def test_oidc_request_object_registered_alg_none(test_client, server):
 
 
 @ignore_alg_none_warning
+@pytest.mark.usefixtures("error_page")
 def test_oidc_request_object_registered_alg_none_when_signature_required(
     test_client, server
 ):
@@ -1527,6 +1655,7 @@ def test_oidc_request_object_registered_alg_none_when_signature_required(
     assert rv.json["error"] == "invalid_request_object"
 
 
+@pytest.mark.usefixtures("error_page")
 def test_oidc_request_object_registered_alg_not_supported_by_server(
     test_client, server
 ):
@@ -1551,6 +1680,7 @@ def test_jar_ignores_registered_alg(test_client, server, client, db):
     assert _signed_or_unsigned_request(test_client, "RS256").data == b"login"
 
 
+@pytest.mark.usefixtures("error_page")
 def test_oidc_request_object_registered_alg_from_metadata(
     test_client, server, client, db
 ):
@@ -1569,4 +1699,44 @@ def test_oidc_request_object_registered_alg_from_metadata(
 def test_oidc_request_object_client_without_metadata():
     """A client without client_metadata has no registered alg."""
     extension = OpenIDJWTAuthenticationRequest()
-    assert extension.get_client_request_object_signing_alg(object()) is None
+    assert extension.get_client_algorithm(object()) is None
+
+
+def signed_request_object_url():
+    """Return an authorization URL with a request object signed with RS256."""
+    payload = {"response_type": "code", "client_id": "client-id"}
+    request_obj = jwt.encode(
+        {"alg": "RS256"}, payload, jwk.import_key(read_file_path("jwk_private.json"))
+    )
+    return add_params_to_uri(
+        authorize_url, {"client_id": "client-id", "request": request_obj}
+    )
+
+
+def test_client_keys_from_client_model(test_client, server, client, db):
+    """Without an override, the request object is verified with the keys of
+    the client model."""
+    client.set_client_metadata(
+        {
+            **client.client_metadata,
+            "jwks": {"keys": [read_file_path("jwk_public.json")]},
+        }
+    )
+    db.session.commit()
+    server.register_extension(rfc9101.JWTAuthenticationRequest())
+    rv = test_client.get(signed_request_object_url())
+    assert rv.data == b"login"
+
+
+def test_deprecated_resolve_client_public_key(test_client, server):
+    """'resolve_client_public_key' still verifies the request objects, with
+    a deprecation warning."""
+    with pytest.warns(AuthlibDeprecationWarning, match="resolve_client_public_key"):
+
+        class LegacyExtension(rfc9101.JWTAuthenticationRequest):
+            def resolve_client_public_key(self, client):
+                return jwk.import_key(read_file_path("jwk_public.json"))
+
+    server.register_extension(LegacyExtension())
+    rv = test_client.get(signed_request_object_url())
+    assert rv.data == b"login"

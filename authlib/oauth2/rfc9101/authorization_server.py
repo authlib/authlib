@@ -8,6 +8,9 @@ from joserfc.jws import JWSRegistry
 
 from authlib._joserfc_helpers import audience_matches
 from authlib._joserfc_helpers import import_any_key
+from authlib.deprecate import deprecate
+from authlib.deprecate import overrides
+from authlib.oauth2.rfc6749.keys import ClientKeysMixin
 
 from ..rfc6749 import AuthorizationServer
 from ..rfc6749 import ClientMixin
@@ -28,7 +31,7 @@ class _RequestObjectPayload(BasicOAuth2Payload):
     """The authorization request parameters of a request object."""
 
 
-class JWTAuthenticationRequest:
+class JWTAuthenticationRequest(ClientKeysMixin):
     """Authorization server extension implementing the support
     for JWT secured authentication request, as defined in :rfc:`RFC9101 <9101>`.
 
@@ -38,9 +41,6 @@ class JWTAuthenticationRequest:
     This extension is intended to be inherited and registered into the authorization server::
 
         class JWTAuthenticationRequest(rfc9101.JWTAuthenticationRequest):
-            def resolve_client_public_key(self, client: ClientMixin):
-                return get_jwks_for_client(client)
-
             def validate_request_uri(self, request_uri: str, client: ClientMixin):
                 return is_approved_request_uri(request_uri, client)
 
@@ -60,6 +60,11 @@ class JWTAuthenticationRequest:
 
 
         authorization_server.register_extension(JWTAuthenticationRequest())
+
+    The Request Objects are verified with the keys of the client, from
+    :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks`. Request Objects
+    signed with an HMAC algorithm are rejected, unless
+    :meth:`resolve_client_secret` returns a secret.
     """
 
     claims_validator = jwt.JWTClaimsRegistry(
@@ -69,6 +74,16 @@ class JWTAuthenticationRequest:
     def __init__(self, support_request: bool = True, support_request_uri: bool = True):
         self.support_request = support_request
         self.support_request_uri = support_request_uri
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if overrides(cls, "resolve_client_public_key", JWTAuthenticationRequest):
+            deprecate(
+                f"'{cls.__name__}.resolve_client_public_key' is deprecated. "
+                "Implement 'get_jwks' on the client model, or override "
+                "'resolve_client_jwks'.",
+                version="1.11",
+            )
 
     def __call__(self, authorization_server: AuthorizationServer):
         authorization_server.register_authorization_parameters(
@@ -231,7 +246,11 @@ class JWTAuthenticationRequest:
 
                 return OctKey.import_key(secret)
 
-            key = import_any_key(self.resolve_client_public_key(client))
+            if overrides(self, "resolve_client_public_key", JWTAuthenticationRequest):
+                key = import_any_key(self.resolve_client_public_key(client))
+            else:
+                key = import_any_key(self.resolve_client_jwks(client))
+
             if key is None:
                 raise MissingKeyError(
                     "No public key to verify a Request Object signed with an "
@@ -372,51 +391,12 @@ class JWTAuthenticationRequest:
         raise NotImplementedError()
 
     def resolve_client_public_key(self, client: ClientMixin):
-        """Resolve the client public key for verifying the JWT signature.
-        A client may have many public keys, in this case, we can retrieve it
-        via ``kid`` value in headers. Developers MUST implement this method::
-
-            from joserfc import KeySet
-
-
-            class JWTAuthenticationRequest(rfc9101.JWTAuthenticationRequest):
-                def resolve_client_public_key(self, client):
-                    if client.jwks_uri:
-                        response = requests.get(
-                            client.jwks_uri, timeout=5, allow_redirects=False
-                        )
-                        return KeySet.import_key_set(response.json())
-
-                    if client.jwks:
-                        return KeySet.import_key_set(client.jwks)
-
-                    return None
-
-        This method runs at the authorization endpoint, before the client and
-        the user are authenticated. Fetch ``jwks_uri`` with a timeout, without
-        following redirects, and preferably from a cache.
-
-        These keys verify the Request Objects signed with an asymmetric
-        algorithm. :meth:`resolve_client_secret` handles HMAC algorithms.
-        Return ``None`` for a client without keys. Then only unsigned request
-        objects are accepted, if ``none`` is an accepted algorithm.
+        """Deprecated: implement
+        :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks` instead, or
+        override :meth:`resolve_client_jwks`. This method will be removed in
+        1.11.
         """
         raise NotImplementedError()
-
-    def resolve_client_secret(self, client: ClientMixin) -> str | bytes | None:
-        """Return the secret of the client, in plain text, to verify the
-        Request Objects signed with ``HS256``, ``HS384`` or ``HS512``. Per
-        OpenID Connect Core §10.1, the key is the ``client_secret``.
-        Developers MAY implement this method::
-
-            def resolve_client_secret(self, client):
-                return client.client_secret
-
-        Return ``None`` when the client has no usable secret, for instance
-        when it has expired. By default, it returns ``None``, and Request
-        Objects signed with an HMAC algorithm are rejected.
-        """
-        return None
 
     def get_server_metadata(self) -> dict:
         """Return server metadata which includes supported grant types,

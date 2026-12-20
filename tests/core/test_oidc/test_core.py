@@ -26,6 +26,7 @@ from authlib.oidc.core import CodeIDToken
 from authlib.oidc.core import HybridIDToken
 from authlib.oidc.core import ImplicitIDToken
 from authlib.oidc.core import OpenIDCode
+from authlib.oidc.core import RefreshIDToken
 from authlib.oidc.core import UserInfo
 from authlib.oidc.core import get_claim_cls_by_response_type
 from authlib.oidc.core import get_requested_acr_values
@@ -63,6 +64,54 @@ def test_validate_auth_time():
 
     claims["auth_time"] = "foo"
     with pytest.raises(InvalidClaimError):
+        claims.validate(1000)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "error"),
+    [
+        ({}, {}, None),
+        ({}, {"aud": ["dev"]}, None),
+        ({"aud": ["dev", "api"]}, {"aud": ["api", "dev"], "azp": "dev"}, None),
+        ({}, {"auth_time": None}, None),
+        ({"auth_time": None}, {"auth_time": 2000}, None),
+        ({"nonce": "n"}, {}, None),
+        ({"nonce": "n"}, {"nonce": None}, None),
+        ({}, {"iss": "https://other.test"}, "iss"),
+        ({}, {"sub": "456"}, "sub"),
+        ({}, {"aud": ["dev", "other"], "azp": "dev"}, "aud"),
+        ({}, {"auth_time": 2000}, "auth_time"),
+        ({"nonce": "n"}, {"nonce": "other"}, "nonce"),
+        ({}, {"nonce": "n"}, "nonce"),
+    ],
+)
+def test_refresh_id_token(old, new, error):
+    """Per OpenID Connect Core §12.2, compare with the original ID Token."""
+    original = {
+        "iss": "https://provider.test",
+        "sub": "123",
+        "aud": "dev",
+        "auth_time": 1000,
+        **old,
+    }
+    original = {k: v for k, v in original.items() if v is not None}
+    payload = {**original, "exp": 10000, "iat": 100, **new}
+    payload = {k: v for k, v in payload.items() if v is not None}
+    claims = RefreshIDToken(
+        payload, {}, params={"client_id": "dev", "original": original}
+    )
+    if error is None:
+        claims.validate(1000)
+    else:
+        with pytest.raises(InvalidClaimError, match=error):
+            claims.validate(1000)
+
+
+def test_refresh_id_token_without_original():
+    claims = RefreshIDToken(
+        {"iss": "1", "sub": "1", "aud": "1", "exp": 10000, "iat": 100}, {}
+    )
+    with pytest.raises(ValueError, match="original"):
         claims.validate(1000)
 
 

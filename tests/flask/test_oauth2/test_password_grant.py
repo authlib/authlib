@@ -1,16 +1,15 @@
 import pytest
 from flask import json
-from joserfc.jwk import OctKey
 
 from authlib.common.urls import add_params_to_uri
 from authlib.oauth2.rfc6749.grants import (
     ResourceOwnerPasswordCredentialsGrant as _PasswordGrant,
 )
 from authlib.oidc.core import OpenIDToken
-from tests.util import HMAC_SECRET
 
 from .models import User
 from .oauth2_server import create_basic_header
+from .oauth2_server import use_hmac_secret
 
 
 @pytest.fixture(autouse=True)
@@ -29,9 +28,6 @@ def client(client, db):
 
 
 class IDToken(OpenIDToken):
-    def resolve_client_private_key(self, client):
-        return OctKey.import_key(HMAC_SECRET)
-
     def get_client_claims(self, client):
         return {"iss": "Authlib"}
 
@@ -44,6 +40,11 @@ class PasswordGrant(_PasswordGrant):
         user = User.query.filter_by(username=username).first()
         if user.check_password(password):
             return user
+
+
+@pytest.fixture(autouse=True)
+def hmac_secret(monkeypatch):
+    use_hmac_secret(monkeypatch)
 
 
 def register_password_grant(server, extensions=None):

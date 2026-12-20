@@ -37,22 +37,35 @@ class AuthorizationServer(_AuthorizationServer):
         # or initialize lazily
         server = AuthorizationServer()
         server.init_app(app, query_client, save_token)
+
+    To sign JWTs, like ID tokens, pass a ``resolve_jwks`` function that
+    returns the keys of the server. See
+    :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks`::
+
+        def resolve_jwks():
+            return KeySet.import_key_set(load_private_jwks())
+
+
+        server = AuthorizationServer(app, query_client, save_token, resolve_jwks)
     """
 
-    def __init__(self, app=None, query_client=None, save_token=None):
+    def __init__(self, app=None, query_client=None, save_token=None, resolve_jwks=None):
         super().__init__()
         self._query_client = query_client
         self._save_token = save_token
+        self._resolve_jwks = resolve_jwks
         self._error_uris = None
         if app is not None:
             self.init_app(app)
 
-    def init_app(self, app, query_client=None, save_token=None):
+    def init_app(self, app, query_client=None, save_token=None, resolve_jwks=None):
         """Initialize later with Flask app instance."""
         if query_client is not None:
             self._query_client = query_client
         if save_token is not None:
             self._save_token = save_token
+        if resolve_jwks is not None:
+            self._resolve_jwks = resolve_jwks
         self.load_config(app.config)
 
     def load_config(self, config):
@@ -67,6 +80,12 @@ class AuthorizationServer(_AuthorizationServer):
 
     def save_token(self, token, request):
         return self._save_token(token, request)
+
+    def resolve_jwks(self):
+        if self._resolve_jwks is None:
+            return None
+
+        return self._resolve_jwks()
 
     def get_error_uri(self, request, error):
         if self._error_uris:

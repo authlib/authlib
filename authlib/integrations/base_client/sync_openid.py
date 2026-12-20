@@ -11,6 +11,7 @@ from authlib.common.urls import add_params_to_uri
 from authlib.oauth2.claims import JWTClaims
 from authlib.oidc.core import CodeIDToken
 from authlib.oidc.core import ImplicitIDToken
+from authlib.oidc.core import RefreshIDToken
 from authlib.oidc.core import UserInfo
 
 from .errors import InvalidIDTokenError
@@ -239,12 +240,61 @@ class OpenIDMixin:
         if claims_cls is None:
             claims_cls = CodeIDToken if "access_token" in token else ImplicitIDToken
 
+        return self._validate_id_token(
+            token["id_token"], claims_cls, claims_options, claims_params, leeway
+        )
+
+    def parse_refreshed_id_token(
+        self, token, original, claims_options=None, claims_cls=None, leeway=120
+    ):
+        """Return UserInfo after validating the ``id_token`` of a refresh
+        token response.
+
+        Per OpenID Connect Core §12.2, the ID token is compared with the ID
+        token issued at the original authentication. Its ``iss``, ``sub`` and
+        ``aud`` must be the same. Its ``auth_time`` must be the same when both
+        ID tokens have one, and its ``nonce`` when it has one.
+
+        :param token: The refresh token response.
+        :param original: The claims of the ID token issued at login, such as
+            the ``userinfo`` of the token returned by ``authorize_access_token``.
+            Keep passing them after each refresh, not the claims of the last
+            refreshed ID token.
+        :param claims_options: Options for the claims validation.
+        :param claims_cls: The claims class, :class:`RefreshIDToken` by default.
+        :param leeway: Leeway in seconds for the time claims.
+        :return: UserInfo, or ``None`` when the response has no ``id_token``.
+        :raises ValueError: if ``original`` is empty.
+        :raises InvalidIDTokenError: if the ID token is not valid.
+        """
+        if not original:
+            raise ValueError("The claims of the original ID token are required.")
+
+        if "id_token" not in token:
+            return None
+
+        claims_params = dict(client_id=self.client_id, original=original)
+        if "access_token" in token:
+            claims_params["access_token"] = token["access_token"]
+
+        return self._validate_id_token(
+            token["id_token"],
+            claims_cls or RefreshIDToken,
+            claims_options,
+            claims_params,
+            leeway,
+        )
+
+    def _validate_id_token(
+        self, id_token, claims_cls, claims_options, claims_params, leeway
+    ):
+        """Decode and validate an ID token, and return its claims."""
         metadata = self.load_server_metadata()
         claims_options = _get_claims_options(claims_options, metadata)
         alg_values = _get_id_token_algorithms(metadata)
 
         try:
-            token = self._decode_jwt(token["id_token"], metadata, alg_values)
+            token = self._decode_jwt(id_token, metadata, alg_values)
             claims = claims_cls(
                 token.claims, token.header, claims_options, claims_params
             )

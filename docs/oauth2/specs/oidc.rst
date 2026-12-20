@@ -90,16 +90,15 @@ policy approval returns ``invalid_request_uri`` before retrieval:
         def validate_request_uri(self, request_uri, client):
             return is_approved_request_uri(request_uri, client)
 
-        def resolve_client_public_key(self, client):
-            return get_jwks_for_client(client)
-
         def get_request_object(self, request_uri):
             return fetch_approved_request_object(request_uri)
 
     authorization_server.register_extension(MyAuthenticationRequest())
 
-The functions ``is_approved_request_uri``, ``get_jwks_for_client``, and
-``fetch_approved_request_object`` must be implemented by the application.
+The functions ``is_approved_request_uri`` and
+``fetch_approved_request_object`` must be implemented by the application. The
+request objects are verified with the keys of the client, or with its secret
+for an HMAC algorithm. See :ref:`signing_keys`.
 Restrict network destinations, including resolved IP addresses, and enforce the
 :ref:`retrieval safeguards described for JAR <specs/rfc9101>`. Registration is
 checked before the custom validation policy, so an override cannot bypass a
@@ -114,14 +113,15 @@ registered algorithm must still be accepted by
 a signature is required. Clients that did not register an algorithm can use any
 algorithm the server accepts.
 
-By default, the algorithm is read from ``client.client_metadata``. Override
-``get_client_request_object_signing_alg(client)`` when the client stores it
+By default, the algorithm is read from ``client.client_metadata``, or from an
+attribute of the client with the same name. Override
+``get_client_algorithm(client)`` when the client stores it
 elsewhere:
 
 .. code-block:: python
 
     class MyAuthenticationRequest(OpenIDJWTAuthenticationRequest):
-        def get_client_request_object_signing_alg(self, client):
+        def get_client_algorithm(self, client):
             return client.request_object_signing_alg
 
 Without this extension, an OpenID request with a ``request`` or
@@ -158,8 +158,6 @@ used. Change ``ALGORITHMS`` to restrict the accepted algorithms:
 
     import time
 
-    from joserfc.jwk import KeySet
-
     class ClientSecretJWTAuth(ClientSecretJWTAuthentication):
         def get_audiences(self):
             # Per RFC 7523 §3, aud identifies the authorization server.
@@ -171,18 +169,12 @@ used. Change ``ALGORITHMS`` to restrict the accepted algorithms:
             timeout = claims['exp'] - int(time.time()) + self.leeway
             return cache.add(key, 1, timeout=max(timeout, 1))
 
-        def resolve_client_secret(self, client):
-            return client.client_secret
-
     class PrivateKeyJWTAuth(PrivateKeyJWTAuthentication):
         def get_audiences(self):
             return ['https://example.com/oauth/token', 'https://example.com']
 
         def validate_jti(self, claims, jti):
             ...
-
-        def resolve_client_public_key(self, client):
-            return KeySet.import_key_set(client.jwks)
 
     authorization_server.register_client_auth_method(
         ClientSecretJWTAuth.CLIENT_AUTH_METHOD, ClientSecretJWTAuth()
@@ -191,8 +183,10 @@ used. Change ``ALGORITHMS`` to restrict the accepted algorithms:
         PrivateKeyJWTAuth.CLIENT_AUTH_METHOD, PrivateKeyJWTAuth()
     )
 
+The JWTs are verified with the client secret for ``client_secret_jwt``, and
+with the keys of the client for ``private_key_jwt``. See :ref:`signing_keys`.
 ``client_secret_jwt`` needs the secret of the client in plain text, so the
-server cannot store it as a hash. ``resolve_client_secret`` returns it.
+server cannot store it as a hash.
 
 ``get_audiences`` and ``validate_jti`` work as in
 :ref:`RFC 7523 <jwt_client_authentication>`. Add the methods to the grants
@@ -218,6 +212,37 @@ that accept them:
     :show-inheritance:
     :members:
 
+.. _specs/oidc_signing_keys:
+
+Signing keys
+------------
+
+The OpenID Connect modules sign and verify JWTs with the keys of the server
+and of the client, see :ref:`signing_keys`. OpenID Connect adds rules on top
+of them.
+
+Per OpenID Connect Core §10.1, a JWT signed with ``HS256``, ``HS384`` or
+``HS512`` uses the octets of the client secret as its key. The OpenID Connect
+modules take it from
+:meth:`~authlib.oauth2.rfc6749.ClientMixin.get_client_secret`: ID tokens,
+signed UserInfo responses, logout tokens, ``client_secret_jwt`` and the
+Request Objects of :class:`~authlib.oidc.core.OpenIDJWTAuthenticationRequest`.
+Per OpenID Connect Core §10.1, public clients MUST NOT use them.
+
+Per OpenID Connect Registration §2, each kind of JWT has its own client
+metadata for its algorithm, like ``id_token_signed_response_alg`` for the ID
+tokens and ``userinfo_signed_response_alg`` for the UserInfo responses. The
+modules read it with their ``get_client_algorithm`` method. Without it, they
+use the default of the specification.
+
+.. autoclass:: authlib.oidc.core.keys.OpenIDClientKeysMixin
+    :member-order: bysource
+    :members:
+
+.. autoclass:: authlib.oidc.core.keys.ClientAlgorithmMixin
+    :member-order: bysource
+    :members:
+
 OpenID Claims
 -------------
 
@@ -229,6 +254,11 @@ OpenID Claims
 
 
 .. autoclass:: CodeIDToken
+    :show-inheritance:
+    :members:
+
+
+.. autoclass:: RefreshIDToken
     :show-inheritance:
     :members:
 

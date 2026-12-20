@@ -27,6 +27,9 @@ Highlights
   ``max_age``, ``acr`` and ``amr``. See :ref:`authorization_session`.
 - The ``claims`` request parameter of OpenID Connect Core §5.5.
 - OpenID Connect Back-Channel Logout. See :ref:`specs/backchannel`.
+- Every module that signs or verifies JWTs takes the keys of the server from
+  the authorization server, and the keys and secret of a client from the
+  client model, with key rotation. See :ref:`signing_keys`.
 - :rfc:`9728` OAuth 2.0 Protected Resource Metadata. See :ref:`specs/rfc9728`.
 - ``prompt=create`` from Initiating User Registration via OpenID Connect. See
   :ref:`specs/prompt_create`.
@@ -150,18 +153,20 @@ keyword-only. It no longer inherits from ``OAuth2Payload``. The ``body``,
 returned by ``get_consent_grant``.
 
 ``JWTBearerClientAssertion`` no longer takes ``token_url``. Override
-``get_audiences`` instead. Its other parameters are keyword-only, and
-``resolve_client_public_key`` only receives the client.
+``get_audiences`` instead. Its other parameters are keyword-only. The keys of
+the client come from the client model, see :ref:`signing_keys`:
 
 .. code-block:: diff
 
      class JWTClientAuth(JWTBearerClientAssertion):
     -    def resolve_client_public_key(self, client, headers):
-    +    def resolve_client_public_key(self, client):
-             return client.public_key
-
+    -        return client.public_key
     +    def get_audiences(self):
     +        return ["https://example.com/oauth/token", "https://example.com"]
+
+    +class Client(Model, ClientMixin):
+    +    def get_jwks(self):
+    +        return self.public_key
     +
      server.register_client_auth_method(
          JWTClientAuth.CLIENT_AUTH_METHOD,
@@ -175,7 +180,7 @@ For the ``client_secret_jwt`` and ``private_key_jwt`` methods, consider
 method, and only its own algorithms.
 
 ``JWTBearerGrant`` no longer calls ``resolve_client_key``. Implement
-``resolve_client_public_key`` instead.
+``ClientMixin.get_jwks`` on the client model instead.
 
 ``ClientRegistrationEndpoint.generate_client_id`` and
 ``generate_client_secret`` receive the request.
@@ -183,14 +188,14 @@ method, and only its own algorithms.
 ``IssuerParameter`` can only be registered on the authorization server.
 
 The OpenID Connect grants no longer call ``get_jwt_config`` and
-``get_audiences``. Implement ``resolve_client_private_key``,
-``get_client_claims`` and ``get_client_algorithm`` instead, and set ``aud`` in
-``get_client_claims``. See :ref:`joserfc_upgrade` for an example.
+``get_audiences``. Return the keys from the authorization server, and
+implement ``get_client_claims`` instead. Set ``iss`` and ``aud`` in
+``get_client_claims``. The algorithm comes from the
+``id_token_signed_response_alg`` of the client, or ``get_client_algorithm``.
 ``OpenIDImplicitGrant.get_audiences`` is removed.
 
-The OpenID Connect grants and ``OpenIDToken`` require
-``resolve_client_private_key`` and ``get_client_claims``. Without
-``get_client_claims``, they used to issue ID tokens without ``iss``.
+The OpenID Connect grants and ``OpenIDToken`` require ``get_client_claims``.
+Without it, they used to issue ID tokens without ``iss``.
 
 Authorization endpoint
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -203,9 +208,10 @@ An anonymous user is not redirected to the client with an error, per
 :rfc:`9700#section-4.11.2`. ``get_consent_grant`` returns the grant with the
 ``"login"`` interaction, and raises the error after the login.
 ``create_authorization_response`` returns the error of such a grant without
-redirection, and never issues a code. An anonymous user gets
-``unsupported_response_type`` without redirection. With the OpenID Connect
-``prompt=none``, errors are still redirected at once.
+redirection, and never issues a code. It is the same for the errors raised
+before a grant is found, such as ``unsupported_response_type`` or the errors
+of a request object. With the OpenID Connect ``prompt=none``, errors are still
+redirected at once.
 
 If you do not pass the user to ``get_consent_grant``, all the users are
 anonymous. Pass the user, or keep the previous behavior:
@@ -265,6 +271,16 @@ raises a ``TypeError`` with custom hook names, such as
 Token endpoint
 ~~~~~~~~~~~~~~
 
+The grants resolve the requested scope with ``client.get_allowed_scope()``.
+The token generators no longer do it. They no longer give the default scope
+to an empty scope. Custom grants must resolve the scope with
+``BaseGrant.resolve_scope()``.
+
+``DeviceAuthorizationEndpoint`` passes the scope returned by
+``client.get_allowed_scope()`` to ``save_device_credential``, not the
+requested scope. A check of the requested scope in ``save_device_credential``
+must move to ``get_allowed_scope``.
+
 The ``get_audiences`` method of ``JWTBearerClientAssertion`` and of
 ``IDJAGGrant`` must return a non-empty list. An empty list used to skip the
 ``aud`` check. The assertions are now rejected.
@@ -281,9 +297,60 @@ The revocation and introspection endpoints ignore an unknown
 ``token_type_hint``, per :rfc:`7009#section-2.2` and :rfc:`7662#section-2.1`.
 They used to respond with ``unsupported_token_type``.
 
-They search the other token types when the token is not found with the
-``token_type_hint``. A refresh token sent with an ``access_token`` hint used to
-stay active. Custom ``revoke_token`` methods must not trust the hint.
+They call :meth:`~authlib.oauth2.rfc6749.TokenEndpoint.query_token` for each
+type of :attr:`~authlib.oauth2.rfc6749.TokenEndpoint.SUPPORTED_TOKEN_TYPES`, the
+type of the hint first, and never with ``None``. The type that finds the token
+is its type. A :meth:`~authlib.oauth2.rfc6749.TokenEndpoint.query_token` written
+from the previous examples still works. Yours must only search the given type.
+If it searches the access and refresh tokens whatever the type:
+
+- without hint, or with an ``access_token`` hint, a refresh token is handled as
+  an access token, as in 1.9;
+- with a ``refresh_token`` hint, an access token is handled as a refresh token.
+  Its owner can introspect it as active after it expired, and revoking it also
+  revokes the refresh token.
+
+:attr:`~authlib.oauth2.rfc6749.TokenEndpoint.SUPPORTED_TOKEN_TYPES` used to only
+filter the hint. Now the endpoints only search these types.
+
+When the token is a refresh token, the endpoints save it as
+``request.refresh_token``. Use it in
+:meth:`~authlib.oauth2.rfc7009.RevocationEndpoint.revoke_token` instead of the
+hint, or of a comparison of ``request.form["token"]`` with the access token:
+
+.. code-block:: diff
+
+     def revoke_token(self, token, request):
+         token.access_token_revoked = True
+    -    if request.form["token"] != token.access_token:
+    +    if request.refresh_token is not None:
+             token.refresh_token_revoked = True
+
+By default, only the client that owns a refresh token can introspect it, and
+:meth:`~authlib.oauth2.rfc7662.IntrospectionEndpoint.check_permission` must
+accept it too. A resource server that introspects a refresh token gets
+``{"active": false}``. Override
+:meth:`~authlib.oauth2.rfc7662.IntrospectionEndpoint.check_refresh_token_permission`
+to change this rule.
+
+The introspection endpoint checks if a refresh token is active with the new
+:meth:`~authlib.oauth2.rfc6749.TokenMixin.is_refresh_token_active` method of the
+token model, instead of :meth:`~authlib.oauth2.rfc6749.TokenMixin.is_expired`
+and :meth:`~authlib.oauth2.rfc6749.TokenMixin.is_revoked`, which describe the
+access token. A refresh token now stays active after its access token expired.
+The SQLAlchemy ``OAuth2TokenMixin`` implements it: a refresh token is active
+until it is revoked. If your refresh tokens expire, override it to check the
+expiration, as your
+:meth:`~authlib.oauth2.rfc6749.grants.RefreshTokenGrant.authenticate_refresh_token`
+does. Implement it in your other token models.
+
+For a refresh token, the introspection endpoint returns the result of the new
+:meth:`~authlib.oauth2.rfc7662.IntrospectionEndpoint.introspect_refresh_token`
+method. By default, it is the result of
+:meth:`~authlib.oauth2.rfc7662.IntrospectionEndpoint.introspect_token` without
+``exp`` and ``token_type``, which describe the access token.
+``create_introspection_payload``
+is no longer called for refresh tokens.
 
 ``UnsupportedTokenTypeError`` responds with HTTP 400 instead of 401, per
 :rfc:`7009#section-2.2.1`. It inherits from ``OAuth2Error`` instead of
@@ -291,16 +358,16 @@ stay active. Custom ``revoke_token`` methods must not trust the hint.
 
 The :rfc:`9068` revocation and introspection endpoints only handle JWTs with
 the ``at+jwt`` ``typ``, whatever the hint. Other JWTs, such as JWT refresh
-tokens, go to the next endpoint.
+tokens, go to the next endpoint. These endpoints are deprecated: see below.
 
 The SQLAlchemy revocation endpoint ignores the hint. Revoking an access token
 keeps the refresh token active. Revoking a refresh token also revokes the
 access token, per :rfc:`7009#section-2.1`.
 
 The introspection endpoint of the documentation changed. It checks that the
-token can be used at the resource server that sends the request (RFC 7662
-§4). Only the client that owns a refresh token can introspect it. If you
-copied the previous example, update your ``check_permission`` method.
+token can be used at the resource server that sends the request (RFC 7662 §4).
+If you copied the previous example, update your
+:meth:`~authlib.oauth2.rfc7662.IntrospectionEndpoint.check_permission` method.
 
 Client registration
 ~~~~~~~~~~~~~~~~~~~
@@ -373,12 +440,14 @@ with a ``request`` or ``request_uri`` parameter. They used to ignore it.
 ``OpenIDJWTAuthenticationRequest`` rejects the Request Objects signed with an
 algorithm other than the ``request_object_signing_alg`` of the client,
 unsigned ones included. By default, the value is read from
-``client.client_metadata``. Override
-``get_client_request_object_signing_alg()`` to read it elsewhere.
+``client.client_metadata``, then from an attribute of the client with the same
+name. Override ``get_client_algorithm()`` to read it elsewhere.
 
-Request Objects signed with an HMAC algorithm are only verified with the
-secret from ``JWTAuthenticationRequest.resolve_client_secret``, never with the
-keys from ``resolve_client_public_key``. By default, they are rejected.
+Request Objects signed with an HMAC algorithm are never verified with the keys
+of the client. Per OpenID Connect Core §10.1,
+``OpenIDJWTAuthenticationRequest`` verifies them with the client secret, from
+``ClientMixin.get_client_secret``. ``JWTAuthenticationRequest`` rejects them,
+unless its ``resolve_client_secret`` returns a secret.
 
 Request Objects and software statements with an ``aud`` claim are rejected when
 ``aud`` contains no value of the new ``get_audiences`` method of
@@ -392,6 +461,68 @@ Deprecations
 
 These features still work in 1.10, with a deprecation warning. They stop
 working in 1.11, unless stated otherwise.
+
+The methods that return keys are deprecated. The keys of the server come from
+``AuthorizationServer.resolve_jwks``. The keys and the secret of a client
+come from ``ClientMixin.get_jwks`` and ``ClientMixin.get_client_secret`` on
+the client model. See :ref:`signing_keys`.
+
+==================================================  ==========================================
+Deprecated method                                   Replacement
+==================================================  ==========================================
+``resolve_client_private_key`` of the OpenID        ``AuthorizationServer.resolve_jwks`` and
+Connect grants and ``BackchannelLogoutSender``      ``ClientMixin.get_client_secret``
+``UserInfoEndpoint.resolve_private_key``            ``AuthorizationServer.resolve_jwks`` and
+                                                    ``ClientMixin.get_client_secret``
+``EndSessionEndpoint.get_server_jwks``              ``AuthorizationServer.resolve_jwks``
+``get_jwks`` of the :rfc:`9068`                     ``AuthorizationServer.resolve_jwks``
+``JWTBearerTokenGenerator`` and
+``JWTAccessTokens``
+``resolve_client_public_key`` of                    ``ClientMixin.get_jwks``
+``JWTBearerClientAssertion``, ``JWTBearerGrant``
+and ``JWTAuthenticationRequest``
+==================================================  ==========================================
+
+With Flask and Django, pass a ``resolve_jwks`` function to the server. The
+SQLAlchemy ``OAuth2ClientMixin`` implements ``get_jwks`` with the ``jwks``
+client metadata, and ``get_client_secret`` with the ``client_secret`` column. A client model that does not inherit ``ClientMixin`` must implement both
+methods.
+
+.. code-block:: diff
+
+    -server = AuthorizationServer(app, query_client, save_token)
+    +server = AuthorizationServer(app, query_client, save_token, load_private_jwks)
+
+     class OpenIDCode(grants.OpenIDCode):
+    -    def resolve_client_private_key(self, client):
+    -        return load_private_jwks()
+
+     class MyEndSessionEndpoint(EndSessionEndpoint):
+    -    def get_server_jwks(self):
+    -        return load_public_jwks()
+
+     class JWTClientAuth(JWTBearerClientAssertion):
+    -    def resolve_client_public_key(self, client):
+    -        return KeySet.import_key_set(client.jwks)
+
+The keys of the server are all the keys that it publishes, with their private
+part. During a key rotation, override ``AuthorizationServer.resolve_signing_key``
+to return the active key. With an HMAC algorithm, the OpenID Connect modules
+sign and verify with the client secret.
+
+With ``resolve_client_public_key``, ``JWTBearerClientAssertion`` and
+``JWTBearerGrant`` verified the assertions signed with an HMAC algorithm with
+the keys it returned. Without it, these assertions are never verified with the
+keys of the client: they are rejected, unless ``resolve_client_secret``
+returns a secret.
+
+The modules get the server when you register them on it, or on one of its
+endpoints. ``BackchannelLogoutSender`` is not registered: pass the server to
+it.
+
+``OpenIDJWTAuthenticationRequest.get_client_request_object_signing_alg`` was
+added in the 1.10 pre-releases. It is renamed ``get_client_algorithm``, without
+deprecation.
 
 Grants and endpoints that return a ``(status_code, body, headers)`` tuple must
 return an ``OAuth2Response``. Code that unpacks an ``OAuth2Response`` as a
@@ -487,6 +618,35 @@ of the same name in ``authlib.oauth2.rfc9068``.
 ``resolve_user`` and use the ``claims`` argument instead.
 
 ``authlib.oauth2.rfc6749.hooks.hooked`` does nothing. Remove it.
+
+Registering several endpoints with the same name, such as
+:class:`~authlib.oauth2.rfc9068.JWTIntrospectionEndpoint` and your own
+:class:`~authlib.oauth2.rfc7662.IntrospectionEndpoint`, is deprecated. So is
+passing a request to the next endpoint with ``ContinueIteration``.
+:class:`~authlib.oauth2.rfc9068.JWTIntrospectionEndpoint` and
+:class:`~authlib.oauth2.rfc9068.JWTRevocationEndpoint` are deprecated. Register
+a :rfc:`9068` :class:`~authlib.oauth2.rfc9068.JWTAccessTokens` token format on
+your endpoints instead. The client is then authenticated once:
+
+.. code-block:: diff
+
+    -class MyJWTIntrospectionEndpoint(JWTIntrospectionEndpoint):
+    -    def get_jwks(self):
+    -        return load_jwks()
+    -
+    -server.register_endpoint(MyJWTIntrospectionEndpoint(issuer=ISSUER))
+    -server.register_endpoint(MyIntrospectionEndpoint)
+    +introspection_endpoint = MyIntrospectionEndpoint()
+    +introspection_endpoint.register_token_format(JWTAccessTokens(issuer=ISSUER))
+    +server.register_endpoint(introspection_endpoint)
+
+The :meth:`~authlib.oauth2.rfc7662.IntrospectionEndpoint.check_permission`
+method of your endpoint then also gets the claims of the JWT access tokens.
+
+Token models without
+:meth:`~authlib.oauth2.rfc6749.TokenMixin.is_refresh_token_active` are
+deprecated. Until 1.11, the introspection endpoint considers that their refresh
+tokens expire and are revoked with their access tokens, as in 1.9.
 
 Resource server
 ---------------

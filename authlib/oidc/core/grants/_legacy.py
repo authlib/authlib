@@ -1,40 +1,58 @@
 import time
 
+from authlib._joserfc_helpers import import_any_key
+from authlib.deprecate import deprecate
+from authlib.deprecate import overrides
 from authlib.oauth2 import OAuth2Request
+from authlib.oauth2.rfc6749.keys import ServerKeysMixin
+from authlib.oidc.core.keys import ClientAlgorithmMixin
+from authlib.oidc.core.keys import OpenIDClientKeysMixin
+from authlib.oidc.core.keys import server_signing_key
+from authlib.oidc.core.keys import server_verification_key
 
 
-class LegacyMixin:
+class LegacyMixin(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMixin):
     DEFAULT_EXPIRES_IN = 3600
 
+    # Per OpenID Connect Registration §2, the default ID token algorithm is
+    # RS256.
+    CLIENT_ALGORITHM_METADATA = "id_token_signed_response_alg"
+    DEFAULT_ALGORITHM = "RS256"
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if overrides(cls, "resolve_client_private_key", LegacyMixin):
+            deprecate(
+                "'resolve_client_private_key' is deprecated. Implement "
+                "'resolve_jwks' on the authorization server and "
+                "'get_client_secret' on the client model.",
+                version="1.11",
+            )
+
     def resolve_client_private_key(self, client):
-        """Resolve the client private key for encoding ``id_token`` Developers
-        MUST implement this method in subclass, e.g.::
+        """Deprecated: implement
+        :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks` and
+        :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_client_secret` instead.
+        This method will be removed in 1.11.
 
-            import json
-            from joserfc.jwk import KeySet
-
-
-            def resolve_client_private_key(self, client):
-                with open(jwks_file_path) as f:
-                    data = json.load(f)
-                return KeySet.import_key_set(data)
+        When a subclass implements it, its key signs the ID tokens and
+        verifies the ``id_token_hint`` parameter.
         """
         raise NotImplementedError()
 
-    def get_client_algorithm(self, client):
-        """Return the algorithm for encoding ``id_token``.
+    def _get_id_token_signing_key(self, client, alg):
+        """Return the key that signs the ID tokens of a client."""
+        if overrides(self, "resolve_client_private_key", LegacyMixin):
+            return import_any_key(self.resolve_client_private_key(client))
 
-        Per `OpenID Connect Registration 1.0 Section 2
-        <https://openid.net/specs/openid-connect-registration-1_0.html#ClientMetadata>`_,
-        the client metadata ``id_token_signed_response_alg`` takes precedence.
-        It falls back to ``RS256``.
-        """
-        if hasattr(client, "id_token_signed_response_alg") and (
-            client_alg := client.id_token_signed_response_alg
-        ):
-            return client_alg
+        return server_signing_key(self, alg, client)
 
-        return "RS256"
+    def _get_id_token_verification_key(self, client, alg):
+        """Return the keys that verify the ID tokens of a client."""
+        if overrides(self, "resolve_client_private_key", LegacyMixin):
+            return import_any_key(self.resolve_client_private_key(client))
+
+        return server_verification_key(self, alg, client)
 
     def get_client_claims(self, client):
         """Return the default client claims for encoding the ``id_token``. Developers

@@ -152,8 +152,9 @@ class DeviceAuthorizationEndpoint:
         raise NotImplementedError()
 
     def save_device_credential(self, client_id, scope, data):
-        """Save device token into database for later use. Developers MUST
-        implement this method in subclass::
+        """Save device token into database for later use. ``scope`` is the
+        scope returned by ``client.get_allowed_scope()``, not the requested
+        scope. Developers MUST implement this method in subclass::
 
             def save_device_credential(self, client_id, scope, data):
                 item = DeviceCredential(client_id=client_id, scope=scope, **data)

@@ -285,7 +285,7 @@ class OAuthProvider(_Provider):
                 item = provider.Token.query.filter_by(
                     refresh_token=refresh_token
                 ).first()
-                if item and not item.refresh_token_revoked_at:
+                if item and item.is_refresh_token_active():
                     return item
 
             def authenticate_user(self, credential):
@@ -296,9 +296,6 @@ class OAuthProvider(_Provider):
                 db.session.commit()
 
         class OpenIDCode(oidc_grants.OpenIDCode):
-            def resolve_client_private_key(self, client):
-                return provider.key
-
             def get_client_claims(self, client):
                 return {"iss": provider.issuer()}
 
@@ -316,7 +313,8 @@ class OAuthProvider(_Provider):
 
         class MyIntrospectionEndpoint(IntrospectionEndpoint):
             def query_token(self, token, token_type_hint):
-                return provider.Token.query.filter_by(access_token=token).first()
+                if token_type_hint == "access_token":
+                    return provider.Token.query.filter_by(access_token=token).first()
 
             def introspect_token(self, token):
                 return {
@@ -330,7 +328,10 @@ class OAuthProvider(_Provider):
                 return True
 
         server = AuthorizationServer(
-            self.app, query_client=self._query_client, save_token=self._save_token
+            self.app,
+            query_client=self._query_client,
+            save_token=self._save_token,
+            resolve_jwks=lambda: provider.key,
         )
         server.register_grant(
             AuthorizationCodeGrant,
@@ -348,9 +349,6 @@ class OAuthProvider(_Provider):
 
             def validate_jti(self, claims, jti):
                 return True
-
-            def resolve_client_secret(self, client):
-                return client.client_secret
 
         server.register_grant(ClientCredentialsGrant)
         server.register_client_auth_method(

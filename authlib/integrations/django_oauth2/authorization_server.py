@@ -21,12 +21,28 @@ class AuthorizationServer(_AuthorizationServer):
         from your_project.models import OAuth2Client, OAuth2Token
 
         server = AuthorizationServer(OAuth2Client, OAuth2Token)
+
+    To sign JWTs, like ID tokens, pass a ``resolve_jwks`` function that
+    returns the keys of the server. See
+    :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks`::
+
+        def resolve_jwks():
+            return KeySet.import_key_set(load_private_jwks())
+
+
+        server = AuthorizationServer(OAuth2Client, OAuth2Token, resolve_jwks)
+
+    The client model must implement
+    :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks` and
+    :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_client_secret` to verify
+    the JWTs of the clients.
     """
 
-    def __init__(self, client_model, token_model):
+    def __init__(self, client_model, token_model, resolve_jwks=None):
         super().__init__()
         self.client_model = client_model
         self.token_model = token_model
+        self._resolve_jwks = resolve_jwks
         self.load_config(getattr(settings, "AUTHLIB_OAUTH2_PROVIDER", {}))
 
     def load_config(self, config):
@@ -44,6 +60,12 @@ class AuthorizationServer(_AuthorizationServer):
             return self.client_model.objects.get(client_id=client_id)
         except self.client_model.DoesNotExist:
             return None
+
+    def resolve_jwks(self):
+        if self._resolve_jwks is None:
+            return None
+
+        return self._resolve_jwks()
 
     def save_token(self, token, request):
         """Default method for ``AuthorizationServer.save_token``. Developers MAY

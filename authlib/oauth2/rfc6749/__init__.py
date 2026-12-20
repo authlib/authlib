@@ -50,6 +50,7 @@ from .responses import JsonResponse
 from .responses import OAuth2Response
 from .responses import RedirectResponse
 from .token_endpoint import TokenEndpoint
+from .token_endpoint import TokenFormat
 from .util import list_to_scope
 from .util import normalize_response_type
 from .util import scope_to_list
@@ -92,6 +93,7 @@ __all__ = [
     "Endpoint",
     "EndpointRequest",
     "TokenEndpoint",
+    "TokenFormat",
     "BaseGrant",
     "AuthorizationEndpointMixin",
     "TokenEndpointMixin",

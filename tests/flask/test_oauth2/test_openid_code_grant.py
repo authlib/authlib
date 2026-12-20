@@ -6,6 +6,7 @@ import pytest
 from flask import current_app
 from flask import json
 from joserfc import jwt
+from joserfc.errors import MissingKeyError
 from joserfc.jwk import ECKey
 from joserfc.jwk import KeySet
 from joserfc.jwk import OctKey
@@ -35,12 +36,14 @@ from tests.util import read_file_path
 
 from .models import AuthorizationCode
 from .models import AuthorizationSession
+from .models import Client
 from .models import CodeGrantMixin
 from .models import User
 from .models import exists_nonce
 from .models import save_authorization_code
 from .oauth2_server import SupportedPromptValues
 from .oauth2_server import create_basic_header
+from .oauth2_server import use_hmac_secret
 
 
 @pytest.fixture(autouse=True)
@@ -60,7 +63,7 @@ def client(client, db):
 
 
 @pytest.fixture(autouse=True)
-def server(server, app):
+def server(server, app, monkeypatch):
     app.config.update(
         {
             "OAUTH2_JWT_ISS": "Authlib",
@@ -68,6 +71,7 @@ def server(server, app):
             "OAUTH2_JWT_ALG": "HS256",
         }
     )
+    use_hmac_secret(monkeypatch)
     return server
 
 
@@ -92,9 +96,6 @@ class TupleAuthorizationCodeGrant(AuthorizationCodeGrant):
 
 
 class OpenIDCode(_OpenIDCode):
-    def resolve_client_private_key(self, client):
-        return current_app.config["OAUTH2_JWT_KEY"]
-
     def get_client_claims(self, client):
         return {"iss": current_app.config["OAUTH2_JWT_ISS"]}
 
@@ -166,6 +167,12 @@ def test_authorize_token(test_client, server, grant_cls):
 
 def exchange_code_for_id_token(test_client, extra=None):
     """Authorize, exchange the code, and return the ID token claims."""
+    id_token = issue_id_token(test_client, extra)
+    return jwt.decode(id_token, key=OctKey.import_key(HMAC_SECRET)).claims
+
+
+def issue_id_token(test_client, extra=None):
+    """Authorize, exchange the code, and return the ID token."""
     rv = test_client.post(
         "/oauth/authorize",
         data={
@@ -187,8 +194,7 @@ def exchange_code_for_id_token(test_client, extra=None):
         },
         headers=create_basic_header("client-id", "client-secret"),
     )
-    id_token = json.loads(rv.data)["id_token"]
-    return jwt.decode(id_token, key=OctKey.import_key(HMAC_SECRET)).claims
+    return json.loads(rv.data)["id_token"]
 
 
 def test_client_sub(test_client, server, monkeypatch):
@@ -893,7 +899,7 @@ def test_client_metadata_alg_none(test_client, server, db, client):
         ),
         (
             "PS256",
-            KeySet.import_key_set(read_file_path("jwks_private.json")),
+            KeySet(KeySet.import_key_set(read_file_path("jwks_private.json")).keys[:1]),
             KeySet.import_key_set(read_file_path("jwks_public.json")),
         ),
         (
@@ -1804,3 +1810,117 @@ def test_claims_parameter_sub_and_id_token_hint(test_client, server):
     )
     params = dict(url_decode(urlparse.urlparse(rv.location).query))
     assert params["error"] == "login_required"
+
+
+ACTIVE_KEY = ECKey.generate_key("P-256", parameters={"kid": "active"}, private=True)
+RETIRED_KEY = ECKey.generate_key("P-256", parameters={"kid": "retired"}, private=True)
+
+
+@pytest.fixture
+def rotated_keys(app, server, client, db, monkeypatch):
+    """The server publishes an active key and a retired key."""
+    app.config["OAUTH2_JWT_KEY"] = KeySet([ACTIVE_KEY, RETIRED_KEY])
+    monkeypatch.setattr(server, "resolve_signing_key", lambda alg: ACTIVE_KEY)
+    client.set_client_metadata(
+        {**client.client_metadata, "id_token_signed_response_alg": "ES256"}
+    )
+    db.session.commit()
+
+
+def create_es256_id_token_hint(key, kid):
+    """Return an ID token signed with ES256, to send as id_token_hint."""
+    claims = {"iss": "Authlib", "aud": "client-id", "sub": "1"}
+    return jwt.encode({"alg": "ES256", "kid": kid}, claims, key)
+
+
+def test_rotated_keys_sign_with_active_key(test_client, server, rotated_keys):
+    """The ID token is signed with the active key, and has its kid."""
+    register_oidc_code_grant(server)
+    token = jwt.decode(issue_id_token(test_client), ACTIVE_KEY, algorithms=["ES256"])
+    assert token.header["kid"] == "active"
+
+
+def test_rotated_keys_hint_from_issued_id_token(test_client, server, rotated_keys):
+    """An ID token issued by the server is a valid id_token_hint."""
+    register_oidc_code_grant(server)
+    rv = authorize_with_hint(test_client, issue_id_token(test_client), method="get")
+    assert rv.data == b"ok"
+
+
+def test_rotated_keys_hint_signed_with_retired_key(test_client, server, rotated_keys):
+    """An id_token_hint signed with a retired key is accepted."""
+    register_oidc_code_grant(server)
+    hint = create_es256_id_token_hint(RETIRED_KEY, "retired")
+    rv = authorize_with_hint(test_client, hint, method="get")
+    assert rv.data == b"ok"
+
+
+def test_rotated_keys_hint_signed_with_unknown_key(test_client, server, rotated_keys):
+    """An id_token_hint signed with a key that the server does not publish
+    is rejected."""
+    register_oidc_code_grant(server)
+    unknown_key = ECKey.generate_key("P-256", private=True)
+    hint = create_es256_id_token_hint(unknown_key, "unknown")
+    rv = authorize_with_hint(test_client, hint)
+    assert "error=invalid_request" in rv.location
+
+
+def test_hint_without_published_keys(test_client, server, app, rotated_keys):
+    """When the server publishes no key, a signed id_token_hint is rejected,
+    and its payload is not read."""
+    app.config["OAUTH2_JWT_KEY"] = None
+    register_oidc_code_grant(server)
+    hint = create_es256_id_token_hint(RETIRED_KEY, "retired")
+    rv = authorize_with_hint(test_client, hint)
+    assert "error=invalid_request" in rv.location
+
+
+def test_several_signing_keys(test_client, server, app, client, db):
+    """Without resolve_signing_key, several keys for the algorithm of the
+    client is an error."""
+    app.config["OAUTH2_JWT_KEY"] = KeySet([ACTIVE_KEY, RETIRED_KEY])
+    client.set_client_metadata(
+        {**client.client_metadata, "id_token_signed_response_alg": "ES256"}
+    )
+    db.session.commit()
+    register_oidc_code_grant(server)
+    with pytest.raises(MissingKeyError, match="Several keys can sign"):
+        issue_id_token(test_client)
+
+
+def test_server_without_keys(test_client, server, app, client, db):
+    """Without the keys of the server, the error tells what to do."""
+    app.config["OAUTH2_JWT_KEY"] = None
+    client.set_client_metadata(
+        {**client.client_metadata, "id_token_signed_response_alg": "RS256"}
+    )
+    db.session.commit()
+    register_oidc_code_grant(server)
+    with pytest.raises(MissingKeyError, match="resolve_jwks"):
+        issue_id_token(test_client)
+
+
+def test_client_without_secret(test_client, server, monkeypatch):
+    """Without the secret of the client, the error tells what to do."""
+    monkeypatch.setattr(Client, "get_client_secret", lambda self: None)
+    register_oidc_code_grant(server)
+    with pytest.raises(MissingKeyError, match="get_client_secret"):
+        issue_id_token(test_client)
+
+
+def test_deprecated_resolve_client_private_key(test_client, server):
+    """'resolve_client_private_key' still signs the ID tokens, with a
+    deprecation warning."""
+    with pytest.warns(AuthlibDeprecationWarning, match="resolve_client_private_key"):
+
+        class LegacyOpenIDCode(OpenIDCode):
+            def resolve_client_private_key(self, client):
+                return OctKey.import_key(b"legacy-secret" * 3)
+
+    register_oidc_code_grant(server, extension=LegacyOpenIDCode)
+    id_token = issue_id_token(test_client)
+    jwt.decode(id_token, OctKey.import_key(b"legacy-secret" * 3))
+
+    id_token_hint = create_id_token_hint(key=OctKey.import_key(b"legacy-secret" * 3))
+    rv = authorize_with_hint(test_client, id_token_hint)
+    assert "code=" in rv.location

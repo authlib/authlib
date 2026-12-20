@@ -2,7 +2,9 @@ import pytest
 from flask import json
 
 from authlib.integrations.sqla_oauth2 import create_revocation_endpoint
+from authlib.oauth2.rfc6749 import TokenFormat
 from authlib.oauth2.rfc7009 import RevocationEndpoint as BaseRevocationEndpoint
+from authlib.oauth2.rfc7009 import RevocationTokenFormat
 
 from .models import Client
 from .models import Token
@@ -305,6 +307,76 @@ def test_client_secret_post_client_with_basic_auth(test_client, token, client):
     headers = create_basic_header("client-id", "client-secret")
     rv = test_client.post("/oauth/revoke", data={"token": "a1"}, headers=headers)
     assert rv.status_code == 200
+
+
+def revoke(test_client, token_string, hint=None):
+    data = {"token": token_string}
+    if hint:
+        data["token_type_hint"] = hint
+
+    headers = create_basic_header("client-id", "client-secret")
+    return test_client.post("/oauth/revoke", data=data, headers=headers)
+
+
+class PrefixTokens(RevocationTokenFormat):
+    """Tokens of the form "prefix:client_id", for the tests."""
+
+    def __init__(self):
+        self.revoked = []
+
+    def query_token(self, token_string):
+        if token_string.startswith("prefix:"):
+            return Token(client_id=token_string.split(":")[1])
+
+    def revoke_token(self, token, request):
+        self.revoked.append(token.client_id)
+
+
+class UnrevocableTokens(TokenFormat):
+    def query_token(self, token_string):
+        if token_string.startswith("jwt:"):
+            return Token(client_id="client-id")
+
+
+@pytest.fixture
+def revocation_endpoint(server):
+    endpoint = server._endpoints["revocation"][0]
+    yield endpoint
+    endpoint.token_formats.clear()
+
+
+def test_revoke_token_format(test_client, token, revocation_endpoint):
+    """The registered formats revoke their own tokens."""
+    token_format = PrefixTokens()
+    revocation_endpoint.register_token_format(token_format)
+    assert revoke(test_client, "prefix:client-id").status_code == 200
+    assert token_format.revoked == ["client-id"]
+
+    rv = revoke(test_client, "prefix:other-client")
+    assert rv.json["error"] == "invalid_grant"
+    assert token_format.revoked == ["client-id"]
+
+    assert revoke(test_client, "a1").status_code == 200
+    assert token.is_revoked()
+
+
+def test_revoke_unsupported_token_format(test_client, revocation_endpoint):
+    """Per RFC 7009 §2.2.1, a format without revoke_token is not supported."""
+    revocation_endpoint.register_token_format(UnrevocableTokens())
+    rv = revoke(test_client, "jwt:token")
+    assert rv.status_code == 400
+    assert rv.json["error"] == "unsupported_token_type"
+
+
+def test_revoke_access_token_keeps_refresh_token(test_client, token):
+    """Per RFC 7009 §2.1, revoking a refresh token also revokes the access
+    token. Revoking an access token keeps the refresh token."""
+    assert revoke(test_client, "a1", "refresh_token").status_code == 200
+    assert token.access_token_revoked_at
+    assert token.is_refresh_token_active()
+
+    assert revoke(test_client, "r1", "access_token").status_code == 200
+    assert not token.is_refresh_token_active()
 
 
 def test_revoke_rejects_dual_client_credentials(test_client, token):

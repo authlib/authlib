@@ -8,8 +8,11 @@ from joserfc import jwt
 from joserfc.errors import InvalidClaimError
 from joserfc.jwk import KeySet
 from joserfc.jwk import OctKey
+from joserfc.jwk import RSAKey
 from joserfc.jwk import import_key
 
+from authlib.deprecate import AuthlibDeprecationWarning
+from authlib.oauth2.rfc6749 import AuthorizationServer
 from authlib.oauth2.rfc6749 import ClientMixin
 from authlib.oidc import backchannel
 from authlib.oidc import discovery
@@ -41,13 +44,18 @@ class FakeClient(ClientMixin):
         backchannel_logout_uri=None,
         session_required=False,
         id_token_signed_response_alg=None,
+        client_secret=None,
     ):
         self.client_id = client_id
+        self.client_secret = client_secret
         self.client_metadata = {
             "backchannel_logout_uri": backchannel_logout_uri,
             "backchannel_logout_session_required": session_required,
             "id_token_signed_response_alg": id_token_signed_response_alg,
         }
+
+    def get_client_secret(self):
+        return self.client_secret
 
     def get_client_id(self):
         return self.client_id
@@ -63,8 +71,8 @@ class CollectingSender(BackchannelLogoutSender):
     def get_issuer(self):
         return ISSUER
 
-    def resolve_client_private_key(self, client):
-        return get_private_jwks()
+    def resolve_signing_key(self, alg):
+        return get_private_jwks().get_by_kid("abc")
 
     def get_logout_sessions(self, sub, sid):
         return [(client, sid) for client in self._clients]
@@ -435,26 +443,23 @@ def test_sender_defaults_to_rs256():
     assert decode_token(token).header["alg"] == "RS256"
 
 
-def test_sender_uses_client_private_key():
-    """The logout token is signed with the key returned for the client."""
+def test_sender_uses_client_secret():
+    """A logout token signed with an HMAC algorithm uses the secret of the
+    client."""
+    secrets = {"rp-1": "secret-1" * 4, "rp-2": "secret-2" * 4}
     keys = {
-        "rp-1": OctKey.generate_key(),
-        "rp-2": OctKey.generate_key(),
+        client_id: OctKey.import_key(secret) for client_id, secret in secrets.items()
     }
-
-    class PerClientKeySender(CollectingSender):
-        def resolve_client_private_key(self, client):
-            return keys[client.client_id]
-
     clients = [
         FakeClient(
             client_id,
             backchannel_logout_uri="https://rp.test/logout",
             id_token_signed_response_alg="HS256",
+            client_secret=secret,
         )
-        for client_id in keys
+        for client_id, secret in secrets.items()
     ]
-    sender = PerClientKeySender(clients)
+    sender = CollectingSender(clients)
     sender.send_logout(sub="user-1")
 
     for client, _, token in sender.delivered:
@@ -734,3 +739,40 @@ def test_discovery_backchannel_logout_session_supported_invalid_type(
     metadata = discovery.OpenIDProviderMetadata(valid_oidc_metadata)
     with pytest.raises(ValueError, match="boolean"):
         metadata.validate(metadata_classes=[backchannel.OpenIDProviderMetadata])
+
+
+def test_sender_uses_server_keys():
+    """The sender signs with the keys of its server."""
+
+    server_key = RSAKey.generate_key(2048, parameters={"kid": "server"}, private=True)
+
+    class MyAuthorizationServer(AuthorizationServer):
+        def resolve_jwks(self):
+            return KeySet([server_key])
+
+    class DefaultKeysSender(CollectingSender):
+        resolve_signing_key = BackchannelLogoutSender.resolve_signing_key
+
+    client = FakeClient("rp-1", backchannel_logout_uri="https://rp.test/logout")
+    sender = DefaultKeysSender([client])
+    sender.server = MyAuthorizationServer()
+    sender.send_logout(sub="user-1")
+
+    _, _, token = sender.delivered[0]
+    assert jwt.decode(token, server_key).header["kid"] == "server"
+
+
+def test_sender_deprecated_resolve_client_private_key():
+    """'resolve_client_private_key' still signs the logout tokens, with a
+    deprecation warning."""
+    with pytest.warns(AuthlibDeprecationWarning, match="resolve_client_private_key"):
+
+        class LegacySender(CollectingSender):
+            def resolve_client_private_key(self, client):
+                return get_private_jwks()
+
+    client = FakeClient("rp-1", backchannel_logout_uri="https://rp.test/logout")
+    sender = LegacySender([client])
+    sender.send_logout(sub="user-1")
+    _, _, token = sender.delivered[0]
+    assert decode_token(token).claims["aud"] == "rp-1"

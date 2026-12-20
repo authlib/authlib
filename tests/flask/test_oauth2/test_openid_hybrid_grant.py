@@ -33,12 +33,10 @@ from .models import save_authorization_code
 from .oauth2_server import SupportedPromptValues
 from .oauth2_server import create_basic_header
 from .oauth2_server import register_form_post
+from .oauth2_server import use_hmac_secret
 
 
 class IDTokenConfigMixin:
-    def resolve_client_private_key(self, client):
-        return OctKey.import_key(HMAC_SECRET)
-
     def get_client_claims(self, client):
         return {"iss": "Authlib", "aud": [client.get_client_id()]}
 
@@ -49,7 +47,7 @@ def deprecated_response_mode():
 
 
 @pytest.fixture(autouse=True)
-def server(server):
+def server(server, monkeypatch):
     class AuthorizationCodeGrant(CodeGrantMixin, _AuthorizationCodeGrant):
         def save_authorization_code(self, code, request):
             return save_authorization_code(code, request)
@@ -71,6 +69,7 @@ def server(server):
         def generate_user_info(self, user, scopes, claims):
             return user.generate_user_info(scopes)
 
+    use_hmac_secret(monkeypatch)
     server.register_grant(OpenIDHybridGrant, [CodeChallenge()])
     server.register_grant(AuthorizationCodeGrant, [OpenIDCode(), CodeChallenge()])
     return server

@@ -77,9 +77,6 @@ and implement the required methods:
     from authlib.oidc.rpinitiated import EndSessionEndpoint
 
     class MyEndSessionEndpoint(EndSessionEndpoint):
-        def get_server_jwks(self):
-            return load_jwks()
-
         def end_session(self, end_session_request):
             # Terminate user session
             session.clear()

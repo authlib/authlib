@@ -123,11 +123,17 @@ But first, we need to implement the missing methods:
 
 .. code-block:: python
 
+    from authlib.oauth2.rfc6749 import InvalidGrantError
     from authlib.oauth2.rfc8628 import DeviceCodeGrant
 
     class MyDeviceCodeGrant(DeviceCodeGrant):
         def query_device_credential(self, device_code):
             return DeviceCredential.query(device_code=device_code)
+
+        def delete_device_credential(self, credential):
+            deleted = DeviceCredential.delete(device_code=credential.device_code)
+            if not deleted:
+                raise InvalidGrantError()
 
         def query_user_grant(self, user_code):
             data = redis.get('oauth_user_grant:' + user_code)
@@ -146,6 +152,11 @@ But first, we need to implement the missing methods:
 
 Note ``query_user_grant``, we are fetching data from redis. This data
 was saved from verification endpoint when end user granted the request.
+
+``delete_device_credential`` is optional. Implement it so that the
+``device_code`` can be used only once. Delete the credential in one atomic
+operation: if two requests send the same ``device_code``, only one gets a
+token.
 
 Verification Endpoint
 ---------------------

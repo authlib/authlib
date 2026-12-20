@@ -1,5 +1,8 @@
 from functools import partial
 
+from joserfc.errors import MissingKeyError
+
+from authlib._joserfc_helpers import select_signing_key
 from authlib.common.errors import ContinueIteration
 from authlib.common.hooks import Hookable
 from authlib.deprecate import call_with_accepted_arguments
@@ -16,6 +19,7 @@ from .errors import OAuth2Error
 from .errors import UnsupportedGrantTypeError
 from .errors import UnsupportedResponseTypeError
 from .grants.base import AuthorizationEndpointMixin
+from .grants.base import BaseGrant
 from .grants.base import validate_no_repeated_parameter
 from .requests import JsonRequest
 from .requests import OAuth2Request
@@ -23,6 +27,8 @@ from .responses import AuthorizationResponse
 from .responses import JsonResponse
 from .responses import OAuth2Response
 from .responses import _encode_redirect
+from .token_endpoint import TokenEndpoint
+from .util import bind_server
 from .util import scope_to_list
 
 
@@ -37,9 +43,10 @@ class AuthorizationServer(Hookable):
     #: redirects them. When the request of an anonymous user has an error
     #: for the redirect URI, :meth:`get_consent_grant` returns the grant with
     #: the ``"login"`` interaction instead of raising it. The error is raised
-    #: after the login. An error without a grant, such as
-    #: ``unsupported_response_type``, is not redirected. Silent requests,
-    #: such as the OpenID Connect ``prompt=none``, are not concerned.
+    #: after the login. An error raised before a grant is found, such as
+    #: ``unsupported_response_type`` or an error of a request object, is
+    #: deferred too. Silent requests, such as the OpenID Connect
+    #: ``prompt=none``, are not concerned.
     defer_anonymous_errors = True
 
     def __init__(self, scopes_supported=None):
@@ -64,6 +71,51 @@ class AuthorizationServer(Hookable):
     def save_token(self, token, request):
         """Define function to save the generated token into database."""
         raise NotImplementedError()
+
+    def resolve_jwks(self):
+        """Return every key that the server publishes, with their private
+        part: the active key, the retired keys and the next keys. The server
+        signs its JWTs with them, like the ID tokens, and verifies the JWTs
+        that it issued before, like an ``id_token_hint``::
+
+            def resolve_jwks(self):
+                return KeySet.import_key_set(load_private_jwks())
+
+        Return asymmetric keys only, with a ``kid`` each. Publish their
+        public part at the ``jwks_uri`` of the server metadata, with
+        ``as_dict(private=False)``. This method exports the secret of a
+        symmetric key.
+
+        By default, the server has no key.
+
+        :return: a joserfc ``Key`` or ``KeySet``, or ``None``
+        """
+        return None
+
+    def resolve_signing_key(self, alg):
+        """Return the key that signs the JWTs of the server with ``alg``.
+
+        By default, it returns the key of :meth:`resolve_jwks` that can sign
+        with ``alg``. When several keys can, for instance during a key
+        rotation, it raises an error: override this method to return the
+        active key::
+
+            def resolve_signing_key(self, alg):
+                return self.resolve_jwks().get_by_kid(load_active_kid(alg))
+
+        :param alg: the algorithm of the JWT, like ``RS256``
+        :return: a joserfc ``Key``
+        :raises joserfc.errors.MissingKeyError: if no key or several keys can
+            sign with ``alg``
+        """
+        jwks = self.resolve_jwks()
+        if jwks is None:
+            raise MissingKeyError(
+                "The server has no key. Implement 'resolve_jwks' on the "
+                "authorization server."
+            )
+
+        return select_signing_key(jwks, alg)
 
     def generate_token(
         self,
@@ -146,6 +198,7 @@ class AuthorizationServer(Hookable):
         :param func: a function to generate token
         """
         deprecate_missing_arguments("token generator", func, ["request"], stacklevel=5)
+        bind_server(func, self)
         self._token_generators[grant_type] = func
 
     def authenticate_client(self, request, methods, endpoint="token"):
@@ -183,6 +236,7 @@ class AuthorizationServer(Hookable):
         if self._client_auth is None and self.query_client:
             self._client_auth = ClientAuthentication(self.query_client)
 
+        bind_server(func, self)
         self._client_auth.register(method, func)
 
     def register_extension(self, extension):
@@ -276,6 +330,9 @@ class AuthorizationServer(Hookable):
         :param grant_cls: a grant class.
         :param extensions: extensions for the grant class.
         """
+        for extension in extensions or []:
+            bind_server(extension, self)
+
         if hasattr(grant_cls, "check_authorization_endpoint"):
             self._authorization_grants.append((grant_cls, extensions))
         if hasattr(grant_cls, "check_token_endpoint"):
@@ -295,6 +352,15 @@ class AuthorizationServer(Hookable):
             endpoint.server = self
 
         endpoints = self._endpoints.setdefault(endpoint.ENDPOINT_NAME, [])
+        if endpoints and isinstance(endpoint, TokenEndpoint):
+            deprecate(
+                f"Registering several '{endpoint.ENDPOINT_NAME}' endpoints is "
+                "deprecated. To handle several token formats, register them on "
+                "one endpoint with 'register_token_format'.",
+                version="1.11.0",
+                stacklevel=4,
+            )
+
         endpoints.append(endpoint)
 
     def get_authorization_grant(self, request):
@@ -358,9 +424,7 @@ class AuthorizationServer(Hookable):
             grant = self.get_authorization_grant(request)
             grant.authorization_session = session
             grant.validate_no_multiple_request_parameter(request)
-            request.authorization_key = grant.get_authorization_key()
-            if session is not None:
-                request._request_time_loader = partial(_load_request_time, grant)
+            _identify_request(grant, request, session)
 
             grant.validate_consent_request()
             grant.validate_interactions()
@@ -373,13 +437,15 @@ class AuthorizationServer(Hookable):
             # client.
             error.state = request.payload.state
             self.set_error_response_mode(request, grant, error)
+            if grant is None:
+                grant = _create_error_grant(self, request, session)
+
             if self._is_deferred(request, grant, error):
                 error.redirect_uri = None
-                if grant is not None:
-                    grant.interactions = ["login"]
-                    grant._deferred_error = error
-                    _keep_request_time(request)
-                    return grant
+                grant.interactions = ["login"]
+                grant._deferred_error = error
+                _keep_request_time(request)
+                return grant
 
             if session is not None:
                 session.end_request(request)
@@ -397,12 +463,18 @@ class AuthorizationServer(Hookable):
 
     def _is_deferred(self, request, grant, error):
         """Tell if an error must wait for the login of the user before it is
-        redirected. Per RFC 9700 §4.11.2."""
+        redirected. Per RFC 9700 §4.11.2.
+
+        :param request: the authorization request
+        :param grant: the grant of the request. When the error is raised
+            before a grant is found, it is a grant that only keeps the error.
+        :param error: the :class:`~authlib.oauth2.OAuth2Error` of the request
+        """
         return (
             self.defer_anonymous_errors
             and error.redirect_uri is not None
             and not request.user
-            and (grant is None or not grant.silent)
+            and not grant.silent
         )
 
     def get_token_grant(self, request):
@@ -672,6 +744,45 @@ def _create_grant(grant_cls, extensions, request, server):
         for ext in extensions:
             ext(grant)
     return grant
+
+
+class _ErrorGrant(BaseGrant, AuthorizationEndpointMixin):
+    """The grant of an authorization request that has an error before a
+    grant is found, such as ``unsupported_response_type`` or an error of a
+    request object. For an anonymous user, it keeps the error until the
+    login. Per RFC 9700 §4.11.2."""
+
+    def __init__(self, request, server):
+        super().__init__(request, server)
+        self.silent = _is_silent_request(server, request)
+
+
+def _create_error_grant(server, request, session):
+    """Return a grant for an error raised before a grant is found."""
+    grant = _ErrorGrant(request, server)
+    grant.authorization_session = session
+    _identify_request(grant, request, session)
+    return grant
+
+
+def _identify_request(grant, request, session):
+    """Set the key of the authorization request, and let the session load
+    its start time."""
+    request.authorization_key = grant.get_authorization_key()
+    if session is not None:
+        request._request_time_loader = partial(_load_request_time, grant)
+
+
+def _is_silent_request(server, request):
+    """Tell if a registered authorization grant, or one of its extensions,
+    says that the request must be done without any user interaction."""
+    for grant_cls, extensions in server._authorization_grants:
+        for obj in (grant_cls, *(extensions or ())):
+            is_silent_request = getattr(obj, "is_silent_request", None)
+            if is_silent_request is not None and is_silent_request(request):
+                return True
+
+    return False
 
 
 def _check_error_redirect(session, request, error):

@@ -145,6 +145,17 @@ def test_create_client(test_client):
     assert resp["client_secret_expires_at"] == 0
 
 
+def test_private_use_scheme_redirect_uri(test_client):
+    """Per RFC 8252 §7.1, native apps can register a private-use URI scheme
+    redirect URI without a host."""
+    headers = {"Authorization": "bearer abc"}
+    redirect_uri = "com.example.app:/oauth2redirect/example-provider"
+    body = {"client_name": "Authlib", "redirect_uris": [redirect_uri]}
+    rv = test_client.post("/create_client", json=body, headers=headers)
+    resp = json.loads(rv.data)
+    assert resp["redirect_uris"] == [redirect_uri]
+
+
 @pytest.mark.parametrize(
     "method",
     ["none", "private_key_jwt", "tls_client_auth", "self_signed_tls_client_auth"],
