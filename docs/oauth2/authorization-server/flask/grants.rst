@@ -172,7 +172,7 @@ issue a refresh token only for an ``offline`` scope:
         def should_issue_refresh_token(self, client, authorization_code):
             if not client.check_grant_type("refresh_token"):
                 return False
-            return "offline" in scope_to_list(authorization_code.get_scope())
+            return "offline" in scope_to_list(authorization_code.get_scope() or "")
 
 Implicit Grant
 --------------
