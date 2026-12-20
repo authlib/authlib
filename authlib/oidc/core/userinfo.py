@@ -89,8 +89,11 @@ class UserInfoEndpoint(ServerKeysMixin, OpenIDClientKeysMixin, ClientAlgorithmMi
         server: AuthorizationServer | None = None,
         resource_protector: ResourceProtector | None = None,
     ):
-        self.server = server
-        self.resource_protector = resource_protector
+        if server is not None:
+            self.server = server
+
+        if resource_protector is not None:
+            self.resource_protector = resource_protector
 
     def create_endpoint_request(self, request: OAuth2Request):
         return self.server.create_oauth2_request(request)

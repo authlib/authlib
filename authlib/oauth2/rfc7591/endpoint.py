@@ -37,7 +37,9 @@ class ClientRegistrationEndpoint:
     software_statement_leeway = 60
 
     def __init__(self, server=None, claims_classes=None):
-        self.server = server
+        if server is not None:
+            self.server = server
+
         self.claims_classes = claims_classes or [ClientMetadataClaims]
         deprecate_missing_arguments(
             "method", self.generate_client_info, ["client_metadata"]

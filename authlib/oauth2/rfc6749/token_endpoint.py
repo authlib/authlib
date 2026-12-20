@@ -51,7 +51,7 @@ class TokenEndpoint(Endpoint):
         :param token_format: A :class:`~authlib.oauth2.rfc6749.TokenFormat`
             instance.
         """
-        bind_server(token_format, self.server)
+        bind_server(token_format, getattr(self, "server", None))
         self.token_formats.append(token_format)
 
     def authenticate_endpoint_client(self, request):

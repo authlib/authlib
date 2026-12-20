@@ -16,7 +16,9 @@ class ClientConfigurationEndpoint:
     ENDPOINT_NAME = "client_configuration"
 
     def __init__(self, server=None, claims_classes=None):
-        self.server = server
+        if server is not None:
+            self.server = server
+
         self.claims_classes = claims_classes or [ClientMetadataClaims]
 
     def __call__(self, request):

@@ -68,8 +68,6 @@ class OAuth2Request:
         #: HTTP headers
         self.headers = headers or {}
 
-        self.payload = None
-
         #: A hash of the authorization request parameters. It is the same for
         #: all the HTTP requests of one authorization request.
         self.authorization_key = None
@@ -133,4 +131,3 @@ class JsonRequest:
         self.method = method
         self.uri = uri
         self.headers = headers or {}
-        self.payload = None

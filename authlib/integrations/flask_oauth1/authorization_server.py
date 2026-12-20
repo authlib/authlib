@@ -30,8 +30,11 @@ class AuthorizationServer(_AuthorizationServer):
 
     def __init__(self, app=None, query_client=None, token_generator=None):
         self.app = app
-        self.query_client = query_client
-        self.token_generator = token_generator
+        if query_client is not None:
+            self.query_client = query_client
+
+        if token_generator is not None:
+            self.token_generator = token_generator
 
         self._hooks = {
             "exists_nonce": None,
@@ -49,8 +52,7 @@ class AuthorizationServer(_AuthorizationServer):
             self.query_client = query_client
         if token_generator is not None:
             self.token_generator = token_generator
-
-        if self.token_generator is None:
+        elif not hasattr(self, "token_generator"):
             self.token_generator = self.create_token_generator(app)
 
         methods = app.config.get("OAUTH1_SUPPORTED_SIGNATURE_METHODS")

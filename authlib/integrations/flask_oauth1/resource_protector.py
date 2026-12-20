@@ -50,8 +50,12 @@ class ResourceProtector(_ResourceProtector):
     def __init__(
         self, app=None, query_client=None, query_token=None, exists_nonce=None
     ):
-        self.query_client = query_client
-        self.query_token = query_token
+        if query_client is not None:
+            self.query_client = query_client
+
+        if query_token is not None:
+            self.query_token = query_token
+
         self._exists_nonce = exists_nonce
 
         self.app = app

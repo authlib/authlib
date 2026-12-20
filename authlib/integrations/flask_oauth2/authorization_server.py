@@ -51,8 +51,12 @@ class AuthorizationServer(_AuthorizationServer):
 
     def __init__(self, app=None, query_client=None, save_token=None, resolve_jwks=None):
         super().__init__()
-        self._query_client = query_client
-        self._save_token = save_token
+        if query_client is not None:
+            self._query_client = query_client
+
+        if save_token is not None:
+            self._save_token = save_token
+
         self._resolve_jwks = resolve_jwks
         self._error_uris = None
         if app is not None:

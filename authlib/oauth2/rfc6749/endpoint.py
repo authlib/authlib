@@ -50,7 +50,8 @@ class Endpoint:
     ENDPOINT_NAME: str | None = None
 
     def __init__(self, server=None):
-        self.server = server
+        if server is not None:
+            self.server = server
 
     def create_endpoint_request(self, request):
         """Convert framework request to OAuth2Request."""
