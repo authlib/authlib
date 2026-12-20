@@ -98,7 +98,7 @@ class DeviceCodeGrant(BaseGrant, TokenEndpointMixin):
         client = self.authenticate_token_endpoint_client()
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
-                f"The client is not authorized to use 'response_type={self.GRANT_TYPE}'",
+                f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'",
             )
 
         # RFC 6749 §5.2: an unknown device code, or one issued to another
