@@ -173,6 +173,7 @@ def test_insecure_transport(test_client, monkeypatch):
 
 def test_revoke_with_unknown_hint(test_client, client, token):
     """Per RFC 7009 §2.2, an unknown token type hint is ignored."""
+    assert token.is_revoked() is False
     headers = create_basic_header("client-id", "client-secret")
     rv = test_client.post(
         "/oauth/revoke",
@@ -180,7 +181,7 @@ def test_revoke_with_unknown_hint(test_client, client, token):
         headers=headers,
     )
     assert rv.status_code == 200
-    assert token.is_revoked()
+    assert token.is_revoked() is True
 
 
 def test_revoke_with_wrong_hint(test_client, token):
