@@ -165,8 +165,8 @@ class RefreshTokenGrant(BaseGrant, TokenEndpointMixin):
         """Authenticate the user related to this credential. Developers MUST
         implement this method in subclass::
 
-            def authenticate_user(self, credential):
-                return User.get(credential.user_id)
+            def authenticate_user(self, refresh_token):
+                return User.get(refresh_token.user_id)
 
         :param refresh_token: Token object
         :return: user

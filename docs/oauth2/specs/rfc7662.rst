@@ -83,11 +83,11 @@ we need to implement the missing methods:
     }
 
     class MyIntrospectionEndpoint(IntrospectionEndpoint):
-        def query_token(self, token, token_type_hint):
+        def query_token(self, token_string, token_type_hint):
             if token_type_hint == 'access_token':
-                return Token.query.filter_by(access_token=token).first()
+                return Token.query.filter_by(access_token=token_string).first()
             if token_type_hint == 'refresh_token':
-                return Token.query.filter_by(refresh_token=token).first()
+                return Token.query.filter_by(refresh_token=token_string).first()
 
         def introspect_token(self, token):
             return {

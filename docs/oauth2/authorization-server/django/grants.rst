@@ -291,12 +291,12 @@ provides it as a grant type, implement it with a subclass of
             if item.is_refresh_token_active():
                 return item
 
-        def authenticate_user(self, credential):
-            return credential.user
+        def authenticate_user(self, refresh_token):
+            return refresh_token.user
 
-        def revoke_old_credential(self, credential):
+        def revoke_old_credential(self, refresh_token):
             revoked = OAuth2Token.objects.filter(
-                pk=credential.pk, revoked=False
+                pk=refresh_token.pk, revoked=False
             ).update(revoked=True)
             if not revoked:
                 raise InvalidGrantError()

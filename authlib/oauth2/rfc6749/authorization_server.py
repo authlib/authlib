@@ -322,7 +322,7 @@ class AuthorizationServer(Hookable):
         register with this method::
 
             class AuthorizationCodeGrant(grants.AuthorizationCodeGrant):
-                def authenticate_user(self, credential):
+                def authenticate_user(self, authorization_code):
                     # ...
 
             authorization_server.register_grant(AuthorizationCodeGrant)

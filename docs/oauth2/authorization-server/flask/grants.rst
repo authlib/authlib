@@ -269,13 +269,13 @@ provides it as a grant type; implement it with a subclass of
             if item and item.is_refresh_token_active():
                 return item
 
-        def authenticate_user(self, credential):
-            return db.session.get(User, credential.user_id)
+        def authenticate_user(self, refresh_token):
+            return db.session.get(User, refresh_token.user_id)
 
-        def revoke_old_credential(self, credential):
+        def revoke_old_credential(self, refresh_token):
             now = int(time.time())
             revoked = Token.query.filter_by(
-                id=credential.id, refresh_token_revoked_at=0
+                id=refresh_token.id, refresh_token_revoked_at=0
             ).update({'access_token_revoked_at': now, 'refresh_token_revoked_at': now})
             db.session.commit()
             if not revoked:
