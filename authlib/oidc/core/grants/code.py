@@ -185,10 +185,18 @@ class OpenIDCode(OpenIDToken):
 
     Also pass an :class:`~authlib.oauth2.rfc6749.AuthorizationSessionMixin`
     to ``get_consent_grant``. It gives the time of the user authentication.
+
+    With ``refresh_token_offline_access_only=True``, an OpenID Connect request
+    gets a refresh token only when the ``offline_access`` scope is granted, per
+    OpenID Connect Core Section 11.
     """
 
-    def __init__(self, require_nonce=False):
+    refresh_token_offline_access_only = False
+
+    def __init__(self, require_nonce=False, refresh_token_offline_access_only=None):
         self.require_nonce = require_nonce
+        if refresh_token_offline_access_only is not None:
+            self.refresh_token_offline_access_only = refresh_token_offline_access_only
 
     def exists_nonce(self, nonce, request):
         """Check if the given nonce is existing in your database. Developers
@@ -294,9 +302,30 @@ class OpenIDCode(OpenIDToken):
         """
         validate_prompt_none(grant)
 
+    def should_issue_refresh_token(self, grant, original, client, authorization_code):
+        """Issue no refresh token for a code with the ``openid`` scope and
+        without ``offline_access``. Otherwise, let the grant decide.
+
+        :param grant: the grant that exchanges the code
+        :param original: the ``should_issue_refresh_token`` method of the grant
+        :param client: the authenticated client
+        :param authorization_code: the authorization code being exchanged
+        """
+        scopes = scope_to_list(authorization_code.get_scope())
+        if is_openid_scope(scopes) and "offline_access" not in scopes:
+            return False
+
+        return original(client, authorization_code)
+
     def __call__(self, grant):
         bind_server(self, grant.server)
         grant.register_hook(self.process_token, after=grant.create_token_response)
+        if self.refresh_token_offline_access_only:
+            grant.register_hook(
+                self.should_issue_refresh_token,
+                replace=grant.should_issue_refresh_token,
+            )
+
         grant.register_hook(
             self.set_request_authentication,
             before=grant.create_authorization_response,

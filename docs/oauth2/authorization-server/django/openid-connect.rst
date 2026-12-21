@@ -228,6 +228,34 @@ A request without the ``scope`` parameter is not an OpenID Connect request,
 even when ``client.get_allowed_scope()`` gives a default scope with ``openid``.
 The client gets no ID token for it.
 
+Offline Access
+~~~~~~~~~~~~~~
+
+Per OpenID Connect Core Section 11, the ``offline_access`` scope asks for a
+refresh token, to access the UserInfo endpoint when the user is not logged in.
+With ``refresh_token_offline_access_only``, an OpenID Connect request gets a
+refresh token only when the ``offline_access`` scope is granted:
+
+.. code-block:: python
+
+    server.register_grant(
+        AuthorizationCodeGrant,
+        [OpenIDCode(require_nonce=True, refresh_token_offline_access_only=True)],
+    )
+
+The client also needs the ``refresh_token`` grant type, and the server needs a
+``refresh_token_generator`` in ``AUTHLIB_OAUTH2_PROVIDER``. Requests without
+the ``openid`` scope are not affected. The option also applies to the codes of
+the hybrid flow.
+The implicit flow returns no code and no refresh token, so ``offline_access``
+gives no offline access there, as Section 11 requires.
+
+Your application handles the consent. Keep ``offline_access`` in the scope
+that you save in the authorization code only when the user consents to it.
+Also drop it when ``prompt`` does not contain ``consent``, unless your
+application has other rules for offline access. For other refresh token rules,
+re-implement :meth:`~AuthorizationCodeGrant.should_issue_refresh_token`.
+
 Implicit Flow
 -------------
 
