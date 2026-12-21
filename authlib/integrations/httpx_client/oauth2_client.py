@@ -251,9 +251,7 @@ class AsyncOAuth2Client(_OAuth2Client, httpx2.AsyncClient):
 
         return self.token
 
-    def _http_post(
-        self, url, body=None, auth=USE_CLIENT_DEFAULT, headers=None, **kwargs
-    ):
+    def _http_post(self, url, body="", auth=USE_CLIENT_DEFAULT, headers=None, **kwargs):
         return self.post(
             url, data=_form_data(body), headers=headers, auth=auth, **kwargs
         )

@@ -617,7 +617,7 @@ class OAuth2Client:
                 rv[k] = kwargs.pop(k)
         return rv
 
-    def _http_post(self, url, body=None, auth=None, headers=None, **kwargs):
+    def _http_post(self, url, body="", auth=None, headers=None, **kwargs):
         return self.session.post(
             url, data=_form_data(body), headers=headers, auth=auth, **kwargs
         )
