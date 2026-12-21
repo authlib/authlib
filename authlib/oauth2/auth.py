@@ -91,7 +91,7 @@ class ClientAuth:
         self.client_secret = client_secret
         self.encode_client_credentials = encode_client_credentials
 
-        if auth_method in self.DEFAULT_AUTH_METHODS:
+        if isinstance(auth_method, str) and auth_method in self.DEFAULT_AUTH_METHODS:
             auth_method = self.DEFAULT_AUTH_METHODS[auth_method]
         elif isinstance(auth_method, str):
             raise ValueError(
