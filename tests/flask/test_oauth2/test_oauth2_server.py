@@ -4,6 +4,7 @@ from flask import jsonify
 
 from authlib.integrations.flask_oauth2 import ResourceProtector
 from authlib.integrations.flask_oauth2 import current_token
+from authlib.integrations.sqla_oauth2 import SQLAlchemyBearerTokenValidator
 from authlib.integrations.sqla_oauth2 import create_bearer_token_validator
 
 from .models import Token
@@ -234,3 +235,27 @@ def test_returned_error_response(app, test_client, headers):
     assert rv.status_code == 401
     assert "custom" in rv.json
     assert not calls
+
+
+def test_sqlalchemy_bearer_token_validator_subclass(app, test_client, token):
+    """A subclass of SQLAlchemyBearerTokenValidator with the session and the
+    token model finds the token."""
+
+    class MyBearerTokenValidator(SQLAlchemyBearerTokenValidator):
+        session = db.session
+        token_model = Token
+
+    require_oauth = ResourceProtector()
+    require_oauth.register_token_validator(MyBearerTokenValidator())
+
+    @app.route("/my-user")
+    @require_oauth("profile")
+    def my_user():
+        return jsonify(id=current_token.user_id)
+
+    rv = test_client.get("/my-user", headers=create_bearer_header("a1"))
+    assert rv.status_code == 200
+    assert json.loads(rv.data) == {"id": 1}
+
+    rv = test_client.get("/my-user", headers=create_bearer_header("unknown"))
+    assert rv.status_code == 401

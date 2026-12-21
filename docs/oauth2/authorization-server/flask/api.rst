@@ -49,10 +49,14 @@ Server.
     Signal when token is authenticated
 
 
-SQLAlchemy Helper Functions
----------------------------
+SQLAlchemy Helpers
+------------------
 
 .. module:: authlib.integrations.sqla_oauth2
+
+.. autoclass:: SQLAlchemyRevocationEndpoint
+
+.. autoclass:: SQLAlchemyBearerTokenValidator
 
 .. autofunction:: create_query_client_func
 

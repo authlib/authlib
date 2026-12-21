@@ -1,4 +1,6 @@
-import time
+from .endpoints import SQLAlchemyRevocationEndpoint
+from .endpoints import _query_token
+from .validator import SQLAlchemyBearerTokenValidator
 
 
 def create_query_client_func(session, client_model):
@@ -46,61 +48,34 @@ def create_query_token_func(session, token_model):
     """
 
     def query_token(token, token_type_hint):
-        q = session.query(token_model)
-        if token_type_hint == "access_token":
-            return q.filter_by(access_token=token).first()
-        elif token_type_hint == "refresh_token":
-            return q.filter_by(refresh_token=token).first()
-        # without token_type_hint
-        item = q.filter_by(access_token=token).first()
-        if item:
-            return item
-        return q.filter_by(refresh_token=token).first()
+        return _query_token(session, token_model, token, token_type_hint)
 
     return query_token
 
 
 def create_revocation_endpoint(session, token_model):
     """Create a revocation endpoint class with SQLAlchemy session
-    and token model.
+    and token model. It is a subclass of :class:`SQLAlchemyRevocationEndpoint`.
 
     :param session: SQLAlchemy session
     :param token_model: Token model class
     """
-    from authlib.oauth2.rfc7009 import RevocationEndpoint
-
-    query_token = create_query_token_func(session, token_model)
-
-    class _RevocationEndpoint(RevocationEndpoint):
-        def query_token(self, token_string, token_type_hint):
-            return query_token(token_string, token_type_hint)
-
-        def revoke_token(self, token, request):
-            now = int(time.time())
-            token.access_token_revoked_at = now
-            # Per RFC 7009 §2.1, revoking a refresh token also invalidates
-            # the access token.
-            if request.refresh_token is not None:
-                token.refresh_token_revoked_at = now
-
-            session.add(token)
-            session.commit()
-
-    return _RevocationEndpoint
+    return type(
+        "_RevocationEndpoint",
+        (SQLAlchemyRevocationEndpoint,),
+        {"session": session, "token_model": token_model},
+    )
 
 
 def create_bearer_token_validator(session, token_model):
     """Create an bearer token validator class with SQLAlchemy session
-    and token model.
+    and token model. It is a subclass of :class:`SQLAlchemyBearerTokenValidator`.
 
     :param session: SQLAlchemy session
     :param token_model: Token model class
     """
-    from authlib.oauth2.rfc6750 import BearerTokenValidator
-
-    class _BearerTokenValidator(BearerTokenValidator):
-        def authenticate_token(self, token_string):
-            q = session.query(token_model)
-            return q.filter_by(access_token=token_string).first()
-
-    return _BearerTokenValidator
+    return type(
+        "_BearerTokenValidator",
+        (SQLAlchemyBearerTokenValidator,),
+        {"session": session, "token_model": token_model},
+    )

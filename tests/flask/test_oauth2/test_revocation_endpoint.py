@@ -1,6 +1,10 @@
 import pytest
 from flask import json
 
+from authlib.integrations.flask_oauth2 import AuthorizationServer
+from authlib.integrations.sqla_oauth2 import SQLAlchemyRevocationEndpoint
+from authlib.integrations.sqla_oauth2 import create_query_client_func
+from authlib.integrations.sqla_oauth2 import create_query_token_func
 from authlib.integrations.sqla_oauth2 import create_revocation_endpoint
 from authlib.oauth2.rfc6749 import TokenFormat
 from authlib.oauth2.rfc7009 import RevocationEndpoint as BaseRevocationEndpoint
@@ -378,3 +382,35 @@ def test_revoke_access_token_keeps_refresh_token(test_client, token):
 
     assert revoke(test_client, "r1", "access_token").status_code == 200
     assert not token.is_refresh_token_active()
+
+
+def test_sqlalchemy_revocation_endpoint_subclass(app, test_client, token):
+    """A subclass of SQLAlchemyRevocationEndpoint with the session and the
+    token model revokes the token."""
+
+    class MyRevocationEndpoint(SQLAlchemyRevocationEndpoint):
+        session = db.session
+        token_model = Token
+
+    server = AuthorizationServer(
+        app, query_client=create_query_client_func(db.session, Client)
+    )
+    server.register_endpoint(MyRevocationEndpoint)
+
+    @app.route("/oauth/my-revoke", methods=["POST"])
+    def my_revoke_token():
+        return server.create_endpoint_response("revocation")
+
+    headers = create_basic_header("client-id", "client-secret")
+    rv = test_client.post("/oauth/my-revoke", data={"token": "a1"}, headers=headers)
+    assert rv.status_code == 200
+    assert db.session.get(Token, token.id).access_token_revoked_at > 0
+
+
+def test_query_token_without_hint(token):
+    """Without hint, the query function looks for an access token, then for a
+    refresh token."""
+    query_token = create_query_token_func(db.session, Token)
+    assert query_token("a1", None) == token
+    assert query_token("r1", None) == token
+    assert query_token("unknown", None) is None
