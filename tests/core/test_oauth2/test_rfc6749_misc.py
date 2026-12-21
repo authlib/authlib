@@ -9,6 +9,8 @@ import pytest
 from authlib.deprecate import AuthlibDeprecationWarning
 from authlib.oauth2.rfc6749 import AuthorizationServer
 from authlib.oauth2.rfc6749 import AuthorizationSessionMixin
+from authlib.oauth2.rfc6749 import ClientAuthentication
+from authlib.oauth2.rfc6749 import ClientMixin
 from authlib.oauth2.rfc6749 import OAuth2Token
 from authlib.oauth2.rfc6749 import authenticate_client
 from authlib.oauth2.rfc6749 import errors
@@ -341,3 +343,131 @@ def test_generate_token_override_without_request():
     grant = BaseGrant(request, server)
     grant.GRANT_TYPE = "client_credentials"
     assert grant.generate_token() == {"access_token": "client_credentials"}
+
+
+class _FormOAuth2Request(OAuth2Request):
+    def __init__(self, method, uri, data=None, headers=None, with_payload=True):
+        super().__init__(method, uri, headers=headers)
+        self._form = data or {}
+        if with_payload:
+            self.payload = BasicOAuth2Payload(self._form)
+
+    @property
+    def form(self):
+        return self._form
+
+
+class _DemoClient(ClientMixin):
+    def __init__(self, client_id, secret=None, methods=("client_secret_basic",)):
+        self._client_id = client_id
+        self._secret = secret
+        self._methods = methods
+
+    def get_client_id(self):
+        return self._client_id
+
+    def check_client_secret(self, client_secret):
+        return self._secret is not None and client_secret == self._secret
+
+    def check_endpoint_auth_method(self, method, endpoint):
+        return method in self._methods
+
+
+@pytest.mark.parametrize(
+    "basic_pair,form_secret,with_payload,methods",
+    [
+        (b"c1:s1", "s1", True, ["client_secret_basic", "client_secret_post"]),
+        (b"c1:s1", "wrong", True, ["client_secret_basic", "client_secret_post"]),
+        (b"c1:wrong", "s1", True, ["client_secret_basic", "client_secret_post"]),
+        (b"c1:s1", "s1", True, ["client_secret_basic"]),
+        (b"c1:s1", "s1", False, ["client_secret_basic", "client_secret_post"]),
+    ],
+)
+def test_client_authentication_rejects_dual_credentials(
+    basic_pair, form_secret, with_payload, methods
+):
+    """RFC 6749 §2.3 & §5.2: sending both Authorization header and
+    client_secret raises InvalidRequestError."""
+    clients = {
+        "c1": _DemoClient("c1", "s1", ("client_secret_basic", "client_secret_post"))
+    }
+    auth = ClientAuthentication(clients.get)
+    header = "Basic " + base64.b64encode(basic_pair).decode()
+    req = _FormOAuth2Request(
+        "POST",
+        "https://provider.test/token",
+        data={"client_id": "c1", "client_secret": form_secret},
+        headers={"Authorization": header},
+        with_payload=with_payload,
+    )
+    with pytest.raises(errors.InvalidRequestError):
+        auth.authenticate(req, methods, "token")
+
+
+def test_client_authentication_basic_allows_client_id_without_secret():
+    """HTTP Basic with a body client_id (or empty client_secret per RFC 6749
+    §3.1) is accepted."""
+    clients = {
+        "c1": _DemoClient("c1", "s1", ("client_secret_basic", "client_secret_post"))
+    }
+    auth = ClientAuthentication(clients.get)
+    header = "Basic " + base64.b64encode(b"c1:s1").decode()
+    for data in ({"client_id": "c1"}, {"client_id": "c1", "client_secret": ""}):
+        req = _FormOAuth2Request(
+            "POST",
+            "https://provider.test/token",
+            data=data,
+            headers={"Authorization": header},
+        )
+        client = auth.authenticate(
+            req, ["client_secret_basic", "client_secret_post", "none"], "token"
+        )
+        assert client.get_client_id() == "c1"
+        assert req.auth_method == "client_secret_basic"
+
+    bare_req = OAuth2Request(
+        "POST",
+        "https://provider.test/token",
+        headers={"Authorization": header},
+    )
+    bare_client = auth.authenticate(
+        bare_req, ["client_secret_basic", "client_secret_post", "none"], "token"
+    )
+    assert bare_client.get_client_id() == "c1"
+
+
+@pytest.mark.parametrize(
+    "auth_header,body_client_id",
+    [
+        ("Basic " + base64.b64encode(b"c1:wrong").decode(), "unknown"),
+        ("Basic " + base64.b64encode(b"c1:wrong").decode(), "pub"),
+        ("Basic !!!not-base64!!!", "unknown"),
+        ("Bearer some-token", "pub"),
+    ],
+)
+def test_client_authentication_failed_header_returns_401_without_fallthrough(
+    auth_header, body_client_id
+):
+    """RFC 6749 §5.2: failed Authorization header authentication raises 401
+    with WWW-Authenticate instead of falling through to none."""
+    clients = {
+        "c1": _DemoClient("c1", "s1", ("client_secret_basic", "client_secret_post")),
+        "pub": _DemoClient("pub", None, ("none",)),
+    }
+    auth = ClientAuthentication(clients.get)
+    req = _FormOAuth2Request(
+        "POST",
+        "https://provider.test/revoke",
+        data={"token": "t1", "client_id": body_client_id},
+        headers={"Authorization": auth_header},
+    )
+    with pytest.raises(errors.InvalidClientError) as exc_info:
+        auth.authenticate(
+            req,
+            ["client_secret_basic", "client_secret_post", "none"],
+            "revocation",
+        )
+    assert exc_info.value.status_code == 401
+    assert dict(exc_info.value.get_headers())["WWW-Authenticate"].startswith(
+        'Basic error="invalid_client"'
+    )

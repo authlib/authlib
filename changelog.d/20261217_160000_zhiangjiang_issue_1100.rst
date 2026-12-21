@@ -1,0 +1,12 @@
+Fixed
+~~~~~
+
+- Endpoints that authenticate the client respond with ``invalid_request`` when
+  a request sends both an ``Authorization`` header and a ``client_secret``
+  parameter, per :rfc:`6749#section-2.3` and :rfc:`6749#section-5.2`. They
+  used to accept the first matching method. :issue:`1100`
+- A client that sends an invalid ``Authorization`` header gets a 401
+  ``invalid_client`` error with a ``WWW-Authenticate`` header even when the
+  endpoint also allows ``none``, per :rfc:`6749#section-5.2`. It used to fall
+  back to ``none``, returning 400 for an unknown ``client_id`` or
+  authenticating a public client. :issue:`1100`

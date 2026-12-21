@@ -14,6 +14,7 @@ but the concept of naming are introduced in :rfc:`7591`.
 import logging
 
 from .errors import InvalidClientError
+from .errors import InvalidRequestError
 from .util import extract_basic_authorization
 
 log = logging.getLogger(__name__)
@@ -34,7 +35,18 @@ class ClientAuthentication:
         self._methods[method] = func
 
     def authenticate(self, request, methods, endpoint):
+        has_auth_header = bool(request.headers.get("Authorization"))
+        # RFC 6749 §2.3: the client MUST NOT use more than one authentication
+        # method in each request.
+        if has_auth_header and _has_client_secret(request):
+            raise InvalidRequestError(
+                "The client must authenticate with only one method."
+            )
+
         for method in methods:
+            if has_auth_header and method in ("client_secret_post", "none"):
+                continue
+
             func = self._methods[method]
             client = func(self.query_client, request)
             if not client or not client.check_endpoint_auth_method(method, endpoint):
@@ -50,7 +62,7 @@ class ClientAuthentication:
             return client
 
         # RFC 6749 §5.2: a client that used the Authorization header gets a 401.
-        if "client_secret_basic" in methods or request.headers.get("Authorization"):
+        if "client_secret_basic" in methods or has_auth_header:
             raise InvalidClientError(
                 status_code=401,
                 description=f"The client cannot authenticate with methods: {methods}",
@@ -104,6 +116,17 @@ def authenticate_none(query_client, request):
         return client
     log.debug('Authenticate %r via "none" failed', client_id)
     return None
+
+
+def _has_client_secret(request):
+    # Per RFC 6749 §3.1, an empty parameter is treated as omitted.
+    payload = getattr(request, "payload", None)
+    if payload is not None and payload.data and payload.data.get("client_secret"):
+        return True
+    try:
+        return bool(request.form.get("client_secret"))
+    except (AttributeError, NotImplementedError):
+        return False
 
 
 def _validate_client(query_client, client_id, status_code=400):
