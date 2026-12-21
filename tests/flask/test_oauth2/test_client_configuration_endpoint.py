@@ -115,6 +115,25 @@ def test_read_client_without_secret(test_client, client, token):
     assert "client_secret_expires_at" not in resp
 
 
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+def test_unsupported_method(test_client, app, server, token, method):
+    """Per RFC 7592 §2 and RFC 9110 §15.5.6, an unsupported method gets a 405
+    response with the supported methods in the Allow header."""
+
+    @app.route("/configure_client_any/<client_id>", methods=["POST", "PATCH"])
+    def configure_client_any(client_id):
+        return server.create_endpoint_response(
+            ClientConfigurationEndpoint.ENDPOINT_NAME
+        )
+
+    headers = {"Authorization": f"bearer {token.access_token}"}
+    rv = test_client.open(
+        "/configure_client_any/client-id", method=method, headers=headers
+    )
+    assert rv.status_code == 405
+    assert rv.headers["Allow"] == "GET, PUT, DELETE"
+
+
 def test_read_without_valid_token(test_client):
     rv = test_client.get("/configure_client/client-id")
     resp = json.loads(rv.data)

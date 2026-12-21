@@ -25,6 +25,11 @@ class ClientConfigurationEndpoint:
         return self.create_configuration_response(request)
 
     def create_configuration_response(self, request):
+        # Per RFC 7592 §2, an unsupported method gets the appropriate error code.
+        # Per RFC 9110 §15.5.6, a 405 response lists the supported methods.
+        if request.method not in ("GET", "PUT", "DELETE"):
+            return OAuth2Response(405, "", [("Allow", "GET, PUT, DELETE")])
+
         # Per RFC 6750 §3.1, a request without authentication information gets
         # no error code.
         if not request.headers.get("Authorization"):
@@ -63,12 +68,11 @@ class ClientConfigurationEndpoint:
 
         if request.method == "GET":
             return self.create_read_client_response(client, request)
-        elif request.method == "DELETE":
-            return self.create_delete_client_response(client, request)
-        elif request.method == "PUT":
-            return self.create_update_client_response(client, request)
 
-        return None
+        if request.method == "DELETE":
+            return self.create_delete_client_response(client, request)
+
+        return self.create_update_client_response(client, request)
 
     def create_endpoint_request(self, request):
         return self.server.create_json_request(request)
