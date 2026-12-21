@@ -103,7 +103,7 @@ class JWTBearerTokenGenerator(ServerKeysMixin, BearerTokenGenerator):
         result can depend on the client, the user, the scope or the request::
 
             def get_audiences(self, client, user, scope, request):
-                if "admin" in scope_to_list(scope):
+                if "admin" in scope_to_list(scope or ""):
                     return [API_URL, ADMIN_API_URL]
                 return API_URL
 

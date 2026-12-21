@@ -400,7 +400,7 @@ class AuthorizationCodeGrant(BaseGrant, AuthorizationEndpointMixin, TokenEndpoin
             def should_issue_refresh_token(self, client, authorization_code):
                 if not client.check_grant_type("refresh_token"):
                     return False
-                return "offline" in scope_to_list(authorization_code.get_scope())
+                return "offline" in scope_to_list(authorization_code.get_scope() or "")
 
         :param client: the authenticated client.
         :param authorization_code: the authorization code being exchanged.

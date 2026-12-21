@@ -311,7 +311,7 @@ class OpenIDCode(OpenIDToken):
         :param client: the authenticated client
         :param authorization_code: the authorization code being exchanged
         """
-        scopes = scope_to_list(authorization_code.get_scope())
+        scopes = scope_to_list(authorization_code.get_scope() or "")
         if is_openid_scope(scopes) and "offline_access" not in scopes:
             return False
 
