@@ -1,33 +1,37 @@
 import hashlib
 import hmac
 import re
+from collections.abc import Callable
+from typing import Any
 
 from authlib.common.encoding import to_bytes
 from authlib.common.encoding import to_unicode
 from authlib.common.encoding import urlsafe_b64encode
 from authlib.deprecate import deprecate
 
+from ..rfc6749 import AuthorizationEndpointMixin
 from ..rfc6749 import InvalidGrantError
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import OAuth2Request
+from ..rfc6749 import TokenEndpointMixin
 
 CODE_VERIFIER_PATTERN = re.compile(r"^[a-zA-Z0-9\-._~]{43,128}$")
 CODE_CHALLENGE_PATTERN = re.compile(r"^[a-zA-Z0-9\-._~]{43,128}$")
 
 
-def create_s256_code_challenge(code_verifier):
+def create_s256_code_challenge(code_verifier: str) -> str:
     """Create S256 code_challenge with the given code_verifier."""
     data = hashlib.sha256(to_bytes(code_verifier, "ascii")).digest()
     return to_unicode(urlsafe_b64encode(data))
 
 
-def compare_plain_code_challenge(code_verifier, code_challenge):
+def compare_plain_code_challenge(code_verifier: str, code_challenge: str) -> bool:
     # If the "code_challenge_method" from Section 4.3 was "plain",
     # they are compared directly
     return hmac.compare_digest(to_bytes(code_verifier), to_bytes(code_challenge))
 
 
-def compare_s256_code_challenge(code_verifier, code_challenge):
+def compare_s256_code_challenge(code_verifier: str, code_challenge: str) -> bool:
     # BASE64URL-ENCODE(SHA256(ASCII(code_verifier))) == code_challenge
     return hmac.compare_digest(
         to_bytes(create_s256_code_challenge(code_verifier)), to_bytes(code_challenge)
@@ -57,16 +61,16 @@ class CodeChallenge:
     """
 
     #: defaults to "plain" if not present in the request
-    DEFAULT_CODE_CHALLENGE_METHOD = "plain"
+    DEFAULT_CODE_CHALLENGE_METHOD: str = "plain"
     #: supported ``code_challenge_method``
-    SUPPORTED_CODE_CHALLENGE_METHOD = ["plain", "S256"]
+    SUPPORTED_CODE_CHALLENGE_METHOD: list[str] = ["plain", "S256"]
 
-    CODE_CHALLENGE_METHODS = {
+    CODE_CHALLENGE_METHODS: dict[str, Callable[[str, str], bool]] = {
         "plain": compare_plain_code_challenge,
         "S256": compare_s256_code_challenge,
     }
 
-    def __init__(self, required=None):
+    def __init__(self, required: bool | None = None):
         if required is not None:
             deprecate(
                 "The 'required' parameter of 'CodeChallenge' is deprecated. "
@@ -74,9 +78,9 @@ class CodeChallenge:
                 version="1.11",
             )
 
-        self.required = True if required is None else required
+        self.required: bool = True if required is None else required
 
-    def __call__(self, grant):
+    def __call__(self, grant: AuthorizationEndpointMixin[Any, Any]) -> None:
         grant.register_authorization_parameters(
             {"code_challenge": str, "code_challenge_method": str}
         )
@@ -91,8 +95,10 @@ class CodeChallenge:
                 after=validate_token_request,
             )
 
-    def validate_code_challenge(self, grant, redirect_uri):
-        request: OAuth2Request = grant.request
+    def validate_code_challenge(
+        self, grant: AuthorizationEndpointMixin[Any, Any], redirect_uri: str
+    ) -> None:
+        request = grant.request
         challenge = request.payload.data.get("code_challenge")
         method = request.payload.data.get("code_challenge_method")
         if not challenge and not method:
@@ -121,8 +127,10 @@ class CodeChallenge:
         if len(request.payload.datalist.get("code_challenge_method", [])) > 1:
             raise InvalidRequestError("Multiple 'code_challenge_method' in request.")
 
-    def validate_code_verifier(self, grant, result):
-        request: OAuth2Request = grant.request
+    def validate_code_verifier(
+        self, grant: TokenEndpointMixin[Any, Any], result: object
+    ) -> None:
+        request = grant.request
         verifier = request.form.get("code_verifier")
 
         if not verifier and self.is_code_challenge_required(request):
@@ -164,7 +172,7 @@ class CodeChallenge:
         if not func(verifier, challenge):
             raise InvalidGrantError(description="Code challenge failed.")
 
-    def is_code_challenge_required(self, request):
+    def is_code_challenge_required(self, request: OAuth2Request[Any, Any]) -> bool:
         """Tell whether the client must use PKCE for this request.
 
         It is called at the authorization endpoint and at the token endpoint.
@@ -187,7 +195,7 @@ class CodeChallenge:
 
         return request.client.check_endpoint_auth_method("none", "token")
 
-    def get_authorization_code_challenge(self, authorization_code):
+    def get_authorization_code_challenge(self, authorization_code: Any) -> str | None:
         """Get "code_challenge" associated with this authorization code.
         Developers MAY re-implement it in subclass, the default logic::
 
@@ -198,7 +206,9 @@ class CodeChallenge:
         """
         return authorization_code.code_challenge
 
-    def get_authorization_code_challenge_method(self, authorization_code):
+    def get_authorization_code_challenge_method(
+        self, authorization_code: Any
+    ) -> str | None:
         """Get "code_challenge_method" associated with this authorization code.
         Developers MAY re-implement it in subclass, the default logic::
 

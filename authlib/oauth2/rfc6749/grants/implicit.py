@@ -1,5 +1,8 @@
 import logging
+from typing import ClassVar
 
+from .._typevars import ClientT
+from .._typevars import UserT
 from ..errors import AccessDeniedError
 from ..errors import OAuth2Error
 from ..errors import UnauthorizedClientError
@@ -10,7 +13,9 @@ from .base import BaseGrant
 log = logging.getLogger(__name__)
 
 
-class ImplicitGrant(BaseGrant, AuthorizationEndpointMixin):
+class ImplicitGrant(
+    BaseGrant[ClientT, UserT], AuthorizationEndpointMixin[ClientT, UserT]
+):
     """The implicit grant type is used to obtain access tokens (it does not
     support the issuance of refresh tokens) and is optimized for public
     clients known to operate a particular redirection URI.  These clients
@@ -68,18 +73,18 @@ class ImplicitGrant(BaseGrant, AuthorizationEndpointMixin):
     """
 
     #: authorization_code grant type has authorization endpoint
-    AUTHORIZATION_ENDPOINT = True
+    AUTHORIZATION_ENDPOINT: bool = True
     #: Allowed client auth methods for token endpoint
-    TOKEN_ENDPOINT_AUTH_METHODS = ["none"]
+    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = ["none"]
 
-    RESPONSE_TYPES = {"token"}
-    GRANT_TYPE = "implicit"
-    ERROR_RESPONSE_FRAGMENT = True
+    RESPONSE_TYPES: ClassVar[set[str]] = {"token"}
+    GRANT_TYPE: ClassVar[str] = "implicit"
+    ERROR_RESPONSE_FRAGMENT: ClassVar[bool] = True
 
     #: Per RFC 6749 §4.2.2, the access token goes in the fragment.
-    RESPONSE_MODE = "fragment"
+    RESPONSE_MODE: ClassVar[str] = "fragment"
 
-    def validate_authorization_request(self):
+    def validate_authorization_request(self) -> str:
         """The client constructs the request URI by adding the following
         parameters to the query component of the authorization endpoint URI
         using the "application/x-www-form-urlencoded" format.
@@ -127,6 +132,7 @@ class ImplicitGrant(BaseGrant, AuthorizationEndpointMixin):
         redirect_uri = self.validate_authorization_redirect_uri(self.request, client)
 
         response_type = self.request.payload.response_type
+        assert response_type is not None
         if not client.check_response_type(response_type):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'response_type={response_type}'",
@@ -144,7 +150,9 @@ class ImplicitGrant(BaseGrant, AuthorizationEndpointMixin):
             raise error
         return redirect_uri
 
-    def create_authorization_response(self, redirect_uri, grant_user):
+    def create_authorization_response(
+        self, redirect_uri: str, grant_user: UserT | None
+    ) -> AuthorizationResponse:
         """If the resource owner grants the access request, the authorization
         server issues an access token and delivers it to the client by adding
         the following parameters to the fragment component of the redirection

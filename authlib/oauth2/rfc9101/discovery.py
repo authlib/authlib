@@ -1,7 +1,10 @@
+from typing import Any
+from typing import ClassVar
+
 from authlib.oauth2.rfc8414.models import validate_boolean_value
 
 
-class AuthorizationServerMetadata(dict):
+class AuthorizationServerMetadata(dict[str, Any]):
     """Authorization Server Metadata extension for RFC9101 (JAR).
 
     This class can be used with
@@ -14,8 +17,8 @@ class AuthorizationServerMetadata(dict):
         metadata.validate(metadata_classes=[rfc9101.AuthorizationServerMetadata])
     """
 
-    REGISTRY_KEYS = ["require_signed_request_object"]
+    REGISTRY_KEYS: ClassVar[list[str]] = ["require_signed_request_object"]
 
-    def validate_require_signed_request_object(self):
+    def validate_require_signed_request_object(self) -> None:
         """Indicates where authorization request needs to be protected as Request Object and provided through either request or request_uri parameter."""
         validate_boolean_value(self, "require_signed_request_object")

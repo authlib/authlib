@@ -1,7 +1,7 @@
 from authlib.common.urls import urlparse
 
 
-def get_well_known_url(issuer, external=False):
+def get_well_known_url(issuer: str, external: bool = False) -> str:
     """Get well-known URI with issuer via Section 4.1.
 
     :param issuer: URL of the issuer

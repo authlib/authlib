@@ -3,12 +3,15 @@
 https://openid.net/specs/openid-connect-core-1_0.html#ClientAuthentication
 """
 
+from authlib.oauth2.rfc6749._typevars import ClientT
 from authlib.oauth2.rfc7523 import JWTBearerClientAssertion
 
 from .keys import OpenIDClientKeysMixin
 
 
-class ClientSecretJWTAuthentication(OpenIDClientKeysMixin, JWTBearerClientAssertion):
+class ClientSecretJWTAuthentication(
+    OpenIDClientKeysMixin, JWTBearerClientAssertion[ClientT]
+):
     """The ``client_secret_jwt`` client authentication method. The client
     signs the JWT with its secret, using an HMAC algorithm.
 
@@ -32,7 +35,7 @@ class ClientSecretJWTAuthentication(OpenIDClientKeysMixin, JWTBearerClientAssert
     ALGORITHMS = ["HS256", "HS384", "HS512"]
 
 
-class PrivateKeyJWTAuthentication(JWTBearerClientAssertion):
+class PrivateKeyJWTAuthentication(JWTBearerClientAssertion[ClientT]):
     """The ``private_key_jwt`` client authentication method. The client signs
     the JWT with its private key, and the server verifies it with the public
     key of the client.

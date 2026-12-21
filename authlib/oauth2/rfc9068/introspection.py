@@ -1,8 +1,15 @@
+from typing import Any
+from typing import Generic
+
 from authlib.common.errors import ContinueIteration
 from authlib.deprecate import deprecate
 from authlib.oauth2.rfc6750.errors import InvalidTokenError
 
+from ..rfc6749 import AuthorizationServer
 from ..rfc6749 import JsonResponse
+from ..rfc6749 import OAuth2Request
+from ..rfc6749._typevars import ClientT
+from ..rfc6749._typevars import UserT
 from ..rfc7662 import IntrospectionEndpoint
 from .access_tokens import JWTAccessTokens
 from .claims import JWTAccessTokenClaims
@@ -11,7 +18,9 @@ from .claims import _read_unverified_access_token
 from .token_validator import JWTBearerTokenValidator
 
 
-class JWTIntrospectionEndpoint(IntrospectionEndpoint):
+class JWTIntrospectionEndpoint(
+    IntrospectionEndpoint[ClientT, UserT, Any], Generic[ClientT, UserT]
+):
     r"""Deprecated: register a :class:`~authlib.oauth2.rfc9068.JWTAccessTokens`
     token format on an :class:`~authlib.oauth2.rfc7662.IntrospectionEndpoint`
     instead. This class will be removed in 1.11.
@@ -48,7 +57,12 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
     #: Endpoint name to be registered
     ENDPOINT_NAME = "introspection"
 
-    def __init__(self, issuer, server=None, **kwargs):
+    def __init__(
+        self,
+        issuer: str,
+        server: AuthorizationServer[ClientT, UserT] | None = None,
+        **kwargs: Any,
+    ):
         deprecate(
             "'JWTIntrospectionEndpoint' is deprecated. Register a "
             "'JWTAccessTokens' token format on an 'IntrospectionEndpoint' instead.",
@@ -57,7 +71,9 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
         super().__init__(server=server, **kwargs)
         self.issuer = issuer
 
-    def create_endpoint_response(self, request):
+    def create_endpoint_response(
+        self, request: OAuth2Request[ClientT, UserT]
+    ) -> JsonResponse:
         """"""
         self._skip_other_tokens(request)
 
@@ -66,7 +82,7 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
         body = self.create_introspection_payload(token)
         return JsonResponse(body)
 
-    def _skip_other_tokens(self, request):
+    def _skip_other_tokens(self, request: OAuth2Request[ClientT, UserT]) -> None:
         """Pass the other tokens to the next endpoint before the client is
         authenticated, so that the next endpoint authenticates it only once.
         The signature is verified after the client authentication.
@@ -83,7 +99,9 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
         if token.claims.get("iss") != self.issuer:
             raise ContinueIteration()
 
-    def authenticate_token(self, request, client):
+    def authenticate_token(
+        self, request: OAuth2Request[ClientT, UserT], client: ClientT
+    ) -> JWTAccessTokenClaims | None:
         """"""
         self.check_params(request, client)
 
@@ -105,7 +123,9 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
 
         return None
 
-    def create_introspection_payload(self, token: JWTAccessTokenClaims):
+    def create_introspection_payload(
+        self, token: JWTAccessTokenClaims | None
+    ) -> dict[str, Any]:
         if not token:
             return {"active": False}
 
@@ -113,7 +133,7 @@ class JWTIntrospectionEndpoint(IntrospectionEndpoint):
         access_tokens.get_username = self.get_username
         return access_tokens.introspect_token(token)
 
-    def get_jwks(self):
+    def get_jwks(self) -> Any:
         """Return the JWKs that will be used to check the JWT access token signature.
         Developers MUST re-implement this method::
 

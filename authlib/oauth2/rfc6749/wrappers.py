@@ -1,8 +1,12 @@
 import time
+from collections.abc import Mapping
+from typing import Any
+from typing import Self
+from typing import overload
 
 
-class OAuth2Token(dict):
-    def __init__(self, params):
+class OAuth2Token(dict[str, Any]):
+    def __init__(self, params: dict[str, Any]):
         if params.get("expires_at") is not None:
             try:
                 params["expires_at"] = int(params["expires_at"])
@@ -17,7 +21,7 @@ class OAuth2Token(dict):
 
         super().__init__(params)
 
-    def is_expired(self, leeway=60):
+    def is_expired(self, leeway: int = 60) -> bool | None:
         expires_at = self.get("expires_at")
         if expires_at is None:
             return None
@@ -28,8 +32,16 @@ class OAuth2Token(dict):
         expiration_threshold = expires_at - leeway
         return expiration_threshold < time.time()
 
+    @overload
     @classmethod
-    def from_dict(cls, token):
+    def from_dict(cls, token: Mapping[str, Any]) -> Self: ...
+
+    @overload
+    @classmethod
+    def from_dict(cls, token: None) -> None: ...
+
+    @classmethod
+    def from_dict(cls, token: Mapping[str, Any] | None) -> Self | None:
         if token is None or isinstance(token, cls):
             return token
 

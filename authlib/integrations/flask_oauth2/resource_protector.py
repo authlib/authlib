@@ -1,5 +1,12 @@
 import functools
+from collections.abc import Callable
+from collections.abc import Collection
+from collections.abc import Generator
 from contextlib import contextmanager
+from typing import Any
+from typing import ParamSpec
+from typing import TypeVar
+from typing import overload
 
 from flask import g
 from flask import json
@@ -9,13 +16,18 @@ from werkzeug.local import LocalProxy
 from authlib.oauth2 import OAuth2Error
 from authlib.oauth2 import ResourceProtector as _ResourceProtector
 from authlib.oauth2.rfc6749 import MissingAuthorizationError
+from authlib.oauth2.rfc6749 import OAuth2Request
+from authlib.oauth2.rfc6749._typevars import AccessTokenT
 
 from .errors import raise_http_exception
 from .requests import FlaskJsonRequest
 from .signals import token_authenticated
 
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
-class ResourceProtector(_ResourceProtector):
+
+class ResourceProtector(_ResourceProtector[AccessTokenT]):
     """A protecting method for resource servers. Creating a ``require_oauth``
     decorator easily with ResourceProtector::
 
@@ -46,7 +58,7 @@ class ResourceProtector(_ResourceProtector):
 
     """
 
-    def raise_error_response(self, error):
+    def raise_error_response(self, error: OAuth2Error) -> Any:
         """Raise HTTPException for OAuth2Error. Developers can re-implement
         this method to customize the error response.
 
@@ -58,7 +70,9 @@ class ResourceProtector(_ResourceProtector):
         headers = error.get_headers()
         raise_http_exception(status, body, headers)
 
-    def acquire_token(self, scopes=None, **kwargs):
+    def acquire_token(
+        self, scopes: str | Collection[str] | None = None, **kwargs: Any
+    ) -> AccessTokenT:
         """A method to acquire current valid token with the given scope.
 
         :param scopes: a list of scope values
@@ -75,7 +89,9 @@ class ResourceProtector(_ResourceProtector):
         g.authlib_server_oauth2_token = token
         return token
 
-    def acquire_request_token(self, request, scopes=None):
+    def acquire_request_token(
+        self, request: OAuth2Request[Any, Any], scopes: Collection[str] | None = None
+    ) -> AccessTokenT:
         """Acquire the token of the current Flask request with
         :meth:`acquire_token`.
 
@@ -86,7 +102,9 @@ class ResourceProtector(_ResourceProtector):
         return self.acquire_token(scopes)
 
     @contextmanager
-    def acquire(self, scopes=None):
+    def acquire(
+        self, scopes: str | Collection[str] | None = None
+    ) -> Generator[AccessTokenT, None, None]:
         """The with statement of ``require_oauth``. Instead of using a
         decorator, you can use a with statement instead::
 
@@ -101,13 +119,28 @@ class ResourceProtector(_ResourceProtector):
         except OAuth2Error as error:
             self.raise_error_response(error)
 
-    def __call__(self, scopes=None, optional=False, **kwargs):
+    @overload
+    def __call__(
+        self, scopes: Callable[_P, _R], optional: bool = False, **kwargs: Any
+    ) -> Callable[_P, _R]: ...
+
+    @overload
+    def __call__(
+        self,
+        scopes: str | Collection[str] | None = None,
+        optional: bool = False,
+        **kwargs: Any,
+    ) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]: ...
+
+    def __call__(
+        self, scopes: Any = None, optional: bool = False, **kwargs: Any
+    ) -> Any:
         claims = kwargs
         claims["scopes"] = scopes if not callable(scopes) else None
 
-        def decorator(f):
+        def decorator(f: Callable[_P, _R]) -> Callable[_P, _R]:
             @functools.wraps(f)
-            def decorated(*args, **kwargs):
+            def decorated(*args: _P.args, **kwargs: _P.kwargs) -> _R:
                 try:
                     self.acquire_token(**claims)
                 except MissingAuthorizationError as error:
@@ -125,8 +158,8 @@ class ResourceProtector(_ResourceProtector):
         return decorator
 
 
-def _get_current_token():
+def _get_current_token() -> Any:
     return g.get("authlib_server_oauth2_token")
 
 
-current_token = LocalProxy(_get_current_token)
+current_token: Any = LocalProxy(_get_current_token)

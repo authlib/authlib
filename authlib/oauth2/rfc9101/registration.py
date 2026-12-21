@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from joserfc.errors import InvalidClaimError
 
 from authlib.oauth2.claims import BaseClaims
@@ -28,15 +30,15 @@ class ClientMetadataClaims(BaseClaims):
 
     """
 
-    REGISTERED_CLAIMS = [
+    REGISTERED_CLAIMS: ClassVar[list[str]] = [
         "require_signed_request_object",
     ]
 
-    def validate(self, now=None, leeway=0):
+    def validate(self, now: int | None = None, leeway: int = 0) -> None:
         super().validate(now, leeway)
         self.validate_require_signed_request_object()
 
-    def validate_require_signed_request_object(self):
+    def validate_require_signed_request_object(self) -> None:
         self.setdefault("require_signed_request_object", False)
 
         if not isinstance(self["require_signed_request_object"], bool):

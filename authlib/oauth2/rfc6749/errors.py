@@ -31,6 +31,8 @@ client.
 
 """
 
+from typing import Any
+
 from authlib.common.security import is_secure_transport
 from authlib.oauth2.base import OAuth2Error
 from authlib.oauth2.base import quoted_string
@@ -60,7 +62,7 @@ class InsecureTransportError(OAuth2Error):
     description = "OAuth 2 MUST utilize https."
 
     @classmethod
-    def check(cls, uri):
+    def check(cls, uri: str) -> None:
         """Check and raise InsecureTransportError with the given URI."""
         if not is_secure_transport(uri):
             raise cls()
@@ -97,7 +99,7 @@ class InvalidClientError(OAuth2Error):
     error = "invalid_client"
     status_code = 400
 
-    def get_headers(self):
+    def get_headers(self) -> list[tuple[str, str]]:
         headers = super().get_headers()
         if self.status_code == 401:
             error_description = quoted_string(self.get_error_description())
@@ -139,11 +141,11 @@ class UnsupportedResponseTypeError(OAuth2Error):
 
     error = "unsupported_response_type"
 
-    def __init__(self, response_type, *args, **kwargs):
+    def __init__(self, response_type: str, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
         self.response_type = response_type
 
-    def get_error_description(self):
+    def get_error_description(self) -> str:
         return f"response_type={self.response_type} is not supported"
 
 
@@ -156,11 +158,11 @@ class UnsupportedGrantTypeError(OAuth2Error):
 
     error = "unsupported_grant_type"
 
-    def __init__(self, grant_type):
+    def __init__(self, grant_type: str | None):
         super().__init__()
         self.grant_type = grant_type
 
-    def get_error_description(self):
+    def get_error_description(self) -> str:
         return f"grant_type={self.grant_type} is not supported"
 
 
@@ -192,12 +194,12 @@ class AccessDeniedError(OAuth2Error):
 class ForbiddenError(OAuth2Error):
     status_code = 401
 
-    def __init__(self, auth_type=None, realm=None):
+    def __init__(self, auth_type: str | None = None, realm: str | None = None):
         super().__init__()
         self.auth_type = auth_type
         self.realm = realm
 
-    def get_headers(self):
+    def get_headers(self) -> list[tuple[str, str]]:
         headers = super().get_headers()
         if not self.auth_type:
             return headers
@@ -223,13 +225,13 @@ class MissingAuthorizationError(ForbiddenError):
     error = "missing_authorization"
     description = "Missing 'Authorization' in headers."
 
-    def __init__(self, auth_type="Bearer", realm=None):
+    def __init__(self, auth_type: str | None = "Bearer", realm: str | None = None):
         super().__init__(auth_type or "Bearer", realm)
 
-    def get_body(self):
+    def get_body(self) -> list[tuple[str, Any]]:
         return []
 
-    def get_headers(self):
+    def get_headers(self) -> list[tuple[str, str]]:
         headers = OAuth2Error.get_headers(self)
         challenge = self.auth_type or "Bearer"
         if challenge.lower() == "bearer":

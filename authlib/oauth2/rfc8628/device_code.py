@@ -1,8 +1,12 @@
 import logging
+from typing import ClassVar
+from typing import Generic
 
 from ..rfc6749 import BaseGrant
 from ..rfc6749 import JsonResponse
 from ..rfc6749 import TokenEndpointMixin
+from ..rfc6749._typevars import ClientT
+from ..rfc6749._typevars import UserT
 from ..rfc6749.errors import AccessDeniedError
 from ..rfc6749.errors import InvalidGrantError
 from ..rfc6749.errors import InvalidRequestError
@@ -10,12 +14,17 @@ from ..rfc6749.errors import UnauthorizedClientError
 from .errors import AuthorizationPendingError
 from .errors import ExpiredTokenError
 from .errors import SlowDownError
+from .models import DeviceCredentialT
 
 log = logging.getLogger(__name__)
 DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
 
 
-class DeviceCodeGrant(BaseGrant, TokenEndpointMixin):
+class DeviceCodeGrant(
+    BaseGrant[ClientT, UserT],
+    TokenEndpointMixin[ClientT, UserT],
+    Generic[ClientT, UserT, DeviceCredentialT],
+):
     """This OAuth 2.0 [RFC6749] protocol extension enables OAuth clients to
     request user authorization from applications on devices that have
     limited input capabilities or lack a suitable browser.  Such devices
@@ -60,10 +69,14 @@ class DeviceCodeGrant(BaseGrant, TokenEndpointMixin):
         indication that the client should continue to poll.
     """
 
-    GRANT_TYPE = DEVICE_CODE_GRANT_TYPE
-    TOKEN_ENDPOINT_AUTH_METHODS = ["client_secret_basic", "client_secret_post", "none"]
+    GRANT_TYPE: ClassVar[str] = DEVICE_CODE_GRANT_TYPE
+    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = [
+        "client_secret_basic",
+        "client_secret_post",
+        "none",
+    ]
 
-    def validate_token_request(self):
+    def validate_token_request(self) -> None:
         """After displaying instructions to the user, the client creates an
         access token request and sends it to the token endpoint with the
         following parameters:
@@ -112,7 +125,7 @@ class DeviceCodeGrant(BaseGrant, TokenEndpointMixin):
         self.request.client = client
         self.request.credential = credential
 
-    def create_token_response(self):
+    def create_token_response(self) -> JsonResponse:
         """If the access token request is valid and authorized, the
         authorization server issues an access token and optional refresh
         token.
@@ -130,7 +143,7 @@ class DeviceCodeGrant(BaseGrant, TokenEndpointMixin):
         self.save_token(token)
         return JsonResponse(token, headers=self.TOKEN_RESPONSE_HEADER)
 
-    def validate_device_credential(self, credential):
+    def validate_device_credential(self, credential: DeviceCredentialT) -> UserT:
         if credential.is_expired():
             raise ExpiredTokenError()
 
@@ -148,7 +161,7 @@ class DeviceCodeGrant(BaseGrant, TokenEndpointMixin):
 
         raise AuthorizationPendingError()
 
-    def query_device_credential(self, device_code):
+    def query_device_credential(self, device_code: str) -> DeviceCredentialT | None:
         """Get device credential from previously savings via ``DeviceAuthorizationEndpoint``.
         Developers MUST implement it in subclass::
 
@@ -160,7 +173,7 @@ class DeviceCodeGrant(BaseGrant, TokenEndpointMixin):
         """
         raise NotImplementedError()
 
-    def delete_device_credential(self, credential):
+    def delete_device_credential(self, credential: DeviceCredentialT) -> None:
         """Delete the device credential before the token is issued, so that
         the ``device_code`` can be used only once. RFC 8628 does not require
         it. By default, this method does nothing: an approved ``device_code``
@@ -181,7 +194,7 @@ class DeviceCodeGrant(BaseGrant, TokenEndpointMixin):
             :meth:`query_device_credential`.
         """
 
-    def query_user_grant(self, user_code):
+    def query_user_grant(self, user_code: str) -> tuple[UserT, bool] | None:
         """Get user and grant via the given user code. Developers MUST
         implement it in subclass::
 
@@ -199,7 +212,7 @@ class DeviceCodeGrant(BaseGrant, TokenEndpointMixin):
         """
         raise NotImplementedError()
 
-    def should_slow_down(self, credential):
+    def should_slow_down(self, credential: DeviceCredentialT) -> bool:
         """The authorization request is still pending and polling should
         continue, but the interval MUST be increased by 5 seconds for this
         and all subsequent requests.

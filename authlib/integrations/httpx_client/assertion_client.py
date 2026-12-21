@@ -1,3 +1,11 @@
+from collections.abc import Callable
+from collections.abc import Coroutine
+from collections.abc import Mapping
+from typing import Any
+
+from authlib.common.errors import AuthlibBaseError
+from authlib.oauth2.auth import TokenAuth
+from authlib.oauth2.rfc6749 import OAuth2Token
 from authlib.oauth2.rfc7521 import AssertionClient as _AssertionClient
 from authlib.oauth2.rfc7523 import JWTBearerGrant
 
@@ -12,28 +20,31 @@ Response = httpx2.Response
 __all__ = ["AsyncAssertionClient"]
 
 
-class AsyncAssertionClient(_AssertionClient, httpx2.AsyncClient):
-    token_auth_class = OAuth2Auth
-    oauth_error_class = OAuthError
-    JWT_BEARER_GRANT_TYPE = JWTBearerGrant.GRANT_TYPE
-    ASSERTION_METHODS = {
+class AsyncAssertionClient(
+    _AssertionClient[Coroutine[Any, Any, OAuth2Token]], httpx2.AsyncClient
+):
+    token_auth_class: type[TokenAuth] | None = OAuth2Auth
+    token_auth: OAuth2Auth
+    oauth_error_class: type[AuthlibBaseError] = OAuthError
+    JWT_BEARER_GRANT_TYPE: str = JWTBearerGrant.GRANT_TYPE
+    ASSERTION_METHODS: dict[Any, Callable[..., str | bytes]] = {
         JWT_BEARER_GRANT_TYPE: JWTBearerGrant.sign,
     }
-    DEFAULT_GRANT_TYPE = JWT_BEARER_GRANT_TYPE
+    DEFAULT_GRANT_TYPE: str = JWT_BEARER_GRANT_TYPE
 
     def __init__(
         self,
-        token_endpoint,
-        issuer,
-        subject,
-        audience=None,
-        grant_type=None,
-        claims=None,
-        token_placement="header",
-        scope=None,
-        client_id=None,
-        access_token_params=None,
-        **kwargs,
+        token_endpoint: str,
+        issuer: str,
+        subject: str | None,
+        audience: str | list[str] | None = None,
+        grant_type: str | None = None,
+        claims: dict[str, Any] | None = None,
+        token_placement: str = "header",
+        scope: str | None = None,
+        client_id: str | None = None,
+        access_token_params: Mapping[str, Any] | None = None,
+        **kwargs: Any,
     ):
         client_kwargs = extract_client_kwargs(kwargs)
         super(_AssertionClient, self).__init__(**client_kwargs)
@@ -55,7 +66,12 @@ class AsyncAssertionClient(_AssertionClient, httpx2.AsyncClient):
         )
 
     async def request(
-        self, method, url, withhold_token=False, auth=USE_CLIENT_DEFAULT, **kwargs
+        self,
+        method: str,
+        url: httpx2.URL | str,
+        withhold_token: bool = False,
+        auth: Any = USE_CLIENT_DEFAULT,
+        **kwargs: Any,
     ) -> Response:
         """Send request with auto refresh token feature."""
         if not withhold_token and auth is USE_CLIENT_DEFAULT:
@@ -65,7 +81,7 @@ class AsyncAssertionClient(_AssertionClient, httpx2.AsyncClient):
             auth = self.token_auth
         return await super().request(method, url, auth=auth, **kwargs)
 
-    async def _refresh_token(self, data):
+    async def _refresh_token(self, data: dict[str, Any]) -> OAuth2Token:
         resp = await self.request(
             "POST", self.token_endpoint, data=data, withhold_token=True
         )
@@ -73,28 +89,29 @@ class AsyncAssertionClient(_AssertionClient, httpx2.AsyncClient):
         return self.parse_response_token(resp)
 
 
-class AssertionClient(_AssertionClient, httpx2.Client):
-    token_auth_class = OAuth2Auth
-    oauth_error_class = OAuthError
-    JWT_BEARER_GRANT_TYPE = JWTBearerGrant.GRANT_TYPE
-    ASSERTION_METHODS = {
+class AssertionClient(_AssertionClient[OAuth2Token], httpx2.Client):
+    token_auth_class: type[TokenAuth] | None = OAuth2Auth
+    token_auth: OAuth2Auth
+    oauth_error_class: type[AuthlibBaseError] = OAuthError
+    JWT_BEARER_GRANT_TYPE: str = JWTBearerGrant.GRANT_TYPE
+    ASSERTION_METHODS: dict[Any, Callable[..., str | bytes]] = {
         JWT_BEARER_GRANT_TYPE: JWTBearerGrant.sign,
     }
-    DEFAULT_GRANT_TYPE = JWT_BEARER_GRANT_TYPE
+    DEFAULT_GRANT_TYPE: str = JWT_BEARER_GRANT_TYPE
 
     def __init__(
         self,
-        token_endpoint,
-        issuer,
-        subject,
-        audience=None,
-        grant_type=None,
-        claims=None,
-        token_placement="header",
-        scope=None,
-        client_id=None,
-        access_token_params=None,
-        **kwargs,
+        token_endpoint: str,
+        issuer: str,
+        subject: str | None,
+        audience: str | list[str] | None = None,
+        grant_type: str | None = None,
+        claims: dict[str, Any] | None = None,
+        token_placement: str = "header",
+        scope: str | None = None,
+        client_id: str | None = None,
+        access_token_params: Mapping[str, Any] | None = None,
+        **kwargs: Any,
     ):
         client_kwargs = extract_client_kwargs(kwargs)
         super(_AssertionClient, self).__init__(**client_kwargs)
@@ -116,8 +133,13 @@ class AssertionClient(_AssertionClient, httpx2.Client):
         )
 
     def request(
-        self, method, url, withhold_token=False, auth=USE_CLIENT_DEFAULT, **kwargs
-    ):
+        self,
+        method: str,
+        url: httpx2.URL | str,
+        withhold_token: bool = False,
+        auth: Any = USE_CLIENT_DEFAULT,
+        **kwargs: Any,
+    ) -> Response:
         """Send request with auto refresh token feature."""
         if not withhold_token and auth is USE_CLIENT_DEFAULT:
             if not self.token or self.token.is_expired():

@@ -1,6 +1,16 @@
+from typing import TYPE_CHECKING
+from typing import Any
+from typing import cast
+
+from django.http import HttpRequest
 from django.http import HttpResponseRedirect
+from requests import Response
+
+from authlib.common._typing import URLObject
+from authlib.oauth2.rfc6749 import OAuth2Token
 
 from ..base_client import BaseApp
+from ..base_client import FrameworkIntegration
 from ..base_client import OAuth1Mixin
 from ..base_client import OAuth2Mixin
 from ..base_client import OAuthError
@@ -9,16 +19,32 @@ from ..requests_client import OAuth1Session
 from ..requests_client import OAuth2Session
 
 
+def _get_session(request: HttpRequest) -> Any:
+    """Return the session that the session middleware adds to the request."""
+    return cast(Any, request).session
+
+
 class DjangoAppMixin:
-    def save_authorize_data(self, request, **kwargs):
+    if TYPE_CHECKING:
+        # The OAuth mixins provide them.
+        name: str | None
+        framework: FrameworkIntegration
+
+        def create_authorization_url(
+            self, redirect_uri: str | URLObject | None = None, **kwargs: Any
+        ) -> dict[str, Any]: ...
+
+    def save_authorize_data(self, request: HttpRequest, **kwargs: Any) -> None:
         state = kwargs.pop("state", None)
         if state:
             kwargs["flow"] = "authorize"
-            self.framework.set_state_data(request.session, state, kwargs)
+            self.framework.set_state_data(_get_session(request), state, kwargs)
         else:
             raise RuntimeError("Missing state value")
 
-    def authorize_redirect(self, request, redirect_uri=None, **kwargs):
+    def authorize_redirect(
+        self, request: HttpRequest, redirect_uri: str | None = None, **kwargs: Any
+    ) -> HttpResponseRedirect:
         """Create a HTTP Redirect for Authorization Endpoint.
 
         :param request: HTTP request instance from Django view.
@@ -31,10 +57,12 @@ class DjangoAppMixin:
         return HttpResponseRedirect(rv["url"])
 
 
-class DjangoOAuth1App(DjangoAppMixin, OAuth1Mixin, BaseApp):
+class DjangoOAuth1App(DjangoAppMixin, OAuth1Mixin[Response], BaseApp[Response]):
     client_cls = OAuth1Session
 
-    def authorize_access_token(self, request, **kwargs):
+    def authorize_access_token(
+        self, request: HttpRequest, **kwargs: Any
+    ) -> dict[str, Any]:
         """Fetch access token in one step.
 
         :param request: HTTP request instance from Django view.
@@ -45,22 +73,28 @@ class DjangoOAuth1App(DjangoAppMixin, OAuth1Mixin, BaseApp):
         if not state:
             raise OAuthError(description='Missing "oauth_token" parameter')
 
-        data = self.framework.get_state_data(request.session, state)
+        data = self.framework.get_state_data(_get_session(request), state)
         if not data:
             raise OAuthError(description='Missing "request_token" in temporary data')
 
         params["request_token"] = data["request_token"]
         params.update(kwargs)
-        self.framework.clear_state_data(request.session, state)
+        self.framework.clear_state_data(_get_session(request), state)
         return self.fetch_access_token(**params)
 
 
-class DjangoOAuth2App(DjangoAppMixin, OAuth2Mixin, OpenIDMixin, BaseApp):
+class DjangoOAuth2App(
+    DjangoAppMixin, OAuth2Mixin[Response], OpenIDMixin, BaseApp[Response]
+):
     client_cls = OAuth2Session
 
     def logout_redirect(
-        self, request, post_logout_redirect_uri=None, id_token_hint=None, **kwargs
-    ):
+        self,
+        request: HttpRequest,
+        post_logout_redirect_uri: str | None = None,
+        id_token_hint: str | None = None,
+        **kwargs: Any,
+    ) -> HttpResponseRedirect:
         """Create a HTTP Redirect for End Session Endpoint (RP-Initiated Logout).
 
         :param request: HTTP request instance from Django view.
@@ -76,7 +110,7 @@ class DjangoOAuth2App(DjangoAppMixin, OAuth2Mixin, OpenIDMixin, BaseApp):
         )
         if result.get("state"):
             self.framework.set_state_data(
-                request.session,
+                _get_session(request),
                 result["state"],
                 {
                     "flow": "logout",
@@ -85,7 +119,7 @@ class DjangoOAuth2App(DjangoAppMixin, OAuth2Mixin, OpenIDMixin, BaseApp):
             )
         return HttpResponseRedirect(result["url"])
 
-    def validate_logout_response(self, request):
+    def validate_logout_response(self, request: HttpRequest) -> dict[str, Any]:
         """Validate the state parameter from the logout callback.
 
         :param request: HTTP request instance from Django view.
@@ -96,15 +130,17 @@ class DjangoOAuth2App(DjangoAppMixin, OAuth2Mixin, OpenIDMixin, BaseApp):
         if not state:
             raise OAuthError(description='Missing "state" parameter')
 
-        state_data = self.framework.get_state_data(request.session, state)
+        state_data = self.framework.get_state_data(_get_session(request), state)
         if not state_data or state_data.get("flow") != "logout":
             raise OAuthError(description='Invalid "state" parameter')
 
-        self.framework.clear_state_data(request.session, state)
+        self.framework.clear_state_data(_get_session(request), state)
         state_data.pop("flow")
         return state_data
 
-    def authorize_access_token(self, request, **kwargs):
+    def authorize_access_token(
+        self, request: HttpRequest, **kwargs: Any
+    ) -> OAuth2Token:
         """Fetch access token in one step.
 
         :param request: HTTP request instance from Django view.
@@ -119,9 +155,11 @@ class DjangoOAuth2App(DjangoAppMixin, OAuth2Mixin, OpenIDMixin, BaseApp):
 
         params = {"code": data.get("code"), "state": data.get("state")}
 
-        state_data = self.framework.get_state_data(request.session, params.get("state"))
+        state_data = self.framework.get_state_data(
+            _get_session(request), params.get("state")
+        )
         params = self._format_state_params(state_data, params)
-        self.framework.clear_state_data(request.session, params.get("state"))
+        self.framework.clear_state_data(_get_session(request), params.get("state"))
 
         claims_options = kwargs.pop("claims_options", None)
         claims_cls = kwargs.pop("claims_cls", None)

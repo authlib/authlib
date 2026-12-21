@@ -1,11 +1,19 @@
 import functools
+from typing import Any
+from typing import Generic
+from typing import cast
 
 from authlib.deprecate import deprecate
 
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import JsonResponse
+from ..rfc6749 import OAuth2Request
 from ..rfc6749 import TokenEndpoint
 from ..rfc6749 import TokenFormat
+from ..rfc6749 import TokenMixin
+from ..rfc6749._typevars import ClientT
+from ..rfc6749._typevars import TokenT
+from ..rfc6749._typevars import UserT
 
 
 class IntrospectionTokenFormat(TokenFormat):
@@ -14,7 +22,9 @@ class IntrospectionTokenFormat(TokenFormat):
     :meth:`~authlib.oauth2.rfc6749.TokenEndpoint.register_token_format`.
     """
 
-    def introspect_token(self, token, request):
+    def introspect_token(
+        self, token: Any, request: OAuth2Request[Any, Any]
+    ) -> dict[str, Any]:
         """Return the introspection response of a token of this format, as a
         dictionary following :rfc:`7662#section-2.2`. Return
         ``{"active": False}`` if the token is not active.
@@ -26,7 +36,9 @@ class IntrospectionTokenFormat(TokenFormat):
         raise NotImplementedError()
 
 
-class IntrospectionEndpoint(TokenEndpoint):
+class IntrospectionEndpoint(
+    TokenEndpoint[ClientT, UserT, TokenT], Generic[ClientT, UserT, TokenT]
+):
     """Implementation of introspection endpoint which is described in
     :rfc:`7662`.
     """
@@ -34,7 +46,9 @@ class IntrospectionEndpoint(TokenEndpoint):
     #: Endpoint name to be registered
     ENDPOINT_NAME = "introspection"
 
-    def authenticate_token(self, request, client):
+    def authenticate_token(
+        self, request: OAuth2Request[ClientT, UserT], client: ClientT
+    ) -> TokenT | Any | None:
         """The protected resource calls the introspection endpoint using an HTTP
         ``POST`` request with parameters sent as
         "application/x-www-form-urlencoded" data. The protected resource sends a
@@ -65,7 +79,7 @@ class IntrospectionEndpoint(TokenEndpoint):
 
         return token if allowed else None
 
-    def _get_token_formats(self):
+    def _get_token_formats(self) -> list[TokenFormat]:
         """Ignore the registered formats that cannot introspect their tokens."""
         return [
             token_format
@@ -73,12 +87,16 @@ class IntrospectionEndpoint(TokenEndpoint):
             if isinstance(token_format, IntrospectionTokenFormat)
         ]
 
-    def check_params(self, request, client):
+    def check_params(
+        self, request: OAuth2Request[ClientT, UserT], client: ClientT
+    ) -> None:
         params = request.form
         if "token" not in params:
             raise InvalidRequestError()
 
-    def create_endpoint_response(self, request):
+    def create_endpoint_response(
+        self, request: OAuth2Request[ClientT, UserT]
+    ) -> JsonResponse:
         """Validate introspection request and create the response.
 
         :returns: an :class:`~authlib.oauth2.rfc6749.OAuth2Response`
@@ -93,7 +111,8 @@ class IntrospectionEndpoint(TokenEndpoint):
         if token is None:
             body = {"active": False}
         elif request.token_format is not None:
-            body = request.token_format.introspect_token(token, request)
+            token_format = cast(IntrospectionTokenFormat, request.token_format)
+            body = token_format.introspect_token(token, request)
         elif token is request.refresh_token:
             body = self._create_refresh_token_payload(token)
         else:
@@ -101,7 +120,7 @@ class IntrospectionEndpoint(TokenEndpoint):
 
         return JsonResponse(body)
 
-    def create_introspection_payload(self, token):
+    def create_introspection_payload(self, token: TokenT | None) -> dict[str, Any]:
         # the token is not active, does not exist on this server, or the
         # protected resource is not allowed to introspect this particular
         # token, then the authorization server MUST return an introspection
@@ -115,14 +134,19 @@ class IntrospectionEndpoint(TokenEndpoint):
             payload["active"] = True
         return payload
 
-    def _create_refresh_token_payload(self, token):
+    def _create_refresh_token_payload(self, token: TokenT) -> dict[str, Any]:
         """Create the introspection response of a refresh token."""
         if not _is_refresh_token_active(token):
             return {"active": False}
 
         return {"active": True, **self.introspect_refresh_token(token)}
 
-    def check_permission(self, token, client, request):
+    def check_permission(
+        self,
+        token: TokenT | Any,
+        client: ClientT,
+        request: OAuth2Request[ClientT, UserT],
+    ) -> bool:
         """Check if the request has permission to introspect the token. Developers
         MUST implement this method::
 
@@ -145,7 +169,9 @@ class IntrospectionEndpoint(TokenEndpoint):
         """
         raise NotImplementedError()
 
-    def check_refresh_token_permission(self, token, client, request):
+    def check_refresh_token_permission(
+        self, token: TokenT, client: ClientT, request: OAuth2Request[ClientT, UserT]
+    ) -> bool:
         """Check if the request has permission to introspect the refresh token.
         By default, only the client the refresh token was issued to has this
         permission, and :meth:`check_permission` must accept it too.
@@ -160,7 +186,7 @@ class IntrospectionEndpoint(TokenEndpoint):
             token, client, request
         )
 
-    def query_token(self, token_string, token_type_hint):
+    def query_token(self, token_string: str, token_type_hint: str) -> TokenT | None:
         """Get the token from database/storage by the given token string.
         Developers should implement this method::
 
@@ -182,7 +208,7 @@ class IntrospectionEndpoint(TokenEndpoint):
         """
         raise NotImplementedError()
 
-    def introspect_token(self, token):
+    def introspect_token(self, token: TokenT) -> dict[str, Any]:
         """Read given token and return its introspection metadata as a
         dictionary following :rfc:`7662#section-2.2`::
 
@@ -202,7 +228,7 @@ class IntrospectionEndpoint(TokenEndpoint):
         """
         raise NotImplementedError()
 
-    def introspect_refresh_token(self, token):
+    def introspect_refresh_token(self, token: TokenT) -> dict[str, Any]:
         """Return the introspection metadata of an active refresh token. By
         default, it returns the result of :meth:`introspect_token` without
         ``exp`` and ``token_type``, which describe the access token. If your
@@ -223,7 +249,7 @@ class IntrospectionEndpoint(TokenEndpoint):
         }
 
 
-def _is_refresh_token_active(token):
+def _is_refresh_token_active(token: TokenMixin) -> bool:
     """Tell if a refresh token is active, with the 1.9 behavior as a fallback."""
     is_active = getattr(token, "is_refresh_token_active", None)
     if is_active is not None:
@@ -237,7 +263,7 @@ def _is_refresh_token_active(token):
 
 
 @functools.cache
-def _deprecate_missing_refresh_token_active():
+def _deprecate_missing_refresh_token_active() -> None:
     """Warn once that the token model lacks ``is_refresh_token_active``."""
     deprecate(
         "Implement 'is_refresh_token_active' in your token model. Until then, "

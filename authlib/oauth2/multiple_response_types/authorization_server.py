@@ -1,6 +1,14 @@
+from collections.abc import Callable
+from collections.abc import Iterable
+from typing import Any
+
+from ..rfc6749 import AuthorizationEndpointMixin
+from ..rfc6749 import AuthorizationResponse
 from ..rfc6749 import AuthorizationServer
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import OAuth2Error
+from ..rfc6749 import OAuth2Request
+from ..rfc6749 import OAuth2Response
 
 DEFAULT_RESPONSE_MODES = ["query", "fragment"]
 
@@ -20,9 +28,9 @@ class ResponseMode:
     """
 
     #: The ``response_mode`` values that this class encodes.
-    RESPONSE_MODES = []
+    RESPONSE_MODES: list[str] = []
 
-    def validate(self, request, redirect_uri):
+    def validate(self, request: OAuth2Request[Any, Any], redirect_uri: str) -> None:
         """Check that the authorization request can use this response mode.
 
         :param request: the authorization request, with its ``client``
@@ -30,7 +38,7 @@ class ResponseMode:
         :raises OAuth2Error: if the request cannot use this response mode
         """
 
-    def encode(self, response):
+    def encode(self, response: AuthorizationResponse) -> OAuth2Response:
         """Encode an authorization response.
 
         :param response: an :class:`~authlib.oauth2.rfc6749.AuthorizationResponse`
@@ -53,14 +61,14 @@ class MultipleResponseTypes:
         besides ``query`` and ``fragment``
     """
 
-    def __init__(self, response_modes=None):
-        self.response_modes = {
+    def __init__(self, response_modes: Iterable[ResponseMode] | None = None):
+        self.response_modes: dict[str, ResponseMode] = {
             name: response_mode
             for response_mode in response_modes or []
             for name in response_mode.RESPONSE_MODES
         }
 
-    def __call__(self, authorization_server):
+    def __call__(self, authorization_server: AuthorizationServer[Any, Any]) -> None:
         authorization_server.register_authorization_parameters({"response_mode": str})
         authorization_server.register_hook(
             self._set_error_response_mode,
@@ -75,7 +83,7 @@ class MultipleResponseTypes:
             replace=AuthorizationServer.encode_authorization_response,
         )
 
-    def get_server_metadata(self):
+    def get_server_metadata(self) -> dict[str, Any]:
         """Return the server metadata. The ``response_modes_supported`` value
         sets the accepted response modes. It defaults to ``query`` and
         ``fragment``, per RFC 8414 §2::
@@ -87,7 +95,7 @@ class MultipleResponseTypes:
         """
         return {}
 
-    def get_supported_response_modes(self):
+    def get_supported_response_modes(self) -> list[str]:
         """Return the response modes that the server accepts and can encode."""
         metadata = self.get_server_metadata()
         supported = metadata.get("response_modes_supported", DEFAULT_RESPONSE_MODES)
@@ -96,7 +104,9 @@ class MultipleResponseTypes:
             response_mode for response_mode in supported if response_mode in encoded
         ]
 
-    def check_response_mode(self, grant, response_mode):
+    def check_response_mode(
+        self, grant: AuthorizationEndpointMixin[Any, Any], response_mode: str
+    ) -> bool:
         """Check that the request of a grant can use a response mode.
 
         Per OAuth 2.0 Multiple Response Type Encoding Practices §7, access
@@ -112,12 +122,26 @@ class MultipleResponseTypes:
         if response_mode != "query":
             return True
 
-        response_types = set(grant.request.payload.response_type.split())
+        response_type = grant.request.payload.response_type
+        assert response_type is not None
+        response_types = set(response_type.split())
         return not response_types & {"token", "id_token"}
 
     def _set_error_response_mode(
-        self, authorization_server, original, request, grant, error
-    ):
+        self,
+        authorization_server: AuthorizationServer[Any, Any],
+        original: Callable[
+            [
+                OAuth2Request[Any, Any],
+                AuthorizationEndpointMixin[Any, Any] | None,
+                OAuth2Error,
+            ],
+            None,
+        ],
+        request: OAuth2Request[Any, Any],
+        grant: AuthorizationEndpointMixin[Any, Any] | None,
+        error: OAuth2Error,
+    ) -> None:
         """Use the requested response mode for an error raised by
         get_authorization_grant or its hooks, if the server supports it.
 
@@ -144,14 +168,20 @@ class MultipleResponseTypes:
 
         error.response_mode = response_mode
 
-    def resolve_response_mode(self, authorization_server, grant):
+    def resolve_response_mode(
+        self,
+        authorization_server: AuthorizationServer[Any, Any],
+        grant: AuthorizationEndpointMixin[Any, Any],
+    ) -> None:
         """Validate the requested response mode with the authorization request."""
         grant.register_hook(
             self._validate_authorization_request,
             replace=grant.validate_authorization_request,
         )
 
-    def _validate_authorization_request(self, grant, original):
+    def _validate_authorization_request(
+        self, grant: AuthorizationEndpointMixin[Any, Any], original: Callable[[], str]
+    ) -> str:
         """Validate the authorization request, then its response mode.
 
         Per OpenID Connect Core §3.1.2.6, the error response parameters are
@@ -176,7 +206,9 @@ class MultipleResponseTypes:
         self.validate_response_mode(grant, redirect_uri)
         return redirect_uri
 
-    def validate_response_mode(self, grant, redirect_uri):
+    def validate_response_mode(
+        self, grant: AuthorizationEndpointMixin[Any, Any], redirect_uri: str
+    ) -> None:
         """Use the requested response mode for the responses and the errors,
         once the request can use it. Until then, errors use the default
         response mode of the grant. Without a requested response mode, use
@@ -210,7 +242,9 @@ class MultipleResponseTypes:
 
         grant.response_mode = response_mode
 
-    def validate_default_response_mode(self, grant, redirect_uri):
+    def validate_default_response_mode(
+        self, grant: AuthorizationEndpointMixin[Any, Any], redirect_uri: str
+    ) -> None:
         """Check that the request can use the default response mode of the
         grant.
 
@@ -228,7 +262,12 @@ class MultipleResponseTypes:
 
         self.response_modes[grant.RESPONSE_MODE].validate(grant.request, redirect_uri)
 
-    def encode_authorization_response(self, authorization_server, original, response):
+    def encode_authorization_response(
+        self,
+        authorization_server: AuthorizationServer[Any, Any],
+        original: Callable[[AuthorizationResponse], OAuth2Response],
+        response: AuthorizationResponse,
+    ) -> OAuth2Response:
         """Encode the responses of the response modes besides ``query`` and
         ``fragment``.
         """

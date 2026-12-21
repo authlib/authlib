@@ -1,9 +1,18 @@
 import logging
 import time
+from collections.abc import Callable
+from collections.abc import Iterable
+from collections.abc import Mapping
+from typing import Any
+from typing import ClassVar
+from typing import Generic
 
+from authlib.common._typing import ResponseResultT
+from authlib.common._typing import URLObject
 from authlib.common.security import generate_token
 from authlib.common.urls import urlparse
 from authlib.consts import default_user_agent
+from authlib.oauth2.rfc6749 import OAuth2Token
 from authlib.oauth2.rfc6749.util import scope_to_list
 from authlib.oauth2.rfc8414.well_known import (
     get_well_known_url as get_oauth_well_known_url,
@@ -16,18 +25,28 @@ from .errors import MismatchingIssuerError
 from .errors import MismatchingStateError
 from .errors import MissingRequestTokenError
 from .errors import MissingTokenError
+from .framework_integration import FrameworkIntegration
 
 log = logging.getLogger(__name__)
 
 
-class BaseApp:
-    client_cls = None
-    OAUTH_APP_CONFIG = None
+class BaseApp(Generic[ResponseResultT]):
+    """A remote application. Its type argument is what the methods that send
+    a request return: a response, or a coroutine of the response."""
 
-    def request(self, method, url, token=None, **kwargs):
+    client_cls: Any = None
+    OAUTH_APP_CONFIG: ClassVar[dict[str, Any] | None] = None
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        token: Mapping[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> ResponseResultT:
         raise NotImplementedError()
 
-    def get(self, url, **kwargs):
+    def get(self, url: str, **kwargs: Any) -> ResponseResultT:
         """Invoke GET http request.
 
         If ``api_base_url`` configured, shortcut is available::
@@ -36,7 +55,7 @@ class BaseApp:
         """
         return self.request("GET", url, **kwargs)
 
-    def post(self, url, **kwargs):
+    def post(self, url: str, **kwargs: Any) -> ResponseResultT:
         """Invoke POST http request.
 
         If ``api_base_url`` configured, shortcut is available::
@@ -45,7 +64,7 @@ class BaseApp:
         """
         return self.request("POST", url, **kwargs)
 
-    def patch(self, url, **kwargs):
+    def patch(self, url: str, **kwargs: Any) -> ResponseResultT:
         """Invoke PATCH http request.
 
         If ``api_base_url`` configured, shortcut is available::
@@ -54,7 +73,7 @@ class BaseApp:
         """
         return self.request("PATCH", url, **kwargs)
 
-    def put(self, url, **kwargs):
+    def put(self, url: str, **kwargs: Any) -> ResponseResultT:
         """Invoke PUT http request.
 
         If ``api_base_url`` configured, shortcut is available::
@@ -63,7 +82,7 @@ class BaseApp:
         """
         return self.request("PUT", url, **kwargs)
 
-    def delete(self, url, **kwargs):
+    def delete(self, url: str, **kwargs: Any) -> ResponseResultT:
         """Invoke DELETE http request.
 
         If ``api_base_url`` configured, shortcut is available::
@@ -74,11 +93,21 @@ class BaseApp:
 
 
 class _RequestMixin:
-    def _get_requested_token(self, request):
+    _fetch_token: Callable[..., Any] | None
+    api_base_url: str | None
+
+    def _get_requested_token(self, request: Any) -> Any:
         if self._fetch_token and request:
             return self._fetch_token(request)
 
-    def _send_token_request(self, session, method, url, token, kwargs):
+    def _send_token_request(
+        self,
+        session: Any,
+        method: str,
+        url: str,
+        token: Mapping[str, Any] | None,
+        kwargs: dict[str, Any],
+    ) -> Any:
         request = kwargs.pop("request", None)
         withhold_token = kwargs.get("withhold_token")
         if self.api_base_url and not url.startswith(("https://", "http://")):
@@ -98,25 +127,25 @@ class _RequestMixin:
 
 
 class OAuth1Base:
-    client_cls = None
+    client_cls: Any = None
 
     def __init__(
         self,
-        framework,
-        name=None,
-        fetch_token=None,
-        client_id=None,
-        client_secret=None,
-        request_token_url=None,
-        request_token_params=None,
-        access_token_url=None,
-        access_token_params=None,
-        authorize_url=None,
-        authorize_params=None,
-        api_base_url=None,
-        client_kwargs=None,
-        user_agent=None,
-        **kwargs,
+        framework: FrameworkIntegration,
+        name: str | None = None,
+        fetch_token: Callable[..., Any] | None = None,
+        client_id: str | None = None,
+        client_secret: Any = None,
+        request_token_url: str | None = None,
+        request_token_params: Mapping[str, Any] | None = None,
+        access_token_url: str | None = None,
+        access_token_params: Mapping[str, Any] | None = None,
+        authorize_url: str | None = None,
+        authorize_params: Mapping[str, Any] | None = None,
+        api_base_url: str | None = None,
+        client_kwargs: dict[str, Any] | None = None,
+        user_agent: str | None = None,
+        **kwargs: Any,
     ):
         self.framework = framework
         self.name = name
@@ -129,13 +158,13 @@ class OAuth1Base:
         self.authorize_url = authorize_url
         self.authorize_params = authorize_params
         self.api_base_url = api_base_url
-        self.client_kwargs = client_kwargs or {}
+        self.client_kwargs: dict[str, Any] = client_kwargs or {}
 
         self._fetch_token = fetch_token
         self._user_agent = user_agent or default_user_agent
         self._kwargs = kwargs
 
-    def _get_oauth_client(self):
+    def _get_oauth_client(self) -> Any:
         session = self.client_cls(
             self.client_id, self.client_secret, **self.client_kwargs
         )
@@ -143,12 +172,20 @@ class OAuth1Base:
         return session
 
 
-class OAuth1Mixin(_RequestMixin, OAuth1Base):
-    def request(self, method, url, token=None, **kwargs):
+class OAuth1Mixin(_RequestMixin, OAuth1Base, Generic[ResponseResultT]):
+    def request(
+        self,
+        method: str,
+        url: str,
+        token: Mapping[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> ResponseResultT:
         with self._get_oauth_client() as session:
             return self._send_token_request(session, method, url, token, kwargs)
 
-    def create_authorization_url(self, redirect_uri=None, **kwargs):
+    def create_authorization_url(
+        self, redirect_uri: str | URLObject | None = None, **kwargs: Any
+    ) -> dict[str, Any]:
         """Generate the authorization url and state for HTTP redirect.
 
         :param redirect_uri: Callback or redirect URI for authorization.
@@ -170,7 +207,9 @@ class OAuth1Mixin(_RequestMixin, OAuth1Base):
             state = request_token["oauth_token"]
         return {"url": url, "request_token": request_token, "state": state}
 
-    def fetch_access_token(self, request_token=None, **kwargs):
+    def fetch_access_token(
+        self, request_token: Mapping[str, Any] | None = None, **kwargs: Any
+    ) -> dict[str, Any]:
         """Fetch access token in one step.
 
         :param request_token: A previous request token for OAuth 1.
@@ -181,7 +220,7 @@ class OAuth1Mixin(_RequestMixin, OAuth1Base):
             if request_token is None:
                 raise MissingRequestTokenError()
             # merge request token with verifier
-            token = {}
+            token: dict[str, Any] = {}
             token.update(request_token)
             token.update(kwargs)
             client.token = token
@@ -191,27 +230,27 @@ class OAuth1Mixin(_RequestMixin, OAuth1Base):
 
 
 class OAuth2Base:
-    client_cls = None
+    client_cls: Any = None
 
     def __init__(
         self,
-        framework,
-        name=None,
-        fetch_token=None,
-        update_token=None,
-        client_id=None,
-        client_secret=None,
-        access_token_url=None,
-        access_token_params=None,
-        authorize_url=None,
-        authorize_params=None,
-        api_base_url=None,
-        client_kwargs=None,
-        server_metadata_url=None,
-        compliance_fix=None,
-        client_auth_methods=None,
-        user_agent=None,
-        **kwargs,
+        framework: FrameworkIntegration,
+        name: str | None = None,
+        fetch_token: Callable[..., Any] | None = None,
+        update_token: Callable[..., Any] | None = None,
+        client_id: str | None = None,
+        client_secret: Any = None,
+        access_token_url: str | None = None,
+        access_token_params: Mapping[str, Any] | None = None,
+        authorize_url: str | None = None,
+        authorize_params: Mapping[str, Any] | None = None,
+        api_base_url: str | None = None,
+        client_kwargs: dict[str, Any] | None = None,
+        server_metadata_url: str | None = None,
+        compliance_fix: Callable[[Any], Any] | None = None,
+        client_auth_methods: Iterable[Any] | None = None,
+        user_agent: str | None = None,
+        **kwargs: Any,
     ):
         self.framework = framework
         self.name = name
@@ -222,7 +261,7 @@ class OAuth2Base:
         self.authorize_url = authorize_url
         self.authorize_params = authorize_params
         self.api_base_url = api_base_url
-        self.client_kwargs = client_kwargs or {}
+        self.client_kwargs: dict[str, Any] = client_kwargs or {}
 
         self.compliance_fix = compliance_fix
         self.client_auth_methods = client_auth_methods
@@ -232,17 +271,22 @@ class OAuth2Base:
 
         self._server_metadata_url = server_metadata_url
         self._register_kwargs = kwargs
-        self.server_metadata = dict(kwargs)
+        self.server_metadata: dict[str, Any] = dict(kwargs)
 
-    def _on_update_token(self, token, refresh_token=None, access_token=None):
+    def _on_update_token(
+        self,
+        token: OAuth2Token,
+        refresh_token: str | None = None,
+        access_token: str | None = None,
+    ) -> Any:
         raise NotImplementedError()
 
-    def _get_session(self):
+    def _get_session(self) -> Any:
         session = self.client_cls(**self.client_kwargs)
         session.headers["User-Agent"] = self._user_agent
         return session
 
-    def _update_server_metadata(self, metadata):
+    def _update_server_metadata(self, metadata: dict[str, Any]) -> None:
         """Merge the fetched server metadata document.
 
         The issuer of the document must be the issuer given to register, or
@@ -252,6 +296,7 @@ class OAuth2Base:
         if expected := self._register_kwargs.get("issuer"):
             valid = issuer == expected
         else:
+            assert self._server_metadata_url is not None
             valid = _is_metadata_url_issuer(self._server_metadata_url, issuer)
 
         if not valid:
@@ -266,7 +311,7 @@ class OAuth2Base:
         metadata["_loaded_at"] = time.time()
         self.server_metadata.update(metadata)
 
-    def _get_oauth_client(self):
+    def _get_oauth_client(self) -> Any:
         """Create the HTTP client from the application settings.
 
         The fetched server metadata only provides the token endpoint.
@@ -298,7 +343,9 @@ class OAuth2Base:
         return session
 
     @staticmethod
-    def _format_state_params(state_data, params):
+    def _format_state_params(
+        state_data: Mapping[str, Any] | None, params: dict[str, Any]
+    ) -> dict[str, Any]:
         if state_data is None or state_data.get("flow") != "authorize":
             raise MismatchingStateError()
 
@@ -312,8 +359,10 @@ class OAuth2Base:
         return params
 
     @staticmethod
-    def _create_oauth2_authorization_url(client, authorization_endpoint, **kwargs):
-        rv = {}
+    def _create_oauth2_authorization_url(
+        client: Any, authorization_endpoint: str, **kwargs: Any
+    ) -> dict[str, Any]:
+        rv: dict[str, Any] = {}
         if client.code_challenge_method:
             code_verifier = kwargs.get("code_verifier")
             if not code_verifier:
@@ -337,8 +386,13 @@ class OAuth2Base:
         return rv
 
 
-class OAuth2Mixin(_RequestMixin, OAuth2Base):
-    def _on_update_token(self, token, refresh_token=None, access_token=None):
+class OAuth2Mixin(_RequestMixin, OAuth2Base, Generic[ResponseResultT]):
+    def _on_update_token(
+        self,
+        token: OAuth2Token,
+        refresh_token: str | None = None,
+        access_token: str | None = None,
+    ) -> None:
         if callable(self._update_token):
             self._update_token(
                 token,
@@ -351,12 +405,18 @@ class OAuth2Mixin(_RequestMixin, OAuth2Base):
             access_token=access_token,
         )
 
-    def request(self, method, url, token=None, **kwargs):
+    def request(
+        self,
+        method: str,
+        url: str,
+        token: Mapping[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> ResponseResultT:
         self.load_server_metadata()
         with self._get_oauth_client() as session:
             return self._send_token_request(session, method, url, token, kwargs)
 
-    def load_server_metadata(self):
+    def load_server_metadata(self) -> dict[str, Any]:
         if self._server_metadata_url and "_loaded_at" not in self.server_metadata:
             with self._get_session() as session:
                 resp = session.request(
@@ -369,7 +429,9 @@ class OAuth2Mixin(_RequestMixin, OAuth2Base):
 
         return self.server_metadata
 
-    def create_authorization_url(self, redirect_uri=None, **kwargs):
+    def create_authorization_url(
+        self, redirect_uri: str | URLObject | None = None, **kwargs: Any
+    ) -> dict[str, Any]:
         """Generate the authorization url and state for HTTP redirect.
 
         :param redirect_uri: Callback or redirect URI for authorization.
@@ -394,7 +456,9 @@ class OAuth2Mixin(_RequestMixin, OAuth2Base):
                 client, authorization_endpoint, **kwargs
             )
 
-    def fetch_access_token(self, redirect_uri=None, **kwargs):
+    def fetch_access_token(
+        self, redirect_uri: str | URLObject | None = None, **kwargs: Any
+    ) -> OAuth2Token:
         """Fetch access token in the final step.
 
         :param redirect_uri: Callback or Redirect URI that is used in
@@ -410,7 +474,7 @@ class OAuth2Mixin(_RequestMixin, OAuth2Base):
             return client.fetch_token(token_endpoint, **kwargs)
 
 
-def _is_metadata_url_issuer(url, issuer):
+def _is_metadata_url_issuer(url: str, issuer: object) -> bool:
     """Tell if the metadata URL is built from the issuer.
 
     Any issuer is accepted when the URL has no well-known path.

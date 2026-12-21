@@ -12,28 +12,44 @@ but the concept of naming are introduced in :rfc:`7591`.
 """
 
 import logging
+from collections.abc import Callable
+from collections.abc import Collection
+from typing import Any
+from typing import Generic
 
+from ._typevars import ClientT
 from .errors import InvalidClientError
+from .requests import OAuth2Request
 from .util import extract_basic_authorization
 
 log = logging.getLogger(__name__)
 
 __all__ = ["ClientAuthentication"]
 
+_QueryClient = Callable[[str], ClientT | None]
+_ClientAuthMethod = Callable[
+    [_QueryClient[ClientT], OAuth2Request[ClientT, Any]], ClientT | None
+]
 
-class ClientAuthentication:
-    def __init__(self, query_client):
+
+class ClientAuthentication(Generic[ClientT]):
+    def __init__(self, query_client: _QueryClient[ClientT]):
         self.query_client = query_client
-        self._methods = {
+        self._methods: dict[str, _ClientAuthMethod[ClientT]] = {
             "none": authenticate_none,
             "client_secret_basic": authenticate_client_secret_basic,
             "client_secret_post": authenticate_client_secret_post,
         }
 
-    def register(self, method, func):
+    def register(self, method: str, func: _ClientAuthMethod[ClientT]) -> None:
         self._methods[method] = func
 
-    def authenticate(self, request, methods, endpoint):
+    def authenticate(
+        self,
+        request: OAuth2Request[ClientT, Any],
+        methods: Collection[str],
+        endpoint: str,
+    ) -> ClientT:
         for method in methods:
             func = self._methods[method]
             client = func(self.query_client, request)
@@ -59,11 +75,18 @@ class ClientAuthentication:
             description=f"The client cannot authenticate with methods: {methods}",
         )
 
-    def __call__(self, request, methods, endpoint="token"):
+    def __call__(
+        self,
+        request: OAuth2Request[ClientT, Any],
+        methods: Collection[str],
+        endpoint: str = "token",
+    ) -> ClientT:
         return self.authenticate(request, methods, endpoint)
 
 
-def authenticate_client_secret_basic(query_client, request):
+def authenticate_client_secret_basic(
+    query_client: _QueryClient[ClientT], request: OAuth2Request[ClientT, Any]
+) -> ClientT | None:
     """Authenticate client by ``client_secret_basic`` method. The client
     uses HTTP Basic for authentication.
     """
@@ -73,11 +96,14 @@ def authenticate_client_secret_basic(query_client, request):
         if client.check_client_secret(client_secret):
             log.debug('Authenticate %r via "client_secret_basic" success', client_id)
             return client
+
     log.debug('Authenticate %r via "client_secret_basic" failed', client_id)
     return None
 
 
-def authenticate_client_secret_post(query_client, request):
+def authenticate_client_secret_post(
+    query_client: _QueryClient[ClientT], request: OAuth2Request[ClientT, Any]
+) -> ClientT | None:
     """Authenticate client by ``client_secret_post`` method. The client
     uses POST parameters for authentication.
     """
@@ -89,11 +115,14 @@ def authenticate_client_secret_post(query_client, request):
         if client.check_client_secret(client_secret):
             log.debug('Authenticate %r via "client_secret_post" success', client_id)
             return client
+
     log.debug('Authenticate %r via "client_secret_post" failed', client_id)
     return None
 
 
-def authenticate_none(query_client, request):
+def authenticate_none(
+    query_client: _QueryClient[ClientT], request: OAuth2Request[ClientT, Any]
+) -> ClientT | None:
     """Authenticate public client by ``none`` method. The client
     does not have a client secret.
     """
@@ -102,11 +131,14 @@ def authenticate_none(query_client, request):
         client = _validate_client(query_client, client_id)
         log.debug('Authenticate %r via "none" success', client_id)
         return client
+
     log.debug('Authenticate %r via "none" failed', client_id)
     return None
 
 
-def _validate_client(query_client, client_id, status_code=400):
+def _validate_client(
+    query_client: _QueryClient[ClientT], client_id: str | None, status_code: int = 400
+) -> ClientT:
     if client_id is None:
         raise InvalidClientError(
             status_code=status_code,

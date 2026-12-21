@@ -1,10 +1,26 @@
+from collections.abc import Iterable
+from collections.abc import Mapping
+from collections.abc import Sequence
+from typing import Any
+from typing import ClassVar
+from typing import Protocol
+
 from authlib.common.language import is_valid_language_tag
 from authlib.common.security import is_secure_transport
 from authlib.common.urls import is_valid_url
 from authlib.common.urls import urlparse
 
 
-class AuthorizationServerMetadata(dict):
+class _MetadataClass(Protocol):
+    """A metadata extension class, such as
+    :class:`authlib.oauth2.rfc9101.AuthorizationServerMetadata`."""
+
+    REGISTRY_KEYS: ClassVar[list[str]]
+
+    def __init__(self, metadata: Mapping[str, Any], /) -> None: ...
+
+
+class AuthorizationServerMetadata(dict[str, Any]):
     """Define Authorization Server Metadata per :rfc:`8414#section-2`.
 
     The :meth:`validate` method can compose extension classes via the
@@ -16,7 +32,7 @@ class AuthorizationServerMetadata(dict):
         metadata.validate(metadata_classes=[rfc9101.AuthorizationServerMetadata])
     """
 
-    REGISTRY_KEYS = [
+    REGISTRY_KEYS: ClassVar[list[str]] = [
         "issuer",
         "authorization_endpoint",
         "token_endpoint",
@@ -41,7 +57,7 @@ class AuthorizationServerMetadata(dict):
         "code_challenge_methods_supported",
     ]
 
-    def validate_issuer(self):
+    def validate_issuer(self) -> None:
         """REQUIRED. The authorization server's issuer identifier, which is
         a URL that uses the "https" scheme and has no query or fragment
         components.
@@ -62,7 +78,7 @@ class AuthorizationServerMetadata(dict):
         if parsed.query or parsed.fragment:
             raise ValueError('"issuer" has no query or fragment')
 
-    def validate_authorization_endpoint(self):
+    def validate_authorization_endpoint(self) -> None:
         """URL of the authorization server's authorization endpoint
         [RFC6749]. This is REQUIRED unless no grant types are supported
         that use the authorization endpoint.
@@ -78,7 +94,7 @@ class AuthorizationServerMetadata(dict):
         if grant_types_supported & authorization_grant_types:
             raise ValueError('"authorization_endpoint" is required')
 
-    def validate_token_endpoint(self):
+    def validate_token_endpoint(self) -> None:
         """URL of the authorization server's token endpoint [RFC6749]. This
         is REQUIRED unless only the implicit grant type is supported.
         """
@@ -97,7 +113,7 @@ class AuthorizationServerMetadata(dict):
         if not is_secure_transport(url):
             raise ValueError('"token_endpoint" MUST use "https" scheme')
 
-    def validate_jwks_uri(self):
+    def validate_jwks_uri(self) -> None:
         """OPTIONAL.  URL of the authorization server's JWK Set [JWK]
         document.  The referenced document contains the signing key(s) the
         client uses to validate signatures from the authorization server.
@@ -112,7 +128,7 @@ class AuthorizationServerMetadata(dict):
         if url and not is_secure_transport(url):
             raise ValueError('"jwks_uri" MUST use "https" scheme')
 
-    def validate_registration_endpoint(self):
+    def validate_registration_endpoint(self) -> None:
         """OPTIONAL.  URL of the authorization server's OAuth 2.0 Dynamic
         Client Registration endpoint [RFC7591].
         """
@@ -120,7 +136,7 @@ class AuthorizationServerMetadata(dict):
         if url and not is_secure_transport(url):
             raise ValueError('"registration_endpoint" MUST use "https" scheme')
 
-    def validate_scopes_supported(self):
+    def validate_scopes_supported(self) -> None:
         """RECOMMENDED. JSON array containing a list of the OAuth 2.0
         [RFC6749] "scope" values that this authorization server supports.
         Servers MAY choose not to advertise some supported scope values
@@ -128,7 +144,7 @@ class AuthorizationServerMetadata(dict):
         """
         validate_array_value(self, "scopes_supported")
 
-    def validate_response_types_supported(self):
+    def validate_response_types_supported(self) -> None:
         """REQUIRED.  JSON array containing a list of the OAuth 2.0
         "response_type" values that this authorization server supports.
         The array values used are the same as those used with the
@@ -141,7 +157,7 @@ class AuthorizationServerMetadata(dict):
         if not isinstance(response_types_supported, list):
             raise ValueError('"response_types_supported" MUST be JSON array')
 
-    def validate_response_modes_supported(self):
+    def validate_response_modes_supported(self) -> None:
         """OPTIONAL.  JSON array containing a list of the OAuth 2.0
         "response_mode" values that this authorization server supports, as
         specified in "OAuth 2.0 Multiple Response Type Encoding Practices"
@@ -151,7 +167,7 @@ class AuthorizationServerMetadata(dict):
         """
         validate_array_value(self, "response_modes_supported")
 
-    def validate_grant_types_supported(self):
+    def validate_grant_types_supported(self) -> None:
         """OPTIONAL. JSON array containing a list of the OAuth 2.0 grant
         type values that this authorization server supports.  The array
         values used are the same as those used with the "grant_types"
@@ -161,7 +177,7 @@ class AuthorizationServerMetadata(dict):
         """
         validate_array_value(self, "grant_types_supported")
 
-    def validate_token_endpoint_auth_methods_supported(self):
+    def validate_token_endpoint_auth_methods_supported(self) -> None:
         """OPTIONAL.  JSON array containing a list of client authentication
         methods supported by this token endpoint.  Client authentication
         method values are used in the "token_endpoint_auth_method"
@@ -171,7 +187,7 @@ class AuthorizationServerMetadata(dict):
         """
         validate_array_value(self, "token_endpoint_auth_methods_supported")
 
-    def validate_token_endpoint_auth_signing_alg_values_supported(self):
+    def validate_token_endpoint_auth_signing_alg_values_supported(self) -> None:
         """OPTIONAL.  JSON array containing a list of the JWS signing
         algorithms ("alg" values) supported by the token endpoint for the
         signature on the JWT [JWT] used to authenticate the client at the
@@ -188,7 +204,7 @@ class AuthorizationServerMetadata(dict):
             self.token_endpoint_auth_methods_supported,
         )
 
-    def validate_service_documentation(self):
+    def validate_service_documentation(self) -> None:
         """OPTIONAL. URL of a page containing human-readable information
         that developers might want or need to know when using the
         authorization server.  In particular, if the authorization server
@@ -200,7 +216,7 @@ class AuthorizationServerMetadata(dict):
         if value and not is_valid_url(value):
             raise ValueError('"service_documentation" MUST be a URL')
 
-    def validate_ui_locales_supported(self):
+    def validate_ui_locales_supported(self) -> None:
         """OPTIONAL.  Languages and scripts supported for the user interface,
         represented as a JSON array of language tag values from BCP 47
         [RFC5646].  If omitted, the set of supported languages and scripts
@@ -208,7 +224,7 @@ class AuthorizationServerMetadata(dict):
         """
         validate_language_tags_array(self, "ui_locales_supported")
 
-    def validate_op_policy_uri(self):
+    def validate_op_policy_uri(self) -> None:
         """OPTIONAL.  URL that the authorization server provides to the
         person registering the client to read about the authorization
         server's requirements on how the client can use the data provided
@@ -223,7 +239,7 @@ class AuthorizationServerMetadata(dict):
         if value and not is_valid_url(value):
             raise ValueError('"op_policy_uri" MUST be a URL')
 
-    def validate_op_tos_uri(self):
+    def validate_op_tos_uri(self) -> None:
         """OPTIONAL.  URL that the authorization server provides to the
         person registering the client to read about the authorization
         server's terms of service.  The registration process SHOULD
@@ -237,7 +253,7 @@ class AuthorizationServerMetadata(dict):
         if value and not is_valid_url(value):
             raise ValueError('"op_tos_uri" MUST be a URL')
 
-    def validate_revocation_endpoint(self):
+    def validate_revocation_endpoint(self) -> None:
         """OPTIONAL. URL of the authorization server's OAuth 2.0 revocation
         endpoint [RFC7009].
         """
@@ -245,7 +261,7 @@ class AuthorizationServerMetadata(dict):
         if url and not is_secure_transport(url):
             raise ValueError('"revocation_endpoint" MUST use "https" scheme')
 
-    def validate_revocation_endpoint_auth_methods_supported(self):
+    def validate_revocation_endpoint_auth_methods_supported(self) -> None:
         """OPTIONAL.  JSON array containing a list of client authentication
         methods supported by this revocation endpoint.  The valid client
         authentication method values are those registered in the IANA
@@ -256,7 +272,7 @@ class AuthorizationServerMetadata(dict):
         """
         validate_array_value(self, "revocation_endpoint_auth_methods_supported")
 
-    def validate_revocation_endpoint_auth_signing_alg_values_supported(self):
+    def validate_revocation_endpoint_auth_signing_alg_values_supported(self) -> None:
         """OPTIONAL.  JSON array containing a list of the JWS signing
         algorithms ("alg" values) supported by the revocation endpoint for
         the signature on the JWT [JWT] used to authenticate the client at
@@ -273,7 +289,7 @@ class AuthorizationServerMetadata(dict):
             self.revocation_endpoint_auth_methods_supported,
         )
 
-    def validate_introspection_endpoint(self):
+    def validate_introspection_endpoint(self) -> None:
         """OPTIONAL.  URL of the authorization server's OAuth 2.0
         introspection endpoint [RFC7662].
         """
@@ -281,7 +297,7 @@ class AuthorizationServerMetadata(dict):
         if url and not is_secure_transport(url):
             raise ValueError('"introspection_endpoint" MUST use "https" scheme')
 
-    def validate_introspection_endpoint_auth_methods_supported(self):
+    def validate_introspection_endpoint_auth_methods_supported(self) -> None:
         """OPTIONAL.  JSON array containing a list of client authentication
         methods supported by this introspection endpoint.  The valid
         client authentication method values are those registered in the
@@ -294,7 +310,7 @@ class AuthorizationServerMetadata(dict):
         """
         validate_array_value(self, "introspection_endpoint_auth_methods_supported")
 
-    def validate_introspection_endpoint_auth_signing_alg_values_supported(self):
+    def validate_introspection_endpoint_auth_signing_alg_values_supported(self) -> None:
         """OPTIONAL.  JSON array containing a list of the JWS signing
         algorithms ("alg" values) supported by the introspection endpoint
         for the signature on the JWT [JWT] used to authenticate the client
@@ -311,7 +327,7 @@ class AuthorizationServerMetadata(dict):
             self.introspection_endpoint_auth_methods_supported,
         )
 
-    def validate_code_challenge_methods_supported(self):
+    def validate_code_challenge_methods_supported(self) -> None:
         """OPTIONAL.  JSON array containing a list of Proof Key for Code
         Exchange (PKCE) [RFC7636] code challenge methods supported by this
         authorization server.  Code challenge method values are used in
@@ -324,31 +340,31 @@ class AuthorizationServerMetadata(dict):
         validate_array_value(self, "code_challenge_methods_supported")
 
     @property
-    def response_modes_supported(self):
+    def response_modes_supported(self) -> list[str]:
         #: If omitted, the default is ["query", "fragment"]
         return self.get("response_modes_supported", ["query", "fragment"])
 
     @property
-    def grant_types_supported(self):
+    def grant_types_supported(self) -> list[str]:
         #: If omitted, the default value is ["authorization_code", "implicit"]
         return self.get("grant_types_supported", ["authorization_code", "implicit"])
 
     @property
-    def token_endpoint_auth_methods_supported(self):
+    def token_endpoint_auth_methods_supported(self) -> list[str]:
         #: If omitted, the default is "client_secret_basic"
         return self.get(
             "token_endpoint_auth_methods_supported", ["client_secret_basic"]
         )
 
     @property
-    def revocation_endpoint_auth_methods_supported(self):
+    def revocation_endpoint_auth_methods_supported(self) -> list[str]:
         #: If omitted, the default is "client_secret_basic"
         return self.get(
             "revocation_endpoint_auth_methods_supported", ["client_secret_basic"]
         )
 
     @property
-    def introspection_endpoint_auth_methods_supported(self):
+    def introspection_endpoint_auth_methods_supported(self) -> list[str]:
         #: If omitted, the set of supported authentication methods MUST be
         #: determined by other means
         #: here, we use "client_secret_basic"
@@ -356,7 +372,9 @@ class AuthorizationServerMetadata(dict):
             "introspection_endpoint_auth_methods_supported", ["client_secret_basic"]
         )
 
-    def validate(self, metadata_classes=None):
+    def validate(
+        self, metadata_classes: Sequence[type[_MetadataClass]] | None = None
+    ) -> None:
         """Validate all server metadata values.
 
         :param metadata_classes: Optional list of metadata extension classes
@@ -379,7 +397,7 @@ class AuthorizationServerMetadata(dict):
                 for key in instance.REGISTRY_KEYS:
                     object.__getattribute__(instance, f"validate_{key}")()
 
-    def __getattr__(self, key):
+    def __getattr__(self, key: str) -> Any:
         try:
             return object.__getattribute__(self, key)
         except AttributeError as error:
@@ -388,7 +406,9 @@ class AuthorizationServerMetadata(dict):
             raise error
 
 
-def _validate_alg_values(data, key, auth_methods_supported):
+def _validate_alg_values(
+    data: Mapping[str, Any], key: str, auth_methods_supported: Iterable[str]
+) -> None:
     value = data.get(key)
     if value and not isinstance(value, list):
         raise ValueError(f'"{key}" MUST be JSON array')
@@ -403,13 +423,13 @@ def _validate_alg_values(data, key, auth_methods_supported):
         raise ValueError(f'the value "none" MUST NOT be used in "{key}"')
 
 
-def validate_array_value(metadata, key):
+def validate_array_value(metadata: Mapping[str, Any], key: str) -> None:
     values = metadata.get(key)
     if values is not None and not isinstance(values, list):
         raise ValueError(f'"{key}" MUST be JSON array')
 
 
-def validate_language_tags_array(metadata, key):
+def validate_language_tags_array(metadata: Mapping[str, Any], key: str) -> None:
     validate_array_value(metadata, key)
     values = metadata.get(key)
     if values is not None:
@@ -418,7 +438,7 @@ def validate_language_tags_array(metadata, key):
                 raise ValueError(f'"{key}" MUST contain BCP 47 language tags')
 
 
-def validate_boolean_value(metadata, key):
+def validate_boolean_value(metadata: Mapping[str, Any], key: str) -> None:
     if key not in metadata:
         return
     if metadata[key] not in (True, False):

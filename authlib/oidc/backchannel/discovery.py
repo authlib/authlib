@@ -3,8 +3,11 @@
 https://openid.net/specs/openid-connect-backchannel-1_0.html
 """
 
+from typing import Any
+from typing import ClassVar
 
-class OpenIDProviderMetadata(dict):
+
+class OpenIDProviderMetadata(dict[str, Any]):
     """Provider metadata for OIDC Back-Channel Logout 1.0.
 
     This can be used with :ref:`specs/rfc8414` discovery metadata::
@@ -20,12 +23,12 @@ class OpenIDProviderMetadata(dict):
         metadata.validate(metadata_classes=[backchannel.OpenIDProviderMetadata])
     """
 
-    REGISTRY_KEYS = [
+    REGISTRY_KEYS: ClassVar[list[str]] = [
         "backchannel_logout_supported",
         "backchannel_logout_session_supported",
     ]
 
-    def validate_backchannel_logout_supported(self):
+    def validate_backchannel_logout_supported(self) -> None:
         # backchannel §2.1: "backchannel_logout_supported - OPTIONAL. Boolean value
         # specifying whether the OP supports back-channel logout, with true indicating
         # support. If omitted, the default value is false."
@@ -33,7 +36,7 @@ class OpenIDProviderMetadata(dict):
         if value is not None and not isinstance(value, bool):
             raise ValueError('"backchannel_logout_supported" MUST be a boolean')
 
-    def validate_backchannel_logout_session_supported(self):
+    def validate_backchannel_logout_session_supported(self) -> None:
         # backchannel §2.1: "backchannel_logout_session_supported - OPTIONAL. Boolean
         # value specifying whether the OP can pass a sid (session ID) Claim in the
         # Logout Token to identify the RP session with the OP. If supported, the

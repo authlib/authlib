@@ -4,8 +4,10 @@ from authlib.common.urls import urlparse
 
 
 def get_well_known_url(
-    resource_identifier, external=False, suffix="oauth-protected-resource"
-):
+    resource_identifier: str,
+    external: bool = False,
+    suffix: str = "oauth-protected-resource",
+) -> str:
     """Build the well-known metadata URL from a resource identifier
     per :rfc:`9728#section-3.1`.
 

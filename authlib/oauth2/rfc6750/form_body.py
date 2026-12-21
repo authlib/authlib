@@ -4,8 +4,16 @@
 Form-Encoded Body Parameter per :rfc:`6750#section-2.2`.
 """
 
+from collections.abc import Callable
+from collections.abc import Mapping
+from typing import Any
+
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import ResourceProtector
+from ..rfc6749 import TokenValidator
+from ..rfc6749.resource_protector import _ResourceRequest
+
+_ParseAuthorization = Callable[[_ResourceRequest], tuple[TokenValidator[Any], str]]
 
 
 class FormEncodedBodyToken:
@@ -24,13 +32,18 @@ class FormEncodedBodyToken:
         require_oauth.register_extension(FormEncodedBodyToken())
     """
 
-    def __call__(self, protector):
+    def __call__(self, protector: ResourceProtector[Any]) -> None:
         protector.register_hook(
             self._parse_request_authorization,
             replace=ResourceProtector.parse_request_authorization,
         )
 
-    def _parse_request_authorization(self, protector, original, request):
+    def _parse_request_authorization(
+        self,
+        protector: ResourceProtector[Any],
+        original: _ParseAuthorization,
+        request: _ResourceRequest,
+    ) -> tuple[TokenValidator[Any], str]:
         """Return the validator and the token from the body, or call ``original``."""
         token_string = self._get_body_token(request)
         if not token_string:
@@ -46,7 +59,7 @@ class FormEncodedBodyToken:
         validator = protector.get_token_validator("bearer")
         return validator, token_string
 
-    def _get_body_token(self, request):
+    def _get_body_token(self, request: _ResourceRequest) -> str | None:
         """Return the access token sent in the request body, or None."""
         # Per RFC 6750 §2.2, the "Content-Type" header field is set to
         # "application/x-www-form-urlencoded".
@@ -61,7 +74,7 @@ class FormEncodedBodyToken:
             return None
 
         try:
-            form = request.form
+            form: Mapping[str, str] = request.form
         except (AttributeError, NotImplementedError):
             return None
 

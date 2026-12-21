@@ -1,6 +1,20 @@
 import time
+from typing import Any
+from typing import Protocol
 
 from .rfc6749 import AuthorizationSessionMixin
+from .rfc6749 import OAuth2Request
+
+
+class _Session(Protocol):
+    """The session of a web framework, such as ``flask.session`` or
+    ``request.session`` with Django."""
+
+    def get(self, key: str, /) -> Any: ...
+
+    def __setitem__(self, key: str, value: Any, /) -> None: ...
+
+    def __delitem__(self, key: str, /) -> None: ...
 
 
 class AuthorizationSession(AuthorizationSessionMixin):
@@ -45,15 +59,15 @@ class AuthorizationSession(AuthorizationSessionMixin):
     #: The session key of the start times.
     session_key = "authlib_request_times"
 
-    def __init__(self, user, session):
+    def __init__(self, user: Any, session: _Session):
         self.user = user
         self.session = session
 
-    def get_user(self):
+    def get_user(self) -> Any:
         """Return the user given to the constructor."""
         return self.user
 
-    def get_request_time(self, request):
+    def get_request_time(self, request: OAuth2Request[Any, Any]) -> float | None:
         """Return the start time of the authorization request. The first call
         for a request stores the current time in the session.
 
@@ -79,7 +93,7 @@ class AuthorizationSession(AuthorizationSessionMixin):
 
         return start
 
-    def end_request(self, request):
+    def end_request(self, request: OAuth2Request[Any, Any]) -> None:
         """Remove the start time of the authorization request from the
         session.
 

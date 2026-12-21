@@ -15,7 +15,7 @@ class OpenIDClientKeysMixin(ClientKeysMixin):
     secret.
     """
 
-    def resolve_client_secret(self, client) -> str | bytes | None:
+    def resolve_client_secret(self, client: Any) -> str | bytes | None:
         """Return the secret of the client, in plain text. Per OpenID Connect
         Core §10.1, it is the key of the JWTs signed with ``HS256``,
         ``HS384`` or ``HS512``, by the client or by the server. By default,
@@ -39,7 +39,7 @@ class ClientAlgorithmMixin:
     #: The algorithm of the JWTs when the client did not register one.
     DEFAULT_ALGORITHM: str | None = None
 
-    def get_client_algorithm(self, client) -> str | None:
+    def get_client_algorithm(self, client: Any) -> str | None:
         """Return the algorithm of the JWTs of this module for a client: the
         client metadata in ``CLIENT_ALGORITHM_METADATA``, read in
         ``client.client_metadata`` or as an attribute of the client. Without
@@ -61,7 +61,7 @@ class ClientAlgorithmMixin:
         return alg or self.DEFAULT_ALGORITHM
 
 
-def server_signing_key(component, alg: str, client) -> Any:
+def server_signing_key(component: Any, alg: str, client: Any) -> Any:
     """Return the key that signs a JWT of the server for a client: the client
     secret for an HMAC algorithm, the signing key of the server otherwise, or
     ``None`` for ``none``."""
@@ -80,7 +80,7 @@ def server_signing_key(component, alg: str, client) -> Any:
     return component.resolve_signing_key(alg)
 
 
-def server_verification_key(component, alg: str, client) -> Any:
+def server_verification_key(component: Any, alg: str, client: Any) -> Any:
     """Return the keys that verify a JWT of the server for a client: the
     client secret for an HMAC algorithm, the published keys otherwise."""
     # Per OpenID Connect Core §10.1, symmetric signatures use the octets of

@@ -1,7 +1,10 @@
+from typing import Any
+from typing import ClassVar
+
 from authlib.oauth2.rfc8414.models import validate_array_value
 
 
-class AuthorizationServerMetadata(dict):
+class AuthorizationServerMetadata(dict[str, Any]):
     """Authorization Server Metadata extension for RFC9728 (Section 4).
 
     This class can be used with
@@ -14,9 +17,9 @@ class AuthorizationServerMetadata(dict):
         metadata.validate(metadata_classes=[rfc9728.AuthorizationServerMetadata])
     """
 
-    REGISTRY_KEYS = ["protected_resources"]
+    REGISTRY_KEYS: ClassVar[list[str]] = ["protected_resources"]
 
-    def validate_protected_resources(self):
+    def validate_protected_resources(self) -> None:
         """JSON array of resource identifiers for protected
         resources that accept access tokens issued by this authorization
         server (Section 4).

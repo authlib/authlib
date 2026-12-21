@@ -1,9 +1,17 @@
+from typing import Any
+from typing import Generic
+from typing import cast
+
 from ..rfc6749 import InvalidGrantError
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import JsonResponse
+from ..rfc6749 import OAuth2Request
 from ..rfc6749 import TokenEndpoint
 from ..rfc6749 import TokenFormat
 from ..rfc6749 import UnsupportedTokenTypeError
+from ..rfc6749._typevars import ClientT
+from ..rfc6749._typevars import TokenT
+from ..rfc6749._typevars import UserT
 
 
 class RevocationTokenFormat(TokenFormat):
@@ -14,7 +22,7 @@ class RevocationTokenFormat(TokenFormat):
     get an ``unsupported_token_type`` error, per :rfc:`7009#section-2.2.1`.
     """
 
-    def revoke_token(self, token, request):
+    def revoke_token(self, token: Any, request: OAuth2Request[Any, Any]) -> None:
         """Revoke a token of this format.
 
         :param token: The token returned by
@@ -24,7 +32,9 @@ class RevocationTokenFormat(TokenFormat):
         raise NotImplementedError()
 
 
-class RevocationEndpoint(TokenEndpoint):
+class RevocationEndpoint(
+    TokenEndpoint[ClientT, UserT, TokenT], Generic[ClientT, UserT, TokenT]
+):
     """Implementation of revocation endpoint which is described in
     :rfc:`7009`.
     """
@@ -38,7 +48,9 @@ class RevocationEndpoint(TokenEndpoint):
     #: own method with ``check_endpoint_auth_method``.
     CLIENT_AUTH_METHODS = ["client_secret_basic", "client_secret_post", "none"]
 
-    def authenticate_token(self, request, client):
+    def authenticate_token(
+        self, request: OAuth2Request[ClientT, UserT], client: ClientT
+    ) -> TokenT | Any | None:
         """The client constructs the request by including the following
         parameters using the "application/x-www-form-urlencoded" format in
         the HTTP request entity-body:
@@ -68,11 +80,15 @@ class RevocationEndpoint(TokenEndpoint):
 
         return token
 
-    def check_params(self, request, client):
+    def check_params(
+        self, request: OAuth2Request[ClientT, UserT], client: ClientT
+    ) -> None:
         if "token" not in request.form:
             raise InvalidRequestError()
 
-    def create_endpoint_response(self, request):
+    def create_endpoint_response(
+        self, request: OAuth2Request[ClientT, UserT]
+    ) -> JsonResponse:
         """Validate revocation request and create the response for revocation.
         For example, a client may request the revocation of a refresh token
         with the following request::
@@ -96,7 +112,8 @@ class RevocationEndpoint(TokenEndpoint):
         # the authorization server invalidates the token
         if token is not None:
             if request.token_format is not None:
-                request.token_format.revoke_token(token, request)
+                token_format = cast(RevocationTokenFormat, request.token_format)
+                token_format.revoke_token(token, request)
             else:
                 self.revoke_token(token, request)
 
@@ -107,7 +124,7 @@ class RevocationEndpoint(TokenEndpoint):
             )
         return JsonResponse({})
 
-    def query_token(self, token_string, token_type_hint):
+    def query_token(self, token_string: str, token_type_hint: str) -> TokenT | None:
         """Get the token from database/storage by the given token string.
         Developers should implement this method::
 
@@ -126,7 +143,9 @@ class RevocationEndpoint(TokenEndpoint):
         """
         raise NotImplementedError()
 
-    def revoke_token(self, token, request):
+    def revoke_token(
+        self, token: TokenT, request: OAuth2Request[ClientT, UserT]
+    ) -> None:
         """Mark token as revoked. Since token MUST be unique, it would be
         dangerous to delete it. Consider this situation:
 

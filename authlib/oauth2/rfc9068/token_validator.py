@@ -4,19 +4,24 @@
 Implementation of Validating JWT Access Tokens per :rfc:`9068#section-4`.
 """
 
+from collections.abc import Collection
+from typing import Any
+
 from joserfc import jwt
 from joserfc.errors import JoseError
 
 from authlib._joserfc_helpers import import_any_key
+from authlib.oauth2.claims import BaseClaims
 from authlib.oauth2.claims import ClaimsOption
 from authlib.oauth2.rfc6749.resource_protector import TokenValidator
+from authlib.oauth2.rfc6749.resource_protector import _ResourceRequest
 from authlib.oauth2.rfc6750.errors import InsufficientScopeError
 from authlib.oauth2.rfc6750.errors import InvalidTokenError
 
 from .claims import JWTAccessTokenClaims
 
 
-class JWTBearerTokenValidator(TokenValidator):
+class JWTBearerTokenValidator(TokenValidator[JWTAccessTokenClaims]):
     """JWTBearerTokenValidator can protect your resource server endpoints.
 
     :param issuer: The issuer from which tokens will be accepted.
@@ -49,12 +54,14 @@ class JWTBearerTokenValidator(TokenValidator):
         def resource_endpoint(): ...
     """
 
-    def __init__(self, issuer, resource_server, *args, **kwargs):
+    def __init__(
+        self, issuer: str, resource_server: str | None, *args: Any, **kwargs: Any
+    ):
         self.issuer = issuer
         self.resource_server = resource_server
         super().__init__(*args, **kwargs)
 
-    def get_jwks(self):
+    def get_jwks(self) -> Any:
         """Return the JWKs that will be used to check the JWT access token signature.
         Developers MUST re-implement this method. Typically the JWKs are statically
         stored in the resource server configuration, or dynamically downloaded and
@@ -71,13 +78,13 @@ class JWTBearerTokenValidator(TokenValidator):
         """
         raise NotImplementedError()
 
-    def validate_iss(self, claims, iss: "str") -> bool:
+    def validate_iss(self, claims: BaseClaims, iss: str) -> bool:
         # The issuer identifier for the authorization server (which is typically
         # obtained during discovery) MUST exactly match the value of the 'iss'
         # claim.
         return iss == self.issuer
 
-    def authenticate_token(self, token_string):
+    def authenticate_token(self, token_string: str) -> JWTAccessTokenClaims:
         """"""
         # empty docstring avoids to display the irrelevant parent docstring
 
@@ -123,15 +130,16 @@ class JWTBearerTokenValidator(TokenValidator):
 
     def validate_token(
         self,
-        token: JWTAccessTokenClaims,
-        scopes,
-        request,
-        groups=None,
-        roles=None,
-        entitlements=None,
-    ):
+        token: JWTAccessTokenClaims | None,
+        scopes: Collection[str] | None,
+        request: _ResourceRequest,
+        groups: Collection[str] | None = None,
+        roles: Collection[str] | None = None,
+        entitlements: Collection[str] | None = None,
+    ) -> None:
         """"""
         # empty docstring avoids to display the irrelevant parent docstring
+        assert token is not None
         try:
             token.validate()
         except JoseError as exc:

@@ -4,6 +4,10 @@ that sign or verify JWTs."""
 from typing import Any
 
 from joserfc.errors import MissingKeyError
+from joserfc.jwk import GuestProtocol
+from joserfc.jwk import Key
+from joserfc.jwk import KeyCallable
+from joserfc.jwk import KeySet
 
 from authlib._joserfc_helpers import import_any_key
 from authlib._joserfc_helpers import is_hmac_algorithm
@@ -23,7 +27,7 @@ class ServerKeysMixin:
     #: the server.
     server: Any = None
 
-    def resolve_jwks(self) -> Any:
+    def resolve_jwks(self) -> Key | KeySet | None:
         """Return every key that the server publishes, retired keys included.
         They verify the JWTs that the server issued. By default, it calls
         :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks`.
@@ -32,7 +36,7 @@ class ServerKeysMixin:
         """
         return _get_server(self, "resolve_jwks").resolve_jwks()
 
-    def resolve_signing_key(self, alg: str) -> Any:
+    def resolve_signing_key(self, alg: str) -> Key:
         """Return the key that signs the JWTs of the server with ``alg``. By
         default, it calls
         :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_signing_key`.
@@ -55,7 +59,7 @@ class ClientKeysMixin:
     clients.
     """
 
-    def resolve_client_jwks(self, client) -> Any:
+    def resolve_client_jwks(self, client: Any) -> Any:
         """Return the public keys of the client. They verify the JWTs that
         the client signs with an asymmetric algorithm. By default, it calls
         :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks`.
@@ -65,7 +69,7 @@ class ClientKeysMixin:
         """
         return client.get_jwks()
 
-    def resolve_client_secret(self, client) -> str | bytes | None:
+    def resolve_client_secret(self, client: Any) -> str | bytes | None:
         """Return the secret of the client, in plain text, to verify the JWTs
         that the client signs with an HMAC algorithm. A JWT signed with an
         HMAC algorithm is never verified with the keys of the client. By
@@ -80,12 +84,12 @@ class ClientKeysMixin:
         return None
 
 
-def client_key_resolver(component, client):
+def client_key_resolver(component: ClientKeysMixin, client: Any) -> KeyCallable:
     """Return a joserfc key callable that verifies a JWT of a client: with the
     client secret for an HMAC algorithm, with the keys of the client
     otherwise."""
 
-    def resolve_key(obj):
+    def resolve_key(obj: GuestProtocol) -> Any:
         if is_hmac_algorithm(obj.headers()["alg"]):
             return secret_key(
                 component.resolve_client_secret(client),
@@ -103,7 +107,7 @@ def client_key_resolver(component, client):
     return resolve_key
 
 
-def _get_server(component, method: str):
+def _get_server(component: object, method: str) -> Any:
     """Return the authorization server of a component."""
     server = getattr(component, "server", None)
     if server is None:

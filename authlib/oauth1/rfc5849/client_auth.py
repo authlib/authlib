@@ -1,6 +1,9 @@
 import base64
 import hashlib
 import time
+from collections.abc import Callable
+from collections.abc import MutableMapping
+from typing import Any
 
 from authlib.common.encoding import to_native
 from authlib.common.security import generate_token
@@ -26,14 +29,16 @@ CONTENT_TYPE_MULTI_PART = "multipart/form-data"
 
 
 class ClientAuth:
-    SIGNATURE_METHODS = {
+    SIGNATURE_METHODS: dict[str, Callable[[Any, OAuth1Request], str]] = {
         SIGNATURE_HMAC_SHA1: sign_hmac_sha1,
         SIGNATURE_RSA_SHA1: sign_rsa_sha1,
         SIGNATURE_PLAINTEXT: sign_plaintext,
     }
 
     @classmethod
-    def register_signature_method(cls, name, sign):
+    def register_signature_method(
+        cls, name: str, sign: Callable[[Any, OAuth1Request], str]
+    ) -> None:
         """Extend client signature methods.
 
         :param name: A string to represent signature method.
@@ -52,17 +57,17 @@ class ClientAuth:
 
     def __init__(
         self,
-        client_id,
-        client_secret=None,
-        token=None,
-        token_secret=None,
-        redirect_uri=None,
-        rsa_key=None,
-        verifier=None,
-        signature_method=SIGNATURE_HMAC_SHA1,
-        signature_type=SIGNATURE_TYPE_HEADER,
-        realm=None,
-        force_include_body=False,
+        client_id: str,
+        client_secret: str | None = None,
+        token: str | None = None,
+        token_secret: str | None = None,
+        redirect_uri: str | None = None,
+        rsa_key: str | bytes | None = None,
+        verifier: str | None = None,
+        signature_method: str = SIGNATURE_HMAC_SHA1,
+        signature_type: str = SIGNATURE_TYPE_HEADER,
+        realm: str | None = None,
+        force_include_body: bool = False,
     ):
         self.client_id = client_id
         self.client_secret = client_secret
@@ -76,7 +81,9 @@ class ClientAuth:
         self.realm = realm
         self.force_include_body = force_include_body
 
-    def get_oauth_signature(self, method, uri, headers, body):
+    def get_oauth_signature(
+        self, method: str, uri: str, headers: MutableMapping[str, str], body: Any
+    ) -> str:
         """Get an OAuth signature to be used in signing a request.
 
         To satisfy :rfc:`5849#section-3.4.1.2` item 2, if the request argument's
@@ -95,7 +102,7 @@ class ClientAuth:
 
         return sign(self, request)
 
-    def get_oauth_params(self, nonce, timestamp):
+    def get_oauth_params(self, nonce: str, timestamp: str) -> list[tuple[str, str]]:
         oauth_params = [
             ("oauth_nonce", nonce),
             ("oauth_timestamp", timestamp),
@@ -111,7 +118,13 @@ class ClientAuth:
             oauth_params.append(("oauth_verifier", self.verifier))
         return oauth_params
 
-    def _render(self, uri, headers, body, oauth_params):
+    def _render(
+        self,
+        uri: str,
+        headers: MutableMapping[str, str],
+        body: Any,
+        oauth_params: list[tuple[str, str]],
+    ) -> tuple[str, MutableMapping[str, str], Any]:
         if self.signature_type == SIGNATURE_TYPE_HEADER:
             headers = prepare_headers(oauth_params, headers, realm=self.realm)
         elif self.signature_type == SIGNATURE_TYPE_BODY:
@@ -125,7 +138,9 @@ class ClientAuth:
             raise ValueError("Unknown signature type specified.")
         return uri, headers, body
 
-    def sign(self, method, uri, headers, body):
+    def sign(
+        self, method: str, uri: str, headers: MutableMapping[str, str] | None, body: Any
+    ) -> tuple[str, MutableMapping[str, str], Any]:
         """Sign the HTTP request, add OAuth parameters and signature.
 
         :param method: HTTP method of the request.
@@ -168,7 +183,9 @@ class ClientAuth:
         uri, headers, body = self._render(uri, headers, body, oauth_params)
         return uri, headers, body
 
-    def prepare(self, method, uri, headers, body):
+    def prepare(
+        self, method: str, uri: str, headers: MutableMapping[str, str], body: Any
+    ) -> tuple[str, MutableMapping[str, str], Any]:
         """Add OAuth parameters to the request.
 
         Parameters may be included from the body if the content-type is
@@ -195,9 +212,9 @@ class ClientAuth:
         return uri, headers, body
 
 
-def generate_nonce():
+def generate_nonce() -> str:
     return generate_token()
 
 
-def generate_timestamp():
+def generate_timestamp() -> str:
     return str(int(time.time()))

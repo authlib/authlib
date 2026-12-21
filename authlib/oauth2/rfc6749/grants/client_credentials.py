@@ -1,5 +1,8 @@
 import logging
+from typing import ClassVar
 
+from .._typevars import ClientT
+from .._typevars import UserT
 from ..errors import UnauthorizedClientError
 from ..responses import JsonResponse
 from .base import BaseGrant
@@ -8,7 +11,9 @@ from .base import TokenEndpointMixin
 log = logging.getLogger(__name__)
 
 
-class ClientCredentialsGrant(BaseGrant, TokenEndpointMixin):
+class ClientCredentialsGrant(
+    BaseGrant[ClientT, UserT], TokenEndpointMixin[ClientT, UserT]
+):
     """The client can request an access token using only its client
     credentials (or other supported means of authentication) when the
     client is requesting access to the protected resources under its
@@ -29,9 +34,9 @@ class ClientCredentialsGrant(BaseGrant, TokenEndpointMixin):
     :rfc:`6749#section-4.4`
     """
 
-    GRANT_TYPE = "client_credentials"
+    GRANT_TYPE: ClassVar[str] = "client_credentials"
 
-    def validate_token_request(self):
+    def validate_token_request(self) -> None:
         """The client makes a request to the token endpoint by adding the
         following parameters using the "application/x-www-form-urlencoded"
         format per Appendix B with a character encoding of UTF-8 in the HTTP
@@ -76,7 +81,7 @@ class ClientCredentialsGrant(BaseGrant, TokenEndpointMixin):
         self.validate_requested_scope()
         self.request.scope = self.resolve_scope(self.request.payload.scope)
 
-    def create_token_response(self):
+    def create_token_response(self) -> JsonResponse:
         """If the access token request is valid and authorized, the
         authorization server issues an access token as described in
         Section 5.1.  A refresh token SHOULD NOT be included.  If the request

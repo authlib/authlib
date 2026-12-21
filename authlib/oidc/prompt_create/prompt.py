@@ -3,7 +3,10 @@
 https://openid.net/specs/openid-connect-prompt-create-1_0.html
 """
 
+from typing import Any
+
 from authlib.oauth2.base import invalid_error_characters
+from authlib.oauth2.rfc6749 import AuthorizationEndpointMixin
 from authlib.oauth2.rfc6749 import AuthorizationServer
 from authlib.oauth2.rfc6749 import InvalidRequestError
 from authlib.oauth2.rfc8414.models import validate_array_value
@@ -44,13 +47,17 @@ class PromptValues:
     Without ``prompt_values_supported``, the extension does nothing.
     """
 
-    def __call__(self, authorization_server):
+    def __call__(self, authorization_server: AuthorizationServer[Any, Any]) -> None:
         authorization_server.register_hook(
             self.register_grant_hooks,
             after=AuthorizationServer.get_authorization_grant,
         )
 
-    def register_grant_hooks(self, authorization_server, grant):
+    def register_grant_hooks(
+        self,
+        authorization_server: AuthorizationServer[Any, Any],
+        grant: AuthorizationEndpointMixin[Any, Any],
+    ) -> None:
         """Process the ``prompt`` parameter when the grant validates the
         request.
 
@@ -62,7 +69,7 @@ class PromptValues:
         )
         grant.register_hook(self.process_prompt, after=grant.validate_consent_request)
 
-    def get_server_metadata(self):
+    def get_server_metadata(self) -> dict[str, Any]:
         """Return the server metadata, with the ``prompt_values_supported``
         list. It is called during each authorization request, so it can read
         the configuration of the application. An invalid list raises an error
@@ -72,7 +79,7 @@ class PromptValues:
         """
         return {}
 
-    def get_supported_values(self):
+    def get_supported_values(self) -> list[str] | None:
         """Return the ``prompt_values_supported`` server metadata, or
         ``None``.
 
@@ -90,7 +97,9 @@ class PromptValues:
 
         return values
 
-    def validate_prompt_values(self, grant, redirect_uri):
+    def validate_prompt_values(
+        self, grant: AuthorizationEndpointMixin[Any, Any], redirect_uri: str
+    ) -> None:
         """Reject the ``prompt`` values that are not in the
         ``prompt_values_supported`` server metadata. It runs once the client
         and the redirect URI are valid, before the other ``prompt`` rules.
@@ -124,7 +133,9 @@ class PromptValues:
 
             raise InvalidRequestError(f"The 'prompt' value '{value}' is not supported.")
 
-    def process_prompt(self, grant, redirect_uri):
+    def process_prompt(
+        self, grant: AuthorizationEndpointMixin[Any, Any], redirect_uri: str
+    ) -> None:
         """Add ``"create"`` first to ``grant.interactions`` when an anonymous
         user asks for it, and ``prompt_values_supported`` contains it.
 

@@ -3,11 +3,14 @@
 https://openid.net/specs/openid-connect-backchannel-1_0.html
 """
 
+from typing import ClassVar
+
 from joserfc.errors import InvalidClaimError
 
 from authlib.common.security import is_secure_transport
 from authlib.common.urls import is_valid_url
 from authlib.oauth2.claims import BaseClaims
+from authlib.oauth2.claims import _ClaimType
 
 
 class ClientMetadataClaims(BaseClaims):
@@ -30,20 +33,20 @@ class ClientMetadataClaims(BaseClaims):
         )
     """
 
-    REGISTERED_CLAIMS = [
+    REGISTERED_CLAIMS: ClassVar[list[str]] = [
         "backchannel_logout_uri",
         "backchannel_logout_session_required",
     ]
-    CLAIM_TYPES = {
+    CLAIM_TYPES: dict[str, _ClaimType] = {
         "backchannel_logout_uri": str,
         "backchannel_logout_session_required": bool,
     }
 
-    def validate(self, now=None, leeway=0):
+    def validate(self, now: int | None = None, leeway: int = 0) -> None:
         super().validate(now, leeway)
         self._validate_backchannel_logout_uri()
 
-    def _validate_backchannel_logout_uri(self):
+    def _validate_backchannel_logout_uri(self) -> None:
         # backchannel §2.2: "The back-channel logout URI MUST be an absolute URI
         # [...]. The back-channel logout URI MUST NOT include a fragment
         # component."

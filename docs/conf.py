@@ -36,6 +36,9 @@ extensions = [
     "sphinxcontrib.mermaid",
 ]
 
+autodoc_typehints = "description"
+autodoc_typehints_description_target = "documented"
+
 # Shibuya inverts mermaid diagrams in dark mode.
 mermaid_dark_theme = "default"
 mermaid_height = "auto"

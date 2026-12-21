@@ -1,6 +1,11 @@
 import json
 import time
 import weakref
+from collections.abc import Callable
+from collections.abc import Mapping
+from typing import Any
+from typing import Protocol
+from typing import cast
 
 from joserfc import jws
 from joserfc import jwt
@@ -13,8 +18,13 @@ from authlib.deprecate import deprecate
 from authlib.oauth2.form_post import FormPost
 from authlib.oauth2.multiple_response_types import MultipleResponseTypes
 from authlib.oauth2.rfc6749 import AccessDeniedError
+from authlib.oauth2.rfc6749 import AuthorizationEndpointMixin
 from authlib.oauth2.rfc6749 import AuthorizationResponse
+from authlib.oauth2.rfc6749 import AuthorizationServer
+from authlib.oauth2.rfc6749 import AuthorizationSessionMixin
 from authlib.oauth2.rfc6749 import InvalidRequestError
+from authlib.oauth2.rfc6749 import OAuth2Request
+from authlib.oauth2.rfc6749 import OAuth2Response
 from authlib.oauth2.rfc6749 import scope_to_list
 from authlib.oauth2.rfc9470 import get_max_age
 from authlib.oauth2.rfc9470 import is_login_required
@@ -29,9 +39,11 @@ from ..errors import RequestNotSupportedError
 from ..errors import RequestURINotSupportedError
 from ..util import create_half_hash
 
-_warned_servers = weakref.WeakSet()
-_warned_session_servers = weakref.WeakSet()
-_warned_user_info_generators = weakref.WeakSet()
+_warned_servers: weakref.WeakSet[AuthorizationServer[Any, Any]] = weakref.WeakSet()
+_warned_session_servers: weakref.WeakSet[AuthorizationServer[Any, Any]] = (
+    weakref.WeakSet()
+)
+_warned_user_info_generators: weakref.WeakSet[Callable[..., Any]] = weakref.WeakSet()
 
 _INTERACTION_ERRORS = {
     "login": LoginRequiredError,
@@ -41,7 +53,7 @@ _INTERACTION_ERRORS = {
 
 #: The authorization request parameters of OpenID Connect, with their JSON
 #: types. Per OIDC Core §3.1.2.1, §5.2, §5.5 and §7.2.1.
-OPENID_AUTHORIZATION_PARAMETERS = {
+OPENID_AUTHORIZATION_PARAMETERS: dict[str, type] = {
     "nonce": str,
     "display": str,
     "prompt": str,
@@ -56,16 +68,51 @@ OPENID_AUTHORIZATION_PARAMETERS = {
 }
 
 
-def has_multiple_response_types(server):
+class _OpenIDRequest(Protocol):
+    """The attributes that OpenID Connect sets on an authorization request.
+
+    ``OAuth2Request`` does not declare them.
+    """
+
+    auth_time: int | None
+    acr: str | None
+    amr: list[str] | None
+    claims_request: dict[str, Any] | None
+    id_token_hint_sub: str | None
+
+
+class _UserInfoGenerator(Protocol):
+    """An object that generates the claims of a user: an OpenID Connect
+    grant or extension, or the UserInfo endpoint."""
+
+    def generate_user_info(
+        self, user: Any, scope: str, claims: dict[str, Any] | None
+    ) -> UserInfo: ...
+
+    def get_client_sub(self, client: Any, sub: str) -> str: ...
+
+
+class _IDTokenGenerator(_UserInfoGenerator, Protocol):
+    """An object that generates ID tokens: an OpenID Connect grant or
+    extension."""
+
+    def get_client_algorithm(self, client: Any) -> str: ...
+
+    def resolve_client_private_key(self, client: Any) -> Any: ...
+
+    def _get_id_token_verification_key(self, client: Any, alg: str) -> Any: ...
+
+
+def has_multiple_response_types(server: AuthorizationServer[Any, Any]) -> bool:
     """Tell if the MultipleResponseTypes extension is registered on a server."""
     return any(isinstance(ext, MultipleResponseTypes) for ext in server._extensions)
 
 
-def is_openid_scope(scope):
+def is_openid_scope(scope: str | list[str] | None) -> bool:
     return "openid" in (scope_to_list(scope) or [])
 
 
-def get_prompt_values(request):
+def get_prompt_values(request: OAuth2Request[Any, Any]) -> list[str]:
     """Return the values of the ``prompt`` parameter of a request, as a list.
 
     :param request: the authorization request
@@ -75,8 +122,11 @@ def get_prompt_values(request):
 
 
 def validate_request_prompt(
-    grant, redirect_uri, redirect_fragment=False, other_user=False
-):
+    grant: AuthorizationEndpointMixin[Any, Any],
+    redirect_uri: str,
+    redirect_fragment: bool = False,
+    other_user: bool = False,
+) -> AuthorizationEndpointMixin[Any, Any]:
     """Validate the ``prompt`` and ``max_age`` parameters, and add the
     interactions they ask for to ``grant.interactions``, in this order:
     ``"login"``, ``"select_account"`` and ``"consent"``.
@@ -168,7 +218,7 @@ def validate_request_prompt(
     return grant
 
 
-def is_silent_request(request):
+def is_silent_request(request: OAuth2Request[Any, Any]) -> bool:
     """Tell if an OpenID Connect request asks for no user interaction.
 
     Per OIDC Core §3.1.2.1, with ``prompt=none``, the server MUST NOT display
@@ -188,7 +238,7 @@ def is_silent_request(request):
     )
 
 
-def set_silent(grant):
+def set_silent(grant: AuthorizationEndpointMixin[Any, Any]) -> None:
     """Mark the request as silent when ``prompt`` is ``none``.
 
     Per OIDC Core §3.1.2.1, the server then does not display any user
@@ -200,7 +250,9 @@ def set_silent(grant):
     grant.silent = get_prompt_values(grant.request) == ["none"]
 
 
-def validate_prompt_none(grant, redirect_fragment=False):
+def validate_prompt_none(
+    grant: AuthorizationEndpointMixin[Any, Any], redirect_fragment: bool = False
+) -> None:
     """Raise an error when ``prompt`` is ``none`` and the user must go
     through an interaction.
 
@@ -226,7 +278,9 @@ def validate_prompt_none(grant, redirect_fragment=False):
     )
 
 
-def validate_response_mode(grant, redirect_uri):
+def validate_response_mode(
+    grant: AuthorizationEndpointMixin[Any, Any], redirect_uri: str
+) -> None:
     """Validate the response mode of an implicit or hybrid authorization request.
 
     Per OAuth 2.0 Multiple Response Type Encoding Practices §3 and §5, the
@@ -271,7 +325,7 @@ def validate_response_mode(grant, redirect_uri):
         FormPost().validate(grant.request, redirect_uri)
 
 
-def validate_request_object_support(request):
+def validate_request_object_support(request: OAuth2Request[Any, Any]) -> None:
     """Reject the ``request`` and ``request_uri`` parameters when no extension
     supports them."""
     # Per OpenID Connect Core §6.1 and §6.2, an OP that does not support
@@ -283,7 +337,7 @@ def validate_request_object_support(request):
         raise RequestURINotSupportedError()
 
 
-def require_redirect_uri(grant):
+def require_redirect_uri(grant: AuthorizationEndpointMixin[Any, Any]) -> None:
     """Raise an error when the authorization request has no ``redirect_uri``.
 
     The error is not redirected to a default redirect URI of the client.
@@ -298,7 +352,11 @@ def require_redirect_uri(grant):
         )
 
 
-def validate_nonce(request, exists_nonce, required=False):
+def validate_nonce(
+    request: OAuth2Request[Any, Any],
+    exists_nonce: Callable[[str, OAuth2Request[Any, Any]], bool],
+    required: bool = False,
+) -> None:
     nonce = request.payload.data.get("nonce")
     if not nonce:
         if required:
@@ -310,20 +368,20 @@ def validate_nonce(request, exists_nonce, required=False):
 
 
 def generate_id_token(
-    token,
-    user_info,
-    key,
-    iss,
-    aud,
-    alg="RS256",
-    exp=3600,
-    nonce=None,
-    auth_time=None,
-    acr=None,
-    amr=None,
-    code=None,
-    kid=None,
-):
+    token: Mapping[str, Any],
+    user_info: Mapping[str, Any],
+    key: Any,
+    iss: str,
+    aud: str | list[str],
+    alg: str = "RS256",
+    exp: int = 3600,
+    nonce: str | None = None,
+    auth_time: int | None = None,
+    acr: str | None = None,
+    amr: list[str] | None = None,
+    code: str | None = None,
+    kid: str | None = None,
+) -> str:
     now = int(time.time())
     if auth_time is None:
         auth_time = now
@@ -332,7 +390,7 @@ def generate_id_token(
     if kid:
         header["kid"] = kid
 
-    payload = {
+    payload: dict[str, Any] = {
         "iss": iss,
         "aud": aud,
         "iat": now,
@@ -365,10 +423,12 @@ def generate_id_token(
     else:
         private_key = import_any_key(key)
 
-    return jwt.encode(header, payload, private_key, [alg])
+    return jwt.encode(header, payload, private_key, [alg])  # ty: ignore[invalid-argument-type]
 
 
-def create_response_mode_response(redirect_uri, params, response_mode):
+def create_response_mode_response(
+    redirect_uri: str, params: list[tuple[str, Any]], response_mode: str
+) -> OAuth2Response:
     """Deprecated. Return an ``AuthorizationResponse`` instead."""
     deprecate(
         "'create_response_mode_response' is deprecated. "
@@ -382,14 +442,18 @@ def create_response_mode_response(redirect_uri, params, response_mode):
     return response
 
 
-def _is_non_negative_number(value):
+def _is_non_negative_number(value: object) -> bool:
     """Tell if a value is a number of seconds."""
     return (
         isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
     )
 
 
-def _is_account_selection_required(request, session, prompts):
+def _is_account_selection_required(
+    request: OAuth2Request[Any, Any],
+    session: AuthorizationSessionMixin,
+    prompts: list[str],
+) -> bool:
     """Tell if the user must select an account. An anonymous user selects
     their account when they log in."""
     if not request.user:
@@ -405,7 +469,7 @@ def _is_account_selection_required(request, session, prompts):
     )
 
 
-def _warn_missing_authorization_session(server):
+def _warn_missing_authorization_session(server: AuthorizationServer[Any, Any]) -> None:
     """Warn once per server that the OpenID Connect grants need an
     authorization session."""
     if server in _warned_session_servers:
@@ -421,7 +485,7 @@ def _warn_missing_authorization_session(server):
     )
 
 
-def resolve_auth_time(grant):
+def resolve_auth_time(grant: AuthorizationEndpointMixin[Any, Any]) -> int | None:
     """Return the time of the last authentication of the user, as an
     integer, from the authorization session. Without it, return the current
     time."""
@@ -433,28 +497,32 @@ def resolve_auth_time(grant):
     return None if auth_time is None else int(auth_time)
 
 
-def resolve_authentication(grant, redirect_uri):
+def resolve_authentication(
+    grant: AuthorizationEndpointMixin[Any, Any], redirect_uri: str
+) -> None:
     """Set the auth_time, acr and amr of the request, from the authorization
     session."""
-    grant.request.auth_time = resolve_auth_time(grant)
+    cast(_OpenIDRequest, grant.request).auth_time = resolve_auth_time(grant)
     set_authentication_context(grant, redirect_uri)
     validate_essential_acr(grant, redirect_uri)
 
 
-def _get_acr_request(claims_request):
+def _get_acr_request(claims_request: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """Return the request of the acr claim in the id_token member of a claims
     request, or None."""
     acr = (get_requested_claims(claims_request, "id_token") or {}).get("acr")
     return acr if isinstance(acr, dict) else None
 
 
-def get_claims_parameter_acr_values(claims_request):
+def get_claims_parameter_acr_values(
+    claims_request: Mapping[str, Any] | None,
+) -> list[str] | None:
     """Return the ``acr`` values that the ``id_token`` member of a ``claims``
     request asks for, with ``values`` or ``value``, or ``None``."""
     return _get_acr_values(_get_acr_request(claims_request) or {})
 
 
-def _get_acr_values(acr):
+def _get_acr_values(acr: Mapping[str, Any]) -> list[str] | None:
     """Return the values of an acr claim request, or None."""
     values = acr.get("values")
     if not isinstance(values, list):
@@ -464,7 +532,7 @@ def _get_acr_values(acr):
     return values or None
 
 
-def is_essential_acr_unmet(request, acr):
+def is_essential_acr_unmet(request: OAuth2Request[Any, Any], acr: str | None) -> bool:
     """Tell whether the ``claims`` parameter of the request asks for an
     essential ``acr`` with values, and ``acr`` is not one of them.
 
@@ -479,7 +547,9 @@ def is_essential_acr_unmet(request, acr):
     return values is not None and acr not in values
 
 
-def validate_essential_acr(grant, redirect_uri):
+def validate_essential_acr(
+    grant: AuthorizationEndpointMixin[Any, Any], redirect_uri: str
+) -> None:
     """Refuse the request when the ``claims`` parameter asks for an essential
     ``acr`` that the authentication does not satisfy.
 
@@ -492,7 +562,8 @@ def validate_essential_acr(grant, redirect_uri):
     :raises AccessDeniedError: if the ``acr`` of the request is not one of the
         requested values
     """
-    if not is_essential_acr_unmet(grant.request, grant.request.acr):
+    acr = cast(_OpenIDRequest, grant.request).acr
+    if not is_essential_acr_unmet(grant.request, acr):
         return
 
     raise AccessDeniedError(
@@ -503,8 +574,11 @@ def validate_essential_acr(grant, redirect_uri):
 
 
 def set_id_token_hint_sub(
-    request, generator, redirect_uri=None, redirect_fragment=False
-):
+    request: OAuth2Request[Any, Any],
+    generator: _IDTokenGenerator,
+    redirect_uri: str | None = None,
+    redirect_fragment: bool = False,
+) -> None:
     """Set ``request.id_token_hint_sub`` to the ``sub`` of the
     ``id_token_hint`` parameter, or to ``None``.
 
@@ -520,7 +594,8 @@ def set_id_token_hint_sub(
     :param redirect_fragment: whether errors are redirected in the fragment
     :raises InvalidRequestError: if the hint is not an ID token of the server
     """
-    request.id_token_hint_sub = None
+    context = cast(_OpenIDRequest, request)
+    context.id_token_hint_sub = None
     hint = request.payload.data.get("id_token_hint")
     if not hint:
         return
@@ -533,10 +608,12 @@ def set_id_token_hint_sub(
             redirect_fragment=redirect_fragment,
         )
 
-    request.id_token_hint_sub = sub
+    context.id_token_hint_sub = sub
 
 
-def _decode_id_token_hint(hint, generator, client):
+def _decode_id_token_hint(
+    hint: str, generator: _IDTokenGenerator, client: Any
+) -> str | None:
     """Return the sub of an ID token of the client, or None. The signature of
     an unsigned ID token is not checked."""
     alg = generator.get_client_algorithm(client)
@@ -558,7 +635,7 @@ def _decode_id_token_hint(hint, generator, client):
     return _normalize_sub(claims.get("sub"))
 
 
-def _normalize_sub(sub):
+def _normalize_sub(sub: object) -> str | None:
     """Return a sub as a string, or None. Integers are accepted, because
     applications often use the id of the user."""
     if isinstance(sub, int) and not isinstance(sub, bool):
@@ -567,7 +644,7 @@ def _normalize_sub(sub):
     return sub if isinstance(sub, str) else None
 
 
-def get_requested_subs(request):
+def get_requested_subs(request: OAuth2Request[Any, Any]) -> list[str]:
     """Return the ``sub`` values that the request asks for: the ``sub`` claim
     of the ``claims`` parameter, then the ``sub`` of the ``id_token_hint``.
 
@@ -585,7 +662,9 @@ def get_requested_subs(request):
     return [sub for sub in subs if sub is not None]
 
 
-def is_requested_sub_unmet(request, generator):
+def is_requested_sub_unmet(
+    request: OAuth2Request[Any, Any], generator: _UserInfoGenerator
+) -> bool:
     """Tell whether the request asks for a ``sub`` that is not the ``sub`` of
     ``request.user``. The ``sub`` of the user comes from
     ``generate_user_info``.
@@ -597,6 +676,7 @@ def is_requested_sub_unmet(request, generator):
     if not requested or not request.user:
         return False
 
+    assert request.scope is not None
     user_info = generate_client_user_info(
         generator, request.client, request.user, request.scope, None
     )
@@ -604,7 +684,11 @@ def is_requested_sub_unmet(request, generator):
     return any(value != sub for value in requested)
 
 
-def validate_requested_sub(grant, generator, redirect_uri):
+def validate_requested_sub(
+    grant: AuthorizationEndpointMixin[Any, Any],
+    generator: _UserInfoGenerator,
+    redirect_uri: str,
+) -> None:
     """Refuse the request when it asks for another user than the user who
     grants it.
 
@@ -628,7 +712,9 @@ def validate_requested_sub(grant, generator, redirect_uri):
     )
 
 
-def get_requested_claims(claims_request, member):
+def get_requested_claims(
+    claims_request: Mapping[str, Any] | None, member: str
+) -> dict[str, Any] | None:
     """Return a member of a ``claims`` request, such as ``"id_token"`` or
     ``"userinfo"``, or ``None``."""
     if not claims_request:
@@ -637,7 +723,13 @@ def get_requested_claims(claims_request, member):
     return claims_request.get(member)
 
 
-def generate_client_user_info(generator, client, user, scope, claims):
+def generate_client_user_info(
+    generator: _UserInfoGenerator,
+    client: Any,
+    user: Any,
+    scope: str,
+    claims: dict[str, Any] | None,
+) -> UserInfo:
     """Call ``generate_user_info``. Replace its ``sub`` claim with the value
     of ``get_client_sub``, in a copy."""
     user_info = call_generate_user_info(
@@ -650,7 +742,12 @@ def generate_client_user_info(generator, client, user, scope, claims):
     return UserInfo({**user_info, "sub": sub})
 
 
-def call_generate_user_info(generate_user_info, user, scope, claims):
+def call_generate_user_info(
+    generate_user_info: Callable[..., UserInfo],
+    user: Any,
+    scope: str,
+    claims: dict[str, Any] | None,
+) -> UserInfo:
     """Call a ``generate_user_info`` method with the requested claims. A method
     without a ``claims`` argument gets a deprecation warning, once."""
     if accepts_argument(generate_user_info, "claims"):
@@ -667,7 +764,7 @@ def call_generate_user_info(generate_user_info, user, scope, claims):
     return generate_user_info(user, scope)
 
 
-def _is_warned(function):
+def _is_warned(function: Callable[..., Any]) -> bool:
     """Tell whether the deprecation of a generate_user_info function was
     already emitted, and remember it. A function that cannot be weakly
     referenced is always warned."""

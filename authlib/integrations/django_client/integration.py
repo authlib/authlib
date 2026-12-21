@@ -1,3 +1,7 @@
+from collections.abc import Iterable
+from collections.abc import Mapping
+from typing import Any
+
 from django.conf import settings
 from django.dispatch import Signal
 
@@ -7,7 +11,12 @@ token_update = Signal()
 
 
 class DjangoIntegration(FrameworkIntegration):
-    def update_token(self, token, refresh_token=None, access_token=None):
+    def update_token(
+        self,
+        token: dict[str, Any],
+        refresh_token: str | None = None,
+        access_token: str | None = None,
+    ) -> None:
         token_update.send(
             sender=self.__class__,
             name=self.name,
@@ -17,7 +26,9 @@ class DjangoIntegration(FrameworkIntegration):
         )
 
     @staticmethod
-    def load_config(oauth, name, params):
+    def load_config(
+        oauth: Any, name: str, params: Iterable[str]
+    ) -> Mapping[str, Any] | None:
         config = getattr(settings, "AUTHLIB_OAUTH_CLIENTS", None)
         if config:
             return config.get(name)

@@ -3,6 +3,7 @@ import logging
 import time
 from types import MappingProxyType
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -18,6 +19,7 @@ from authlib.oauth2.rfc6749.grants.base import AuthorizationEndpointMixin
 from authlib.oauth2.rfc6749.grants.base import BaseGrant
 from authlib.oauth2.rfc6749.requests import BasicOAuth2Payload
 from authlib.oauth2.rfc6749.requests import OAuth2Request
+from authlib.oauth2.rfc7009 import RevocationEndpoint
 
 
 def test_parse_authorization_code_response():
@@ -341,3 +343,14 @@ def test_generate_token_override_without_request():
     grant = BaseGrant(request, server)
     grant.GRANT_TYPE = "client_credentials"
     assert grant.generate_token() == {"access_token": "client_credentials"}
+
+
+def test_register_endpoint_with_type_arguments():
+    """An endpoint class with type arguments is registered as an instance."""
+    server = AuthorizationServer()
+    server.register_endpoint(RevocationEndpoint[Any, Any, Any])
+
+    endpoint = server._endpoints[RevocationEndpoint.ENDPOINT_NAME][0]
+    assert isinstance(endpoint, RevocationEndpoint)
+    assert endpoint.server is server
+    assert "server" not in vars(RevocationEndpoint)

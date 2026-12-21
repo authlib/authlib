@@ -1,3 +1,6 @@
+from typing import Any
+from typing import cast
+
 from authlib.common.urls import add_params_to_uri
 from authlib.common.urls import is_valid_url
 
@@ -9,6 +12,10 @@ from .errors import InvalidTokenError
 from .errors import MethodNotAllowedError
 from .errors import MissingRequiredParameterError
 from .errors import OAuth1Error
+from .models import ClientMixin
+from .models import TemporaryCredentialMixin
+from .models import TokenCredentialMixin
+from .wrapper import OAuth1Request
 
 
 class AuthorizationServer(BaseServer):
@@ -20,23 +27,31 @@ class AuthorizationServer(BaseServer):
 
     TEMPORARY_CREDENTIALS_METHOD = "POST"
 
-    def _get_client(self, request):
+    def _get_client(self, request: OAuth1Request) -> ClientMixin | None:
+        assert request.client_id is not None
         client = self.get_client_by_id(request.client_id)
         request.client = client
         return client
 
-    def create_oauth1_request(self, request):
+    def create_oauth1_request(self, request: Any) -> OAuth1Request:
         raise NotImplementedError()
 
-    def handle_response(self, status_code, payload, headers):
+    def handle_response(
+        self,
+        status_code: int,
+        payload: list[tuple[str, Any]] | str,
+        headers: list[tuple[str, str]],
+    ) -> Any:
         raise NotImplementedError()
 
-    def handle_error_response(self, error):
+    def handle_error_response(self, error: OAuth1Error) -> Any:
         return self.handle_response(
             error.status_code, error.get_body(), error.get_headers()
         )
 
-    def validate_temporary_credentials_request(self, request):
+    def validate_temporary_credentials_request(
+        self, request: OAuth1Request
+    ) -> OAuth1Request:
         """Validate HTTP request for temporary credentials."""
         # The client obtains a set of temporary credentials from the server by
         # making an authenticated (Section 3) HTTP "POST" request to the
@@ -67,7 +82,7 @@ class AuthorizationServer(BaseServer):
         self.validate_timestamp_and_nonce(request)
         return request
 
-    def create_temporary_credentials_response(self, request=None):
+    def create_temporary_credentials_response(self, request: Any = None) -> Any:
         """Validate temporary credentials token request and create response
         for temporary credentials token. Assume the endpoint of temporary
         credentials request is ``https://photos.example.net/initiate``:
@@ -105,14 +120,14 @@ class AuthorizationServer(BaseServer):
             return self.handle_error_response(error)
 
         credential = self.create_temporary_credential(request)
-        payload = [
+        payload: list[tuple[str, Any]] = [
             ("oauth_token", credential.get_oauth_token()),
             ("oauth_token_secret", credential.get_oauth_token_secret()),
             ("oauth_callback_confirmed", "true"),
         ]
         return self.handle_response(200, payload, self.TOKEN_RESPONSE_HEADER)
 
-    def validate_authorization_request(self, request):
+    def validate_authorization_request(self, request: OAuth1Request) -> OAuth1Request:
         """Validate the request for resource owner authorization."""
         if not request.token:
             raise MissingRequiredParameterError("oauth_token")
@@ -125,7 +140,9 @@ class AuthorizationServer(BaseServer):
         request.credential = credential
         return request
 
-    def create_authorization_response(self, request, grant_user=None):
+    def create_authorization_response(
+        self, request: Any, grant_user: Any = None
+    ) -> Any:
         """Validate authorization request and create authorization response.
         Assume the endpoint for authorization request is
         ``https://photos.example.net/authorize``, the client redirects Jane's
@@ -155,7 +172,7 @@ class AuthorizationServer(BaseServer):
         redirect_uri = temporary_credentials.get_redirect_uri()
         if not redirect_uri or redirect_uri == "oob":
             client_id = temporary_credentials.get_client_id()
-            client = self.get_client_by_id(client_id)
+            client = cast(ClientMixin, self.get_client_by_id(client_id))
             redirect_uri = client.get_default_redirect_uri()
 
         if grant_user is None:
@@ -170,7 +187,7 @@ class AuthorizationServer(BaseServer):
         location = add_params_to_uri(redirect_uri, params)
         return self.handle_response(302, "", [("Location", location)])
 
-    def validate_token_request(self, request):
+    def validate_token_request(self, request: OAuth1Request) -> OAuth1Request:
         """Validate request for issuing token."""
         if not request.client_id:
             raise MissingRequiredParameterError("oauth_consumer_key")
@@ -205,7 +222,7 @@ class AuthorizationServer(BaseServer):
 
         return request
 
-    def create_token_response(self, request):
+    def create_token_response(self, request: Any) -> Any:
         """Validate token request and create token response. Assuming the
         endpoint of token request is ``https://photos.example.net/token``,
         the callback request informs the client that Jane completed the
@@ -250,14 +267,16 @@ class AuthorizationServer(BaseServer):
             return self.handle_error_response(error)
 
         credential = self.create_token_credential(request)
-        payload = [
+        payload: list[tuple[str, Any]] = [
             ("oauth_token", credential.get_oauth_token()),
             ("oauth_token_secret", credential.get_oauth_token_secret()),
         ]
         self.delete_temporary_credential(request)
         return self.handle_response(200, payload, self.TOKEN_RESPONSE_HEADER)
 
-    def create_temporary_credential(self, request):
+    def create_temporary_credential(
+        self, request: OAuth1Request
+    ) -> TemporaryCredentialMixin:
         """Generate and save a temporary credential into database or cache.
         A temporary credential is used for exchanging token credential. This
         method should be re-implemented::
@@ -280,7 +299,9 @@ class AuthorizationServer(BaseServer):
         """
         raise NotImplementedError()
 
-    def get_temporary_credential(self, request):
+    def get_temporary_credential(
+        self, request: OAuth1Request
+    ) -> TemporaryCredentialMixin | None:
         """Get the temporary credential from database or cache. A temporary
         credential should share the same methods as described in models of
         ``TemporaryCredentialMixin``::
@@ -296,7 +317,7 @@ class AuthorizationServer(BaseServer):
         """
         raise NotImplementedError()
 
-    def delete_temporary_credential(self, request):
+    def delete_temporary_credential(self, request: OAuth1Request) -> None:
         """Delete temporary credential from database or cache. For instance,
         if temporary credential is saved in cache::
 
@@ -308,7 +329,7 @@ class AuthorizationServer(BaseServer):
         """
         raise NotImplementedError()
 
-    def create_authorization_verifier(self, request):
+    def create_authorization_verifier(self, request: OAuth1Request) -> str:
         """Create and bind ``oauth_verifier`` to temporary credential. It
         could be re-implemented in this way::
 
@@ -331,7 +352,7 @@ class AuthorizationServer(BaseServer):
         """
         raise NotImplementedError()
 
-    def create_token_credential(self, request):
+    def create_token_credential(self, request: OAuth1Request) -> TokenCredentialMixin:
         """Create and save token credential into database. This method would
         be re-implemented like this::
 

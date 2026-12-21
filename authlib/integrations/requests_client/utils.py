@@ -1,3 +1,7 @@
+from typing import Any
+
+from requests import Session
+
 REQUESTS_SESSION_KWARGS = [
     "proxies",
     "hooks",
@@ -9,7 +13,7 @@ REQUESTS_SESSION_KWARGS = [
 ]
 
 
-def update_session_configure(session, kwargs):
+def update_session_configure(session: Session, kwargs: dict[str, Any]) -> None:
     """Apply the requests session settings found in kwargs."""
     headers = kwargs.pop("headers", None)
     if headers:

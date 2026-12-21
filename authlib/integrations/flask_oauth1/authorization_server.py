@@ -1,5 +1,8 @@
 import logging
+from collections.abc import Callable
+from typing import Any
 
+from flask import Flask
 from flask import Response
 from flask import request as flask_req
 from werkzeug.utils import import_string
@@ -7,7 +10,10 @@ from werkzeug.utils import import_string
 from authlib.common.security import generate_token
 from authlib.common.urls import url_encode
 from authlib.oauth1 import AuthorizationServer as _AuthorizationServer
+from authlib.oauth1 import ClientMixin
 from authlib.oauth1 import OAuth1Request
+from authlib.oauth1 import TemporaryCredentialMixin
+from authlib.oauth1 import TokenCredentialMixin
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +34,15 @@ class AuthorizationServer(_AuthorizationServer):
     :param token_generator: A function to generate token
     """
 
-    def __init__(self, app=None, query_client=None, token_generator=None):
+    query_client: Callable[[str], Any]
+    token_generator: Callable[[], dict[str, str]]
+
+    def __init__(
+        self,
+        app: Flask | None = None,
+        query_client: Callable[[str], Any] | None = None,
+        token_generator: Callable[[], dict[str, str]] | None = None,
+    ):
         self.app = app
         if query_client is not None:
             self.query_client = query_client
@@ -36,7 +50,7 @@ class AuthorizationServer(_AuthorizationServer):
         if token_generator is not None:
             self.token_generator = token_generator
 
-        self._hooks = {
+        self._hooks: dict[str, Callable[..., Any] | None] = {
             "exists_nonce": None,
             "create_temporary_credential": None,
             "get_temporary_credential": None,
@@ -47,9 +61,15 @@ class AuthorizationServer(_AuthorizationServer):
         if app is not None:
             self.init_app(app)
 
-    def init_app(self, app, query_client=None, token_generator=None):
+    def init_app(
+        self,
+        app: Flask,
+        query_client: Callable[[str], Any] | None = None,
+        token_generator: Callable[[], dict[str, str]] | None = None,
+    ) -> None:
         if query_client is not None:
             self.query_client = query_client
+
         if token_generator is not None:
             self.token_generator = token_generator
         elif not hasattr(self, "token_generator"):
@@ -61,12 +81,12 @@ class AuthorizationServer(_AuthorizationServer):
 
         self.app = app
 
-    def register_hook(self, name, func):
+    def register_hook(self, name: str, func: Callable[..., Any]) -> None:
         if name not in self._hooks:
             raise ValueError('Invalid "name" of hook')
         self._hooks[name] = func
 
-    def create_token_generator(self, app):
+    def create_token_generator(self, app: Flask) -> Callable[[], dict[str, str]]:
         token_generator = app.config.get("OAUTH1_TOKEN_GENERATOR")
 
         if isinstance(token_generator, str):
@@ -74,7 +94,7 @@ class AuthorizationServer(_AuthorizationServer):
         else:
             length = app.config.get("OAUTH1_TOKEN_LENGTH", 42)
 
-            def token_generator():
+            def token_generator() -> str:
                 return generate_token(length)
 
         secret_generator = app.config.get("OAUTH1_TOKEN_SECRET_GENERATOR")
@@ -83,10 +103,10 @@ class AuthorizationServer(_AuthorizationServer):
         else:
             length = app.config.get("OAUTH1_TOKEN_SECRET_LENGTH", 48)
 
-            def secret_generator():
+            def secret_generator() -> str:
                 return generate_token(length)
 
-        def create_token():
+        def create_token() -> dict[str, str]:
             return {
                 "oauth_token": token_generator(),
                 "oauth_token_secret": secret_generator(),
@@ -94,10 +114,10 @@ class AuthorizationServer(_AuthorizationServer):
 
         return create_token
 
-    def get_client_by_id(self, client_id):
+    def get_client_by_id(self, client_id: str) -> ClientMixin | None:
         return self.query_client(client_id)
 
-    def exists_nonce(self, nonce, request):
+    def exists_nonce(self, nonce: str, request: OAuth1Request) -> bool:
         func = self._hooks["exists_nonce"]
         if callable(func):
             timestamp = request.timestamp
@@ -107,28 +127,32 @@ class AuthorizationServer(_AuthorizationServer):
 
         raise RuntimeError('"exists_nonce" hook is required.')
 
-    def create_temporary_credential(self, request):
+    def create_temporary_credential(
+        self, request: OAuth1Request
+    ) -> TemporaryCredentialMixin:
         func = self._hooks["create_temporary_credential"]
         if callable(func):
             token = self.token_generator()
             return func(token, request.client_id, request.redirect_uri)
         raise RuntimeError('"create_temporary_credential" hook is required.')
 
-    def get_temporary_credential(self, request):
+    def get_temporary_credential(
+        self, request: OAuth1Request
+    ) -> TemporaryCredentialMixin | None:
         func = self._hooks["get_temporary_credential"]
         if callable(func):
             return func(request.token)
 
         raise RuntimeError('"get_temporary_credential" hook is required.')
 
-    def delete_temporary_credential(self, request):
+    def delete_temporary_credential(self, request: OAuth1Request) -> None:
         func = self._hooks["delete_temporary_credential"]
         if callable(func):
             return func(request.token)
 
         raise RuntimeError('"delete_temporary_credential" hook is required.')
 
-    def create_authorization_verifier(self, request):
+    def create_authorization_verifier(self, request: OAuth1Request) -> str:
         func = self._hooks["create_authorization_verifier"]
         if callable(func):
             verifier = generate_token(36)
@@ -137,7 +161,7 @@ class AuthorizationServer(_AuthorizationServer):
 
         raise RuntimeError('"create_authorization_verifier" hook is required.')
 
-    def create_token_credential(self, request):
+    def create_token_credential(self, request: OAuth1Request) -> TokenCredentialMixin:
         func = self._hooks["create_token_credential"]
         if callable(func):
             temporary_credential = request.credential
@@ -146,18 +170,20 @@ class AuthorizationServer(_AuthorizationServer):
 
         raise RuntimeError('"create_token_credential" hook is required.')
 
-    def check_authorization_request(self):
+    def check_authorization_request(self) -> OAuth1Request:
         req = self.create_oauth1_request(None)
         self.validate_authorization_request(req)
         return req
 
-    def create_authorization_response(self, request=None, grant_user=None):
+    def create_authorization_response(
+        self, request: Any = None, grant_user: Any = None
+    ) -> Any:
         return super().create_authorization_response(request, grant_user)
 
-    def create_token_response(self, request=None):
+    def create_token_response(self, request: Any = None) -> Any:
         return super().create_token_response(request)
 
-    def create_oauth1_request(self, request):
+    def create_oauth1_request(self, request: Any) -> OAuth1Request:
         if request is None:
             request = flask_req
         if request.method in ("POST", "PUT"):
@@ -166,6 +192,11 @@ class AuthorizationServer(_AuthorizationServer):
             body = None
         return OAuth1Request(request.method, request.url, body, request.headers)
 
-    def handle_response(self, status_code, payload, headers):
+    def handle_response(
+        self,
+        status_code: int,
+        payload: list[tuple[str, Any]] | str,
+        headers: list[tuple[str, str]],
+    ) -> Response:
         body = payload if isinstance(payload, str) else url_encode(payload)
         return Response(body, status=status_code, headers=headers)

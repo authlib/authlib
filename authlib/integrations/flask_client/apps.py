@@ -1,9 +1,19 @@
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+from typing import Any
+
 from flask import g
 from flask import redirect
 from flask import request
 from flask import session
+from requests import Response
+from werkzeug.wrappers import Response as WerkzeugResponse
+
+from authlib.common._typing import URLObject
+from authlib.oauth2.rfc6749 import OAuth2Token
 
 from ..base_client import BaseApp
+from ..base_client import FrameworkIntegration
 from ..base_client import OAuth1Mixin
 from ..base_client import OAuth2Mixin
 from ..base_client import OAuthError
@@ -13,8 +23,18 @@ from ..requests_client import OAuth2Session
 
 
 class FlaskAppMixin:
+    if TYPE_CHECKING:
+        # The OAuth mixins provide them.
+        name: str | None
+        framework: FrameworkIntegration
+        _fetch_token: Callable[..., Any] | None
+
+        def create_authorization_url(
+            self, redirect_uri: str | URLObject | None = None, **kwargs: Any
+        ) -> dict[str, Any]: ...
+
     @property
-    def token(self):
+    def token(self) -> dict[str, Any] | None:
         attr = f"_oauth_token_{self.name}"
         token = g.get(attr)
         if token:
@@ -25,14 +45,14 @@ class FlaskAppMixin:
             return token
 
     @token.setter
-    def token(self, token):
+    def token(self, token: dict[str, Any] | None) -> None:
         attr = f"_oauth_token_{self.name}"
         setattr(g, attr, token)
 
-    def _get_requested_token(self, *args, **kwargs):
+    def _get_requested_token(self, *args: Any, **kwargs: Any) -> Any:
         return self.token
 
-    def save_authorize_data(self, **kwargs):
+    def save_authorize_data(self, **kwargs: Any) -> None:
         state = kwargs.pop("state", None)
         if state:
             kwargs.pop("url", None)
@@ -41,7 +61,9 @@ class FlaskAppMixin:
         else:
             raise RuntimeError("Missing state value")
 
-    def authorize_redirect(self, redirect_uri=None, **kwargs):
+    def authorize_redirect(
+        self, redirect_uri: str | None = None, **kwargs: Any
+    ) -> WerkzeugResponse:
         """Create a HTTP Redirect for Authorization Endpoint.
 
         :param redirect_uri: Callback or redirect URI for authorization.
@@ -53,10 +75,10 @@ class FlaskAppMixin:
         return redirect(rv["url"])
 
 
-class FlaskOAuth1App(FlaskAppMixin, OAuth1Mixin, BaseApp):
+class FlaskOAuth1App(FlaskAppMixin, OAuth1Mixin[Response], BaseApp[Response]):
     client_cls = OAuth1Session
 
-    def authorize_access_token(self, **kwargs):
+    def authorize_access_token(self, **kwargs: Any) -> dict[str, Any]:
         """Fetch access token in one step.
 
         :return: A token dict.
@@ -78,12 +100,17 @@ class FlaskOAuth1App(FlaskAppMixin, OAuth1Mixin, BaseApp):
         return token
 
 
-class FlaskOAuth2App(FlaskAppMixin, OAuth2Mixin, OpenIDMixin, BaseApp):
+class FlaskOAuth2App(
+    FlaskAppMixin, OAuth2Mixin[Response], OpenIDMixin, BaseApp[Response]
+):
     client_cls = OAuth2Session
 
     def logout_redirect(
-        self, post_logout_redirect_uri=None, id_token_hint=None, **kwargs
-    ):
+        self,
+        post_logout_redirect_uri: str | None = None,
+        id_token_hint: str | None = None,
+        **kwargs: Any,
+    ) -> WerkzeugResponse:
         """Create a HTTP Redirect for End Session Endpoint (RP-Initiated Logout).
 
         :param post_logout_redirect_uri: URI to redirect after logout.
@@ -107,7 +134,7 @@ class FlaskOAuth2App(FlaskAppMixin, OAuth2Mixin, OpenIDMixin, BaseApp):
             )
         return redirect(result["url"])
 
-    def validate_logout_response(self):
+    def validate_logout_response(self) -> dict[str, Any]:
         """Validate the state parameter from the logout callback.
 
         :return: The state data dict.
@@ -125,7 +152,7 @@ class FlaskOAuth2App(FlaskAppMixin, OAuth2Mixin, OpenIDMixin, BaseApp):
         state_data.pop("flow")
         return state_data
 
-    def authorize_access_token(self, **kwargs):
+    def authorize_access_token(self, **kwargs: Any) -> OAuth2Token:
         """Fetch access token in one step.
 
         :return: A token dict.

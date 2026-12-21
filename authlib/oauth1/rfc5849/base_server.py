@@ -1,29 +1,35 @@
 import time
+from collections.abc import Callable
+from collections.abc import Collection
 
 from .errors import InvalidNonceError
 from .errors import InvalidRequestError
 from .errors import InvalidSignatureError
 from .errors import MissingRequiredParameterError
 from .errors import UnsupportedSignatureMethodError
+from .models import ClientMixin
 from .signature import SIGNATURE_HMAC_SHA1
 from .signature import SIGNATURE_PLAINTEXT
 from .signature import SIGNATURE_RSA_SHA1
 from .signature import verify_hmac_sha1
 from .signature import verify_plaintext
 from .signature import verify_rsa_sha1
+from .wrapper import OAuth1Request
 
 
 class BaseServer:
-    SIGNATURE_METHODS = {
+    SIGNATURE_METHODS: dict[str, Callable[[OAuth1Request], bool]] = {
         SIGNATURE_HMAC_SHA1: verify_hmac_sha1,
         SIGNATURE_RSA_SHA1: verify_rsa_sha1,
         SIGNATURE_PLAINTEXT: verify_plaintext,
     }
-    SUPPORTED_SIGNATURE_METHODS = [SIGNATURE_HMAC_SHA1]
-    EXPIRY_TIME = 300
+    SUPPORTED_SIGNATURE_METHODS: Collection[str] = [SIGNATURE_HMAC_SHA1]
+    EXPIRY_TIME: int | None = 300
 
     @classmethod
-    def register_signature_method(cls, name, verify):
+    def register_signature_method(
+        cls, name: str, verify: Callable[[OAuth1Request], bool]
+    ) -> None:
         """Extend signature method verification.
 
         :param name: A string to represent signature method.
@@ -40,7 +46,7 @@ class BaseServer:
         """
         cls.SIGNATURE_METHODS[name] = verify
 
-    def validate_timestamp_and_nonce(self, request):
+    def validate_timestamp_and_nonce(self, request: OAuth1Request) -> None:
         """Validate ``oauth_timestamp`` and ``oauth_nonce`` in HTTP request.
 
         :param request: OAuth1Request instance
@@ -74,7 +80,7 @@ class BaseServer:
         if self.exists_nonce(nonce, request):
             raise InvalidNonceError()
 
-    def validate_oauth_signature(self, request):
+    def validate_oauth_signature(self, request: OAuth1Request) -> None:
         """Validate ``oauth_signature`` from HTTP request.
 
         :param request: OAuth1Request instance
@@ -96,7 +102,7 @@ class BaseServer:
         if not verify(request):
             raise InvalidSignatureError()
 
-    def get_client_by_id(self, client_id):
+    def get_client_by_id(self, client_id: str) -> ClientMixin | None:
         """Get client instance with the given ``client_id``.
 
         :param client_id: A string of client_id
@@ -104,7 +110,7 @@ class BaseServer:
         """
         raise NotImplementedError()
 
-    def exists_nonce(self, nonce, request):
+    def exists_nonce(self, nonce: str, request: OAuth1Request) -> bool:
         """The nonce value MUST be unique across all requests with the same
         timestamp, client credentials, and token combinations.
 

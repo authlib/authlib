@@ -13,6 +13,7 @@ maintainers = [
 dependencies = [
     "cryptography>=45.0.1",
     "joserfc>=1.6.8",
+    "typing-extensions>=4.12; python_version < '3.13'",
 ]
 license = "BSD-3-Clause"
 requires-python = ">=3.11"
@@ -37,6 +38,7 @@ classifiers = [
     "Topic :: Security :: Cryptography",
     "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
     "Topic :: Internet :: WWW/HTTP :: WSGI :: Application",
+    "Typing :: Typed",
 ]
 
 [project.urls]
@@ -60,6 +62,7 @@ dev = [
     "scriv[toml]>=1.8.0",
     "sybil>=10.1",
     "tox-uv >= 1.16.0",
+    "ty>=1.4.0",
 ]
 
 clients = [
@@ -101,6 +104,9 @@ version = {attr = "authlib.__version__"}
 where = ["."]
 include = ["authlib", "authlib.*"]
 
+[tool.setuptools.package-data]
+authlib = ["py.typed"]
+
 [tool.scriv]
 format = "rst"
 changelog = "docs/upgrades/changelog.rst"
@@ -112,6 +118,7 @@ entry_title_template = "Version {{ version }} — {{ date.strftime('%Y-%m-%d') }
 
 [tool.ruff.lint]
 select = [
+    "ANN", # flake8-annotations
     "B", # flake8-bugbear
     "E", # pycodestyle
     "F", # pyflakes
@@ -119,15 +126,30 @@ select = [
     "UP", # pyupgrade
 ]
 ignore = [
+    "ANN401", # any-type
     "E501", # line-too-long
     "E722", # bare-except
 ]
+
+[tool.ruff.lint.flake8-annotations]
+mypy-init-return = true
+
+[tool.ruff.lint.per-file-ignores]
+# authlib.jose is deprecated.
+"authlib/jose/**" = ["ANN"]
+"docs/**" = ["ANN"]
+"tests/**" = ["ANN"]
 
 [tool.ruff.lint.isort]
 force-single-line = true
 
 [tool.ruff.format]
 docstring-code-format = true
+
+[tool.ty.src]
+include = ["authlib", "tests/typing"]
+# authlib.jose is deprecated.
+exclude = ["authlib/jose"]
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
@@ -150,4 +172,5 @@ exclude_lines = [
     "raise DeprecationWarning",
     "deprecate",
     "if TYPE_CHECKING:",
+    '^\s*\.\.\.$',
 ]

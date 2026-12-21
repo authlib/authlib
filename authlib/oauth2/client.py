@@ -1,4 +1,17 @@
+from collections.abc import Callable
+from collections.abc import Iterable
+from collections.abc import Mapping
+from collections.abc import MutableMapping
+from typing import Any
+from typing import Generic
+from typing import Protocol
+from typing import cast
+
+from authlib.common._typing import ResponseResultT
+from authlib.common._typing import TokenResultT
+from authlib.common._typing import URLObject
 from authlib.common.encoding import to_unicode
+from authlib.common.errors import AuthlibBaseError
 from authlib.common.security import generate_token
 from authlib.common.urls import url_decode
 
@@ -6,6 +19,7 @@ from .auth import ClientAuth
 from .auth import TokenAuth
 from .base import MissingTokenError
 from .base import OAuth2Error
+from .rfc6749 import OAuth2Token
 from .rfc6749.parameters import parse_authorization_code_response
 from .rfc6749.parameters import parse_implicit_response
 from .rfc6749.parameters import prepare_grant_uri
@@ -14,10 +28,34 @@ from .rfc7009 import prepare_revoke_token_request
 from .rfc7636 import create_s256_code_challenge
 
 # Per RFC 7636 §4.2, with "plain" the code_challenge is the code_verifier.
-_CODE_CHALLENGE_METHODS = {
+_CODE_CHALLENGE_METHODS: dict[str, Callable[[str], str]] = {
     "S256": create_s256_code_challenge,
     "plain": lambda code_verifier: code_verifier,
 }
+
+#: The name of a client authentication method, or a function that
+#: authenticates the request.
+_AuthMethod = str | Callable[..., Any]
+_Scope = str | list[str] | tuple[str, ...] | set[str]
+
+
+class _NamedAuthMethod(Protocol):
+    """A client authentication method with its name, such as
+    :class:`~authlib.oauth2.rfc7523.ClientSecretJWT`."""
+
+    @property
+    def name(self) -> str: ...
+
+    def __call__(
+        self,
+        auth: Any,
+        method: str,
+        uri: str,
+        headers: Any,
+        body: Any,
+        /,
+    ) -> Any: ...
+
 
 DEFAULT_HEADERS = {
     "Accept": "application/json",
@@ -25,7 +63,7 @@ DEFAULT_HEADERS = {
 }
 
 
-def _load_token_response(resp):
+def _load_token_response(resp: Any) -> dict[str, Any]:
     """Return the JSON object of a token endpoint response.
 
     Raise the HTTP error of the response when its body is not a JSON object,
@@ -51,13 +89,13 @@ def _load_token_response(resp):
 _REPEATABLE_PARAMETERS = {"resource", "audience"}
 
 
-def _form_data(body):
+def _form_data(body: str) -> dict[str, Any]:
     """Decode a form body into a dict for requests and httpx.
 
     Repeatable parameters keep all their values. For other parameters, the
     last value wins.
     """
-    data = {}
+    data: dict[str, Any] = {}
     for key, value in url_decode(body):
         if key in _REPEATABLE_PARAMETERS:
             data.setdefault(key, []).append(value)
@@ -67,8 +105,9 @@ def _form_data(body):
     return data
 
 
-class OAuth2Client:
-    """Construct a new OAuth 2 protocol client.
+class OAuth2Client(Generic[TokenResultT, ResponseResultT]):
+    """Construct a new OAuth 2 protocol client. Its type arguments are what
+    the methods return: a token and a response, or coroutines of them.
 
     :param session: Requests session object to communicate with
                     authorization server.
@@ -100,31 +139,36 @@ class OAuth2Client:
         requires. Set it to ``False`` for a server that does not decode them.
     """
 
-    client_auth_class = ClientAuth
-    token_auth_class = TokenAuth
-    oauth_error_class = OAuth2Error
+    client_auth_class: type[ClientAuth] = ClientAuth
+    token_auth_class: type[TokenAuth] = TokenAuth
+    oauth_error_class: type[AuthlibBaseError] = OAuth2Error
 
-    EXTRA_AUTHORIZE_PARAMS = ("response_mode", "nonce", "prompt", "login_hint")
-    SESSION_REQUEST_PARAMS = []
+    EXTRA_AUTHORIZE_PARAMS: Iterable[str] = (
+        "response_mode",
+        "nonce",
+        "prompt",
+        "login_hint",
+    )
+    SESSION_REQUEST_PARAMS: Iterable[str] = []
 
     def __init__(
         self,
-        session,
-        client_id=None,
-        client_secret=None,
-        token_endpoint_auth_method=None,
-        revocation_endpoint_auth_method=None,
-        scope=None,
-        state=None,
-        redirect_uri=None,
-        code_challenge_method=None,
-        token=None,
-        token_placement="header",
-        update_token=None,
-        leeway=60,
-        access_token_params=None,
-        encode_client_credentials=True,
-        **metadata,
+        session: Any,
+        client_id: str | None = None,
+        client_secret: Any = None,
+        token_endpoint_auth_method: _AuthMethod | None = None,
+        revocation_endpoint_auth_method: _AuthMethod | None = None,
+        scope: _Scope | None = None,
+        state: str | None = None,
+        redirect_uri: str | URLObject | None = None,
+        code_challenge_method: str | None = None,
+        token: Mapping[str, Any] | None = None,
+        token_placement: str = "header",
+        update_token: Callable[..., Any] | None = None,
+        leeway: int = 60,
+        access_token_params: Mapping[str, Any] | None = None,
+        encode_client_credentials: bool = True,
+        **metadata: Any,
     ):
         self.session = session
         self.client_id = client_id
@@ -151,7 +195,7 @@ class OAuth2Client:
         self.scope = scope
         self.redirect_uri = redirect_uri
         self.code_challenge_method = code_challenge_method
-        self.access_token_params = dict(access_token_params or {})
+        self.access_token_params: dict[str, Any] = dict(access_token_params or {})
 
         self.token_auth = self.token_auth_class(token, token_placement, self)
         self.update_token = update_token
@@ -164,18 +208,20 @@ class OAuth2Client:
 
         self.metadata = metadata
 
-        self.compliance_hook = {
+        self.compliance_hook: dict[str, set[Callable[..., Any]]] = {
             "access_token_response": set(),
             "refresh_token_request": set(),
             "refresh_token_response": set(),
             "revoke_token_request": set(),
             "introspect_token_request": set(),
         }
-        self._auth_methods = {}
+        self._auth_methods: dict[str, Callable[..., Any]] = {}
 
         self.leeway = leeway
 
-    def register_client_auth_method(self, auth):
+    def register_client_auth_method(
+        self, auth: tuple[str, Callable[..., Any]] | _NamedAuthMethod
+    ) -> None:
         """Extend client authenticate for token endpoint.
 
         :param auth: an instance to sign the request
@@ -185,7 +231,7 @@ class OAuth2Client:
         else:
             self._auth_methods[auth.name] = auth
 
-    def client_auth(self, auth_method):
+    def client_auth(self, auth_method: _AuthMethod) -> ClientAuth:
         if isinstance(auth_method, str) and auth_method in self._auth_methods:
             auth_method = self._auth_methods[auth_method]
         auth = self.client_auth_class(
@@ -197,32 +243,39 @@ class OAuth2Client:
         return auth
 
     @property
-    def redirect_uri(self):
+    def redirect_uri(self) -> str | None:
         return self._redirect_uri
 
     @redirect_uri.setter
-    def redirect_uri(self, uri):
+    def redirect_uri(self, uri: str | URLObject | None) -> None:
         self._redirect_uri = to_unicode(uri)
 
     @property
-    def token(self):
+    def token(self) -> OAuth2Token | None:
         return self.token_auth.token
 
     @token.setter
-    def token(self, token):
+    def token(self, token: Mapping[str, Any] | None) -> None:
         self.token_auth.set_token(token)
 
-    def _require_token(self):
+    def _require_token(self) -> OAuth2Token:
         """Return the token of the client.
 
         :raises MissingTokenError: if the client has no token
         """
-        if not self.token:
+        token = self.token
+        if not token:
             raise MissingTokenError()
 
-        return self.token
+        return token
 
-    def create_authorization_url(self, url, state=None, code_verifier=None, **kwargs):
+    def create_authorization_url(
+        self,
+        url: str | URLObject,
+        state: str | None = None,
+        code_verifier: str | None = None,
+        **kwargs: Any,
+    ) -> tuple[str, str]:
         """Generate an authorization URL and state.
 
         :param url: Authorization endpoint url, must be HTTPS.
@@ -260,7 +313,7 @@ class OAuth2Client:
 
         uri = prepare_grant_uri(
             url,
-            client_id=self.client_id,
+            client_id=cast(str, self.client_id),
             response_type=response_type,
             state=state,
             **kwargs,
@@ -269,15 +322,15 @@ class OAuth2Client:
 
     def fetch_token(
         self,
-        url=None,
-        body="",
-        method="POST",
-        headers=None,
-        auth=None,
-        grant_type=None,
-        state=None,
-        **kwargs,
-    ):
+        url: str | URLObject | None = None,
+        body: str = "",
+        method: str = "POST",
+        headers: MutableMapping[str, str] | None = None,
+        auth: Any = None,
+        grant_type: str | None = None,
+        state: str | None = None,
+        **kwargs: Any,
+    ) -> TokenResultT:
         """Generic method for fetching an access token from the token endpoint.
 
         :param url: Access Token endpoint URL, if not configured,
@@ -307,7 +360,8 @@ class OAuth2Client:
             kwargs["redirect_uri"] = to_unicode(kwargs["redirect_uri"])
 
         if authorization_response and "#" in authorization_response:
-            return self.token_from_fragment(authorization_response, state)
+            token = self.token_from_fragment(authorization_response, state)
+            return cast(TokenResultT, token)
 
         session_kwargs = self._extract_session_request_params(kwargs)
 
@@ -352,18 +406,26 @@ class OAuth2Client:
             **session_kwargs,
         )
 
-    def token_from_fragment(self, authorization_response, state=None):
+    def token_from_fragment(
+        self, authorization_response: str, state: str | None = None
+    ) -> OAuth2Token:
         token = parse_implicit_response(authorization_response, state)
         if "error" in token:
             raise self.oauth_error_class(
                 error=token["error"], description=token.get("error_description")
             )
         self.token = token
-        return self.token
+        return cast(OAuth2Token, self.token)
 
     def refresh_token(
-        self, url=None, refresh_token=None, body="", auth=None, headers=None, **kwargs
-    ):
+        self,
+        url: str | URLObject | None = None,
+        refresh_token: str | None = None,
+        body: str = "",
+        auth: Any = None,
+        headers: MutableMapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> TokenResultT:
         """Fetch a new access token using a refresh token.
 
         :param url: Refresh Token endpoint, must be HTTPS.
@@ -407,7 +469,7 @@ class OAuth2Client:
             **session_kwargs,
         )
 
-    def ensure_active_token(self, token=None):
+    def ensure_active_token(self, token: OAuth2Token | None = None) -> Any:
         if token is None:
             token = self._require_token()
         if not token.is_expired(leeway=self.leeway):
@@ -428,14 +490,14 @@ class OAuth2Client:
 
     def revoke_token(
         self,
-        url,
-        token=None,
-        token_type_hint=None,
-        body=None,
-        auth=None,
-        headers=None,
-        **kwargs,
-    ):
+        url: str | URLObject,
+        token: str | None = None,
+        token_type_hint: str | None = None,
+        body: str | None = None,
+        auth: Any = None,
+        headers: MutableMapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> ResponseResultT:
         """Revoke token method defined via :rfc:`7009`.
 
         :param url: Revoke Token endpoint, must be HTTPS.
@@ -463,14 +525,14 @@ class OAuth2Client:
 
     def introspect_token(
         self,
-        url,
-        token=None,
-        token_type_hint=None,
-        body=None,
-        auth=None,
-        headers=None,
-        **kwargs,
-    ):
+        url: str | URLObject,
+        token: str | None = None,
+        token_type_hint: str | None = None,
+        body: str | None = None,
+        auth: Any = None,
+        headers: MutableMapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> ResponseResultT:
         """Implementation of OAuth 2.0 Token Introspection defined via :rfc:`7662`.
 
         :param url: Introspection Endpoint, must be HTTPS.
@@ -496,7 +558,9 @@ class OAuth2Client:
             **kwargs,
         )
 
-    def register_compliance_hook(self, hook_type, hook):
+    def register_compliance_hook(
+        self, hook_type: str, hook: Callable[..., Any]
+    ) -> None:
         """Register a hook for request/response tweaking.
 
         Available hooks are:
@@ -518,18 +582,24 @@ class OAuth2Client:
             )
         self.compliance_hook[hook_type].add(hook)
 
-    def parse_response_token(self, resp):
+    def parse_response_token(self, resp: Any) -> OAuth2Token:
         token = _load_token_response(resp)
         if "error" in token:
             raise self.oauth_error_class(
                 error=token["error"], description=token.get("error_description")
             )
         self.token = token
-        return self.token
+        return cast(OAuth2Token, self.token)
 
     def _fetch_token(
-        self, url, body="", headers=None, auth=None, method="POST", **kwargs
-    ):
+        self,
+        url: str,
+        body: str = "",
+        headers: MutableMapping[str, str] | None = None,
+        auth: Any = None,
+        method: str = "POST",
+        **kwargs: Any,
+    ) -> TokenResultT:
         if method.upper() == "POST":
             resp = self.session.post(
                 url, data=_form_data(body), headers=headers, auth=auth, **kwargs
@@ -546,36 +616,44 @@ class OAuth2Client:
         for hook in self.compliance_hook["access_token_response"]:
             resp = hook(resp)
 
-        return self.parse_response_token(resp)
+        return cast(TokenResultT, self.parse_response_token(resp))
 
     def _refresh_token(
-        self, url, refresh_token=None, body="", headers=None, auth=None, **kwargs
-    ):
-        resp = self._http_post(url, body=body, auth=auth, headers=headers, **kwargs)
+        self,
+        url: str,
+        refresh_token: str | None = None,
+        body: str = "",
+        headers: MutableMapping[str, str] | None = None,
+        auth: Any = None,
+        **kwargs: Any,
+    ) -> TokenResultT:
+        resp: Any = self._http_post(
+            url, body=body, auth=auth, headers=headers, **kwargs
+        )
 
         for hook in self.compliance_hook["refresh_token_response"]:
             resp = hook(resp)
 
         token = self.parse_response_token(resp)
         if "refresh_token" not in token:
-            self.token["refresh_token"] = refresh_token
+            cast(OAuth2Token, self.token)["refresh_token"] = refresh_token
 
         if callable(self.update_token):
             self.update_token(self.token, refresh_token=refresh_token)
 
-        return self.token
+        return cast(TokenResultT, self.token)
 
     def _handle_token_hint(
         self,
-        hook,
-        url,
-        token=None,
-        token_type_hint=None,
-        body=None,
-        auth=None,
-        headers=None,
-        **kwargs,
-    ):
+        hook: str,
+        url: str | URLObject,
+        token: str | None = None,
+        token_type_hint: str | None = None,
+        body: str | None = None,
+        auth: Any = None,
+        headers: MutableMapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> ResponseResultT:
         url = to_unicode(url)
         if token is None:
             current_token = self._require_token()
@@ -587,7 +665,10 @@ class OAuth2Client:
             body = ""
 
         body, headers = prepare_revoke_token_request(
-            token, token_type_hint, body, headers
+            cast(str, token),
+            token_type_hint,
+            body,
+            headers,
         )
 
         for compliance_hook in self.compliance_hook[hook]:
@@ -599,7 +680,9 @@ class OAuth2Client:
         session_kwargs = self._extract_session_request_params(kwargs)
         return self._http_post(url, body, auth=auth, headers=headers, **session_kwargs)
 
-    def _prepare_token_endpoint_body(self, body, grant_type, **kwargs):
+    def _prepare_token_endpoint_body(
+        self, body: str, grant_type: str, **kwargs: Any
+    ) -> str:
         if grant_type == "authorization_code":
             if "redirect_uri" not in kwargs:
                 kwargs["redirect_uri"] = self.redirect_uri
@@ -609,7 +692,7 @@ class OAuth2Client:
             kwargs["scope"] = self.scope
         return prepare_token_request(grant_type, body, **kwargs)
 
-    def _extract_session_request_params(self, kwargs):
+    def _extract_session_request_params(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         """Extract parameters for session object from the passing ``**kwargs``."""
         rv = {}
         for k in self.SESSION_REQUEST_PARAMS:
@@ -617,16 +700,23 @@ class OAuth2Client:
                 rv[k] = kwargs.pop(k)
         return rv
 
-    def _http_post(self, url, body="", auth=None, headers=None, **kwargs):
+    def _http_post(
+        self,
+        url: str,
+        body: str = "",
+        auth: Any = None,
+        headers: MutableMapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> ResponseResultT:
         return self.session.post(
             url, data=_form_data(body), headers=headers, auth=auth, **kwargs
         )
 
-    def __del__(self):
+    def __del__(self) -> None:
         del self.session
 
 
-def _guess_grant_type(kwargs):
+def _guess_grant_type(kwargs: Mapping[str, Any]) -> str:
     if "code" in kwargs:
         grant_type = "authorization_code"
     elif "username" in kwargs and "password" in kwargs:

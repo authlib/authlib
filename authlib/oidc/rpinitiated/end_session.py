@@ -9,21 +9,26 @@ from dataclasses import dataclass
 from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import cast
 
 from joserfc import jwt
 from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
+from joserfc.jwk import KeySetSerialization
 from joserfc.jws import JWSRegistry
 
 from authlib._joserfc_helpers import import_any_key
 from authlib.common.urls import add_params_to_uri
 from authlib.deprecate import deprecate
 from authlib.deprecate import overrides
+from authlib.oauth2.rfc6749._typevars import ClientT
+from authlib.oauth2.rfc6749._typevars import UserT
 from authlib.oauth2.rfc6749.endpoint import Endpoint
 from authlib.oauth2.rfc6749.endpoint import EndpointRequest
 from authlib.oauth2.rfc6749.errors import InvalidRequestError
 from authlib.oauth2.rfc6749.keys import ServerKeysMixin
 from authlib.oauth2.rfc6749.responses import RedirectResponse
+from authlib.oauth2.rfc7591._client import get_client_metadata
 
 if TYPE_CHECKING:
     from authlib.oauth2.rfc6749.requests import OAuth2Request
@@ -35,19 +40,19 @@ class _NonExpiringClaimsRegistry(jwt.JWTClaimsRegistry):
     # rpinitiated §2: "The OP SHOULD accept ID Tokens when the RP identified by the
     # ID Token's aud claim and/or sid claim has a current session or had a
     # recent session at the OP, even when the exp time has passed."
-    def validate_exp(self, value: int) -> None:
+    def validate_exp(self, value: object) -> None:
         pass
 
 
 @dataclass
-class EndSessionRequest(EndpointRequest):
+class EndSessionRequest(EndpointRequest[ClientT, UserT]):
     """Validated end session request data.
 
     This object is returned by :meth:`EndSessionEndpoint.validate_request`
     and contains all the validated information from the logout request.
     """
 
-    id_token_claims: dict | None = field(default=None, repr=False)
+    id_token_claims: dict[str, Any] | None = field(default=None, repr=False)
     redirect_uri: str | None = None
     logout_hint: str | None = None
     ui_locales: str | None = None
@@ -62,7 +67,7 @@ class EndSessionRequest(EndpointRequest):
         return self.id_token_claims is None
 
 
-class EndSessionEndpoint(ServerKeysMixin, Endpoint):
+class EndSessionEndpoint(ServerKeysMixin, Endpoint[ClientT, UserT]):
     """OpenID Connect RP-Initiated Logout endpoint.
 
     This endpoint follows a two-phase pattern for interactive flows:
@@ -93,6 +98,7 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
             except OAuth2Error as error:
                 return server.handle_error_response(None, error)
 
+            assert isinstance(req, EndSessionRequest)
             if req.needs_confirmation and request.method == "GET":
                 return render_template("confirm_logout.html", client=req.client)
 
@@ -111,7 +117,9 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
 
     ENDPOINT_NAME = "end_session"
 
-    def validate_request(self, request: OAuth2Request) -> EndSessionRequest:
+    def validate_request(
+        self, request: OAuth2Request[ClientT, UserT]
+    ) -> EndSessionRequest[ClientT, UserT]:
         """Validate an end session request.
 
         :param request: The OAuth2Request to validate
@@ -181,7 +189,7 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
         )
 
     def create_response(
-        self, validated_request: EndSessionRequest
+        self, validated_request: EndpointRequest[ClientT, UserT]
     ) -> RedirectResponse | None:
         """Create the end session HTTP response.
 
@@ -192,14 +200,14 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
         :param validated_request: The validated EndSessionRequest
         :returns: a :class:`~authlib.oauth2.rfc6749.RedirectResponse`, or None
         """
-        req: EndSessionRequest = validated_request  # type: ignore[assignment]
+        req = cast(EndSessionRequest[ClientT, UserT], validated_request)
         self.end_session(req)
 
         if req.redirect_uri:
             return RedirectResponse(req.redirect_uri)
         return None
 
-    def _validate_id_token_hint(self, id_token_hint: str) -> dict:
+    def _validate_id_token_hint(self, id_token_hint: str) -> dict[str, Any]:
         """Validate that the OP was the issuer of the ID Token."""
         # rpinitiated §2: "When an id_token_hint parameter is present, the OP MUST
         # validate that it was the issuer of the ID Token."
@@ -231,7 +239,9 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
 
         return dict(token.claims)
 
-    def resolve_client_from_id_token_claims(self, id_token_claims: dict) -> Any | None:
+    def resolve_client_from_id_token_claims(
+        self, id_token_claims: dict[str, Any]
+    ) -> ClientT | None:
         """Resolve the client from the ID token claims.
 
         The client is one of the audiences of the ``aud`` claim. When ``aud``
@@ -255,17 +265,19 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
         return None
 
     def _is_valid_post_logout_redirect_uri(
-        self, client, post_logout_redirect_uri: str
+        self, client: ClientT, post_logout_redirect_uri: str
     ) -> bool:
         """Check if post_logout_redirect_uri is registered for the client."""
-        registered_uris = client.client_metadata.get("post_logout_redirect_uris", [])
+        registered_uris = get_client_metadata(client).get(
+            "post_logout_redirect_uris", []
+        )
         return post_logout_redirect_uri in registered_uris
 
     def is_post_logout_redirect_uri_legitimate(
         self,
-        request: OAuth2Request,
+        request: OAuth2Request[ClientT, UserT],
         post_logout_redirect_uri: str,
-        client,
+        client: ClientT,
         logout_hint: str | None,
     ) -> bool:
         """Confirm redirect_uri legitimacy when no id_token_hint is provided.
@@ -282,7 +294,7 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
         # other means of confirming the legitimacy"
         return False
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if overrides(cls, "get_server_jwks", EndSessionEndpoint):
             deprecate(
@@ -292,19 +304,19 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
                 version="1.11",
             )
 
-    def get_server_jwks(self) -> dict | KeySet:
+    def get_server_jwks(self) -> dict[str, Any] | KeySet:
         """Deprecated: implement
         :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks` instead,
         or override :meth:`resolve_jwks`. This method will be removed in 1.11.
         """
         raise NotImplementedError()
 
-    def _get_verification_keys(self):
+    def _get_verification_keys(self) -> Any:
         """Return the keys that verify the ID tokens of the server."""
         if overrides(self, "get_server_jwks", EndSessionEndpoint):
             jwks = self.get_server_jwks()
             if isinstance(jwks, dict):
-                return KeySet.import_key_set(jwks)
+                return KeySet.import_key_set(cast(KeySetSerialization, jwks))
 
             return jwks
 
@@ -323,7 +335,9 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
 
         return [alg.name for alg in JWSRegistry.filter_algorithms(jwks)]
 
-    def end_session(self, end_session_request: EndSessionRequest) -> None:
+    def end_session(
+        self, end_session_request: EndSessionRequest[ClientT, UserT]
+    ) -> None:
         """Terminate the user's session.
 
         Implement this method to perform the actual logout logic,
@@ -337,7 +351,7 @@ class EndSessionEndpoint(ServerKeysMixin, Endpoint):
         raise NotImplementedError()
 
 
-def _audiences(id_token_claims):
+def _audiences(id_token_claims: dict[str, Any]) -> list[str]:
     """Return the audiences of the aud claim as a list."""
     aud = id_token_claims.get("aud")
     if isinstance(aud, str):

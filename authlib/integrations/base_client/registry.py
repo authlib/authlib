@@ -1,8 +1,23 @@
 import functools
+from collections.abc import Callable
+from collections.abc import Iterable
+from collections.abc import Mapping
+from typing import Any
+from typing import Generic
+from typing import overload
+
+from authlib.common._typing import TypeVar
 
 from .framework_integration import FrameworkIntegration
 
 __all__ = ["BaseOAuth"]
+
+#: The remote applications of a registry.
+AppT = TypeVar("AppT", default=Any)
+#: The OAuth 1.0 remote applications of a registry.
+OAuth1AppT = TypeVar("OAuth1AppT", default=Any)
+#: A remote application registered with its own ``client_cls``.
+CustomAppT = TypeVar("CustomAppT")
 
 
 OAUTH_CLIENT_PARAMS = (
@@ -27,7 +42,7 @@ _BOOLEAN_PARAMS = {"encode_client_credentials"}
 _BOOLEAN_VALUES = {"true": True, "1": True, "false": False, "0": False}
 
 
-class BaseOAuth:
+class BaseOAuth(Generic[AppT, OAuth1AppT]):
     """Registry for oauth clients.
 
     Create an instance for registry::
@@ -35,18 +50,23 @@ class BaseOAuth:
         oauth = OAuth()
     """
 
-    oauth1_client_cls = None
-    oauth2_client_cls = None
-    framework_integration_cls = FrameworkIntegration
+    oauth1_client_cls: type[Any]
+    oauth2_client_cls: type[Any]
+    framework_integration_cls: type[FrameworkIntegration] = FrameworkIntegration
 
-    def __init__(self, cache=None, fetch_token=None, update_token=None):
-        self._registry = {}
-        self._clients = {}
+    def __init__(
+        self,
+        cache: Any = None,
+        fetch_token: Callable[..., Any] | None = None,
+        update_token: Callable[..., Any] | None = None,
+    ):
+        self._registry: dict[str, tuple[bool, dict[str, Any]]] = {}
+        self._clients: dict[str, Any] = {}
         self.cache = cache
         self.fetch_token = fetch_token
         self.update_token = update_token
 
-    def create_client(self, name):
+    def create_client(self, name: str) -> AppT | Any:
         """Create or get the given named OAuth client. For instance, the
         OAuth registry has ``.register`` a twitter client, developers may
         access the client with::
@@ -80,7 +100,32 @@ class BaseOAuth:
         self._clients[name] = client
         return client
 
-    def register(self, name, overwrite=False, **kwargs):
+    @overload
+    def register(
+        self,
+        name: str,
+        overwrite: bool = False,
+        *,
+        client_cls: type[CustomAppT],
+        **kwargs: Any,
+    ) -> CustomAppT: ...
+
+    @overload
+    def register(
+        self,
+        name: str,
+        overwrite: bool = False,
+        *,
+        request_token_url: str,
+        **kwargs: Any,
+    ) -> OAuth1AppT: ...
+
+    @overload
+    def register(
+        self, name: str, overwrite: bool = False, **kwargs: Any
+    ) -> AppT | Any: ...
+
+    def register(self, name: str, overwrite: bool = False, **kwargs: Any) -> Any:
         """Registers a new remote application.
 
         :param name: Name of the remote application.
@@ -99,7 +144,7 @@ class BaseOAuth:
         self._clients.pop(name, None)
         return self.create_client(name)
 
-    def remove_client(self, name):
+    def remove_client(self, name: str) -> None:
         """Remove a registered remote application::
 
             oauth.remove_client("twitter")
@@ -110,7 +155,9 @@ class BaseOAuth:
         del self._registry[name]
         self._clients.pop(name, None)
 
-    def generate_client_kwargs(self, name, overwrite, **kwargs):
+    def generate_client_kwargs(
+        self, name: str, overwrite: bool, **kwargs: Any
+    ) -> dict[str, Any]:
         fetch_token = kwargs.pop("fetch_token", None)
         update_token = kwargs.pop("update_token", None)
 
@@ -130,10 +177,10 @@ class BaseOAuth:
             kwargs["update_token"] = update_token
         return kwargs
 
-    def load_config(self, name, params):
+    def load_config(self, name: str, params: Iterable[str]) -> Mapping[str, Any] | None:
         return self.framework_integration_cls.load_config(self, name, params)
 
-    def __getattr__(self, key):
+    def __getattr__(self, key: str) -> AppT | Any:
         try:
             return object.__getattribute__(self, key)
         except AttributeError as exc:
@@ -142,7 +189,9 @@ class BaseOAuth:
             raise AttributeError(f"No such client: {key}") from exc
 
 
-def _config_client(config, kwargs, overwrite):
+def _config_client(
+    config: Mapping[str, Any], kwargs: dict[str, Any], overwrite: bool
+) -> dict[str, Any]:
     for k in OAUTH_CLIENT_PARAMS:
         v = config.get(k, None)
         if k in _BOOLEAN_PARAMS:
@@ -160,7 +209,7 @@ def _config_client(config, kwargs, overwrite):
     return kwargs
 
 
-def _to_bool(key, value):
+def _to_bool(key: str, value: Any) -> Any:
     """Read a boolean from a configuration value, as Starlette does."""
     if not isinstance(value, str):
         return value

@@ -7,12 +7,12 @@ from urllib.parse import urlsplit
 UNICODE_ASCII_CHARACTER_SET = string.ascii_letters + string.digits
 
 
-def generate_token(length=30, chars=UNICODE_ASCII_CHARACTER_SET):
+def generate_token(length: int = 30, chars: str = UNICODE_ASCII_CHARACTER_SET) -> str:
     rand = random.SystemRandom()
     return "".join(rand.choice(chars) for _ in range(length))
 
 
-def is_secure_transport(uri, allow_loopback=True):
+def is_secure_transport(uri: str, allow_loopback: bool = True) -> bool:
     """Check if the uri is over ssl.
 
     :param uri: The URI to check.

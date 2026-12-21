@@ -1,4 +1,9 @@
 import base64
+from collections.abc import Callable
+from collections.abc import Mapping
+from collections.abc import MutableMapping
+from typing import Any
+from typing import cast
 from urllib.parse import quote
 
 from authlib.common.encoding import to_bytes
@@ -10,8 +15,17 @@ from authlib.common.urls import add_params_to_uri
 from .rfc6749 import OAuth2Token
 from .rfc6750 import add_bearer_token
 
+#: The URI, the headers and the body of a request.
+_RequestParts = tuple[str, MutableMapping[str, str], Any]
 
-def encode_client_secret_basic(client, method, uri, headers, body):
+
+def encode_client_secret_basic(
+    client: "ClientAuth",
+    method: str,
+    uri: str,
+    headers: MutableMapping[str, str],
+    body: Any,
+) -> _RequestParts:
     client_id = to_unicode(client.client_id) or ""
     client_secret = to_unicode(client.client_secret) or ""
     if client.encode_client_credentials:
@@ -29,7 +43,13 @@ def encode_client_secret_basic(client, method, uri, headers, body):
     return uri, headers, body
 
 
-def encode_client_secret_post(client, method, uri, headers, body):
+def encode_client_secret_post(
+    client: "ClientAuth",
+    method: str,
+    uri: str,
+    headers: MutableMapping[str, str],
+    body: Any,
+) -> _RequestParts:
     body = add_params_to_qs(
         body or "",
         [
@@ -42,7 +62,13 @@ def encode_client_secret_post(client, method, uri, headers, body):
     return uri, headers, body
 
 
-def encode_none(client, method, uri, headers, body):
+def encode_none(
+    client: "ClientAuth",
+    method: str,
+    uri: str,
+    headers: MutableMapping[str, str],
+    body: Any,
+) -> _RequestParts:
     if method == "GET":
         uri = add_params_to_uri(uri, [("client_id", client.client_id)])
         return uri, headers, body
@@ -71,7 +97,7 @@ class ClientAuth:
 
     encode_client_credentials = True
 
-    DEFAULT_AUTH_METHODS = {
+    DEFAULT_AUTH_METHODS: dict[str, Callable[..., _RequestParts]] = {
         "client_secret_basic": encode_client_secret_basic,
         "client_secret_post": encode_client_secret_post,
         "none": encode_none,
@@ -79,10 +105,10 @@ class ClientAuth:
 
     def __init__(
         self,
-        client_id,
-        client_secret,
-        auth_method=None,
-        encode_client_credentials=True,
+        client_id: str | None,
+        client_secret: Any,
+        auth_method: str | Callable[..., _RequestParts] | None = None,
+        encode_client_credentials: bool = True,
     ):
         if auth_method is None:
             auth_method = "client_secret_basic"
@@ -101,7 +127,9 @@ class ClientAuth:
 
         self.auth_method = auth_method
 
-    def prepare(self, method, uri, headers, body):
+    def prepare(
+        self, method: str, uri: str, headers: MutableMapping[str, str], body: Any
+    ) -> _RequestParts:
         return self.auth_method(self, method, uri, headers, body)
 
 
@@ -117,23 +145,31 @@ class TokenAuth:
         * uri
     """
 
-    DEFAULT_TOKEN_TYPE = "bearer"
-    SIGN_METHODS = {"bearer": add_bearer_token}
+    DEFAULT_TOKEN_TYPE: str = "bearer"
+    SIGN_METHODS: dict[str, Callable[..., Any]] = {"bearer": add_bearer_token}
 
-    def __init__(self, token, token_placement="header", client=None):
-        self.token = OAuth2Token.from_dict(token)
+    def __init__(
+        self,
+        token: Mapping[str, Any] | None,
+        token_placement: str = "header",
+        client: Any = None,
+    ):
+        self.token: OAuth2Token | None = OAuth2Token.from_dict(token)
         self.token_placement = token_placement
         self.client = client
-        self.hooks = set()
+        self.hooks: set[Callable[..., _RequestParts]] = set()
 
-    def set_token(self, token):
+    def set_token(self, token: Mapping[str, Any] | None) -> None:
         self.token = OAuth2Token.from_dict(token)
 
-    def prepare(self, uri, headers, body):
-        token_type = self.token.get("token_type", self.DEFAULT_TOKEN_TYPE)
+    def prepare(
+        self, uri: str, headers: MutableMapping[str, str], body: Any
+    ) -> _RequestParts:
+        token = cast(OAuth2Token, self.token)
+        token_type = token.get("token_type", self.DEFAULT_TOKEN_TYPE)
         sign = self.SIGN_METHODS[token_type.lower()]
         uri, headers, body = sign(
-            self.token["access_token"], uri, headers, body, self.token_placement
+            token["access_token"], uri, headers, body, self.token_placement
         )
 
         for hook in self.hooks:
@@ -141,6 +177,6 @@ class TokenAuth:
 
         return uri, headers, body
 
-    def __del__(self):
+    def __del__(self) -> None:
         del self.client
         del self.hooks

@@ -1,4 +1,6 @@
-from authlib.oauth2.rfc6749 import ClientMixin
+from typing import Any
+
+from authlib.oauth2.rfc6749._typevars import ClientT
 from authlib.oauth2.rfc6749.requests import OAuth2Request
 from authlib.oauth2.rfc9101 import JWTAuthenticationRequest
 from authlib.oauth2.rfc9101.errors import InvalidRequestUriError
@@ -8,7 +10,7 @@ from .keys import OpenIDClientKeysMixin
 
 
 class OpenIDJWTAuthenticationRequest(
-    OpenIDClientKeysMixin, ClientAlgorithmMixin, JWTAuthenticationRequest
+    OpenIDClientKeysMixin, ClientAlgorithmMixin, JWTAuthenticationRequest[ClientT]
 ):
     """JAR extension with OpenID Connect request URI registration checks.
 
@@ -25,7 +27,7 @@ class OpenIDJWTAuthenticationRequest(
     CLIENT_ALGORITHM_METADATA = "request_object_signing_alg"
 
     def _get_raw_request_object(
-        self, request: OAuth2Request, client: ClientMixin
+        self, request: OAuth2Request[Any, Any], client: ClientT
     ) -> str:
         if "request_uri" in request.payload.data:
             metadata = self.get_server_metadata()
@@ -35,7 +37,7 @@ class OpenIDJWTAuthenticationRequest(
                     raise InvalidRequestUriError(state=request.payload.state)
         return super()._get_raw_request_object(request, client)
 
-    def get_client_request_uris(self, client: ClientMixin) -> list[str]:
+    def get_client_request_uris(self, client: ClientT) -> list[str]:
         """Return URIs registered for this client using OIDC ``request_uris``.
 
         Implement this hook when URI registration is required. The default is
@@ -50,7 +52,7 @@ class OpenIDJWTAuthenticationRequest(
         return []
 
     def _restrict_signing_algorithms(
-        self, client: ClientMixin, algorithms: list[str]
+        self, client: ClientT, algorithms: list[str]
     ) -> list[str]:
         # Per OpenID Connect Registration §2, request objects from the client
         # MUST be rejected if they are not signed with request_object_signing_alg,

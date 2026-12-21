@@ -4,6 +4,9 @@
 This module contains methods related to :rfc:`5849#section-3.5`.
 """
 
+from collections.abc import Iterable
+from collections.abc import MutableMapping
+
 from authlib.common.urls import extract_params
 from authlib.common.urls import url_encode
 from authlib.common.urls import urlparse
@@ -11,7 +14,11 @@ from authlib.common.urls import urlparse
 from .util import escape
 
 
-def prepare_headers(oauth_params, headers=None, realm=None):
+def prepare_headers(
+    oauth_params: Iterable[tuple[str, str]],
+    headers: MutableMapping[str, str] | None = None,
+    realm: str | None = None,
+) -> MutableMapping[str, str]:
     """**Prepare the Authorization header.**
     Per :rfc:`5849#section-3.5.1`.
 
@@ -54,7 +61,9 @@ def prepare_headers(oauth_params, headers=None, realm=None):
     return headers
 
 
-def _append_params(oauth_params, params):
+def _append_params(
+    oauth_params: Iterable[tuple[str, str]], params: Iterable[tuple[str, str]]
+) -> list[tuple[str, str]]:
     """Append OAuth params to an existing set of parameters.
 
     Both params and oauth_params is must be lists of 2-tuples.
@@ -72,7 +81,9 @@ def _append_params(oauth_params, params):
     return merged
 
 
-def prepare_form_encoded_body(oauth_params, body):
+def prepare_form_encoded_body(
+    oauth_params: Iterable[tuple[str, str]], body: Iterable[tuple[str, str]]
+) -> str:
     """Prepare the Form-Encoded Body.
 
     Per :rfc:`5849#section-3.5.2`.
@@ -82,7 +93,7 @@ def prepare_form_encoded_body(oauth_params, body):
     return url_encode(_append_params(oauth_params, body))
 
 
-def prepare_request_uri_query(oauth_params, uri):
+def prepare_request_uri_query(oauth_params: Iterable[tuple[str, str]], uri: str) -> str:
     """Prepare the Request URI Query.
 
     Per :rfc:`5849#section-3.5.3`.

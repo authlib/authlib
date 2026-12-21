@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
+from typing import ClassVar
+from typing import Generic
 
 from joserfc import jwk
 from joserfc import jws
 from joserfc import jwt
 from joserfc.errors import JoseError
+from joserfc.jwk import KeyFlexible
+from joserfc.jwt import ClaimsOption
 from joserfc.util import to_bytes
 
 from authlib._joserfc_helpers import import_any_key
@@ -16,12 +21,15 @@ from authlib.oauth2.rfc6749.keys import ClientKeysMixin
 from authlib.oauth2.rfc6749.keys import client_key_resolver
 
 from ..rfc6749 import InvalidClientError
+from ..rfc6749 import OAuth2Request
+from ..rfc6749._typevars import ClientT
+from ..rfc6749.authenticate_client import _QueryClient
 
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 log = logging.getLogger(__name__)
 
 
-class JWTBearerClientAssertion(ClientKeysMixin):
+class JWTBearerClientAssertion(ClientKeysMixin, Generic[ClientT]):
     """Implementation of Using JWTs for Client Authentication, which is
     defined by RFC7523.
 
@@ -37,20 +45,20 @@ class JWTBearerClientAssertion(ClientKeysMixin):
     """
 
     #: Value of ``client_assertion_type`` of JWTs
-    CLIENT_ASSERTION_TYPE = ASSERTION_TYPE
+    CLIENT_ASSERTION_TYPE: str = ASSERTION_TYPE
     #: Name of the client authentication method
-    CLIENT_AUTH_METHOD = "client_assertion_jwt"
+    CLIENT_AUTH_METHOD: ClassVar[str] = "client_assertion_jwt"
     #: Allowed signing algorithms. ``None`` allows the algorithms that joserfc
     #: recommends.
     ALGORITHMS: list[str] | None = None
 
-    def __init__(self, *, validate_jti=True, leeway=60):
+    def __init__(self, *, validate_jti: bool = True, leeway: int = 60):
         self._validate_jti = validate_jti
         # A small allowance of time, typically no more than a few minutes,
         # to account for clock skew. The default is 60 seconds.
         self.leeway = leeway
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if overrides(cls, "resolve_client_public_key", JWTBearerClientAssertion):
             deprecate(
@@ -61,7 +69,9 @@ class JWTBearerClientAssertion(ClientKeysMixin):
                 version="1.11",
             )
 
-    def __call__(self, query_client, request):
+    def __call__(
+        self, query_client: _QueryClient[ClientT], request: OAuth2Request[ClientT, Any]
+    ) -> ClientT | None:
         data = request.form
         assertion_type = data.get("client_assertion_type")
         assertion = data.get("client_assertion")
@@ -92,10 +102,11 @@ class JWTBearerClientAssertion(ClientKeysMixin):
             request.client = client
             self.process_assertion_claims(assertion, key)
             return self.authenticate_client(client)
+
         log.debug("Authenticate via %r failed", self.CLIENT_AUTH_METHOD)
         return None
 
-    def verify_claims(self, claims: jwt.Claims):
+    def verify_claims(self, claims: jwt.Claims) -> None:
         audiences = self.get_audiences()
         if not audiences:
             raise InvalidClientError(
@@ -103,7 +114,7 @@ class JWTBearerClientAssertion(ClientKeysMixin):
             )
 
         # iss and sub MUST be the client_id
-        options = {
+        options: dict[str, ClaimsOption] = {
             "iss": {"essential": True},
             "sub": {"essential": True},
             "aud": {"essential": True, "values": audiences},
@@ -127,7 +138,7 @@ class JWTBearerClientAssertion(ClientKeysMixin):
             if not self.validate_jti(claims, claims["jti"]):
                 raise InvalidClientError(description="JWT ID is used before.")
 
-    def get_audiences(self):
+    def get_audiences(self) -> list[str]:
         """Return a list of valid audience identifiers for this authorization
         server. Per RFC 7523 Section 3, the audience identifies the
         authorization server as an intended audience.
@@ -144,7 +155,9 @@ class JWTBearerClientAssertion(ClientKeysMixin):
         """
         raise NotImplementedError()  # pragma: no cover
 
-    def process_assertion_claims(self, assertion, resolve_key):
+    def process_assertion_claims(
+        self, assertion: str, resolve_key: KeyFlexible
+    ) -> dict[str, Any]:
         """Extract JWT payload claims from request "assertion", per
         :rfc:`7523#section-3.1`.
 
@@ -162,14 +175,17 @@ class JWTBearerClientAssertion(ClientKeysMixin):
         self.verify_claims(token.claims)
         return token.claims
 
-    def authenticate_client(self, client):
+    def authenticate_client(self, client: ClientT) -> ClientT:
         if client.check_endpoint_auth_method(self.CLIENT_AUTH_METHOD, "token"):
             return client
+
         raise InvalidClientError(
             description=f"The client cannot authenticate with method: {self.CLIENT_AUTH_METHOD}"
         )
 
-    def extract_assertion(self, assertion: str):
+    def extract_assertion(
+        self, assertion: str
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         try:
             obj = jws.extract_compact(to_bytes(assertion))
         except JoseError as e:
@@ -186,7 +202,7 @@ class JWTBearerClientAssertion(ClientKeysMixin):
 
         return obj.headers(), claims
 
-    def validate_jti(self, claims, jti):
+    def validate_jti(self, claims: dict[str, Any], jti: str) -> bool:
         """Validate if the given ``jti`` value is used before. Developers
         MUST implement this method. Keep the ``jti`` until the assertion
         expires, that is until ``exp`` plus ``leeway``::
@@ -198,7 +214,7 @@ class JWTBearerClientAssertion(ClientKeysMixin):
         """
         raise NotImplementedError()
 
-    def resolve_client_public_key(self, client) -> jwk.Key | jwk.KeySet:
+    def resolve_client_public_key(self, client: ClientT) -> jwk.Key | jwk.KeySet:
         """Deprecated: implement
         :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks` instead, or
         override :meth:`resolve_client_jwks`. Override
@@ -207,7 +223,7 @@ class JWTBearerClientAssertion(ClientKeysMixin):
         """
         raise NotImplementedError()
 
-    def _get_verification_key(self, client):
+    def _get_verification_key(self, client: ClientT) -> Any:
         """Return the key, or the key callable, that verifies the assertions
         of a client."""
         if overrides(self, "resolve_client_public_key", JWTBearerClientAssertion):

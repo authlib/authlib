@@ -1,4 +1,7 @@
+from typing import Any
+
 from ..rfc6749 import AuthorizationSessionMixin as _AuthorizationSessionMixin
+from ..rfc6749 import OAuth2Request
 
 
 class AuthorizationSessionMixin(_AuthorizationSessionMixin):
@@ -7,7 +10,7 @@ class AuthorizationSessionMixin(_AuthorizationSessionMixin):
     :class:`~authlib.oauth2.rfc6749.AuthorizationSessionMixin`.
     """
 
-    def get_acr(self, request):
+    def get_acr(self, request: OAuth2Request[Any, Any]) -> str | None:
         """Return the Authentication Context Class Reference that the
         authentication of the user satisfies, such as
         ``"urn:mace:incommon:iap:silver"``. The values that the client
@@ -20,7 +23,7 @@ class AuthorizationSessionMixin(_AuthorizationSessionMixin):
         """
         return None
 
-    def get_amr(self):
+    def get_amr(self) -> list[str] | None:
         """Return the list of the Authentication Method References of the
         authentication of the user, such as ``["pwd", "otp"]``
         (:rfc:`8176`). By default, there is no ``amr``.

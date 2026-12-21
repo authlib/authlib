@@ -1,3 +1,5 @@
+from typing import Any
+
 from joserfc.errors import ClaimError
 
 from authlib._joserfc_helpers import import_any_key
@@ -6,6 +8,7 @@ from authlib.deprecate import overrides
 from authlib.oauth2.rfc6749.keys import ServerKeysMixin
 from authlib.oauth2.rfc6750.errors import InvalidTokenError
 
+from ..rfc6749 import OAuth2Request
 from ..rfc7662 import IntrospectionTokenFormat
 from .claims import JWTAccessTokenClaims
 from .claims import _read_unverified_access_token
@@ -46,10 +49,10 @@ class JWTAccessTokens(ServerKeysMixin, IntrospectionTokenFormat):
 
     TOKEN_TYPE = "access_token"
 
-    def __init__(self, issuer):
+    def __init__(self, issuer: str):
         self.issuer = issuer
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if overrides(cls, "get_jwks", JWTAccessTokens):
             deprecate(
@@ -59,7 +62,7 @@ class JWTAccessTokens(ServerKeysMixin, IntrospectionTokenFormat):
                 version="1.11",
             )
 
-    def query_token(self, token_string) -> JWTAccessTokenClaims | None:
+    def query_token(self, token_string: str) -> JWTAccessTokenClaims | None:
         """Return the claims of a JWT access token of this issuer with a valid
         signature, or ``None``.
         """
@@ -76,7 +79,11 @@ class JWTAccessTokens(ServerKeysMixin, IntrospectionTokenFormat):
         except InvalidTokenError:
             return None
 
-    def introspect_token(self, token: JWTAccessTokenClaims, request=None):
+    def introspect_token(
+        self,
+        token: JWTAccessTokenClaims,
+        request: OAuth2Request[Any, Any] | None = None,
+    ) -> dict[str, Any]:
         """Return the introspection response of a JWT access token."""
         # Per RFC 7662 §2.3, an invalid token is not an error response. The
         # authorization server MUST respond with the active field set to false.
@@ -104,14 +111,14 @@ class JWTAccessTokens(ServerKeysMixin, IntrospectionTokenFormat):
 
         return payload
 
-    def get_jwks(self):
+    def get_jwks(self) -> Any:
         """Deprecated: implement
         :meth:`~authlib.oauth2.rfc6749.AuthorizationServer.resolve_jwks` instead,
         or override :meth:`resolve_jwks`. This method will be removed in 1.11.
         """
         raise NotImplementedError()
 
-    def _get_verification_keys(self):
+    def _get_verification_keys(self) -> Any:
         """Return the keys that verify the access tokens."""
         if overrides(self, "get_jwks", JWTAccessTokens):
             return self.get_jwks()

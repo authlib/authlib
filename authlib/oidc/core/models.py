@@ -1,16 +1,19 @@
+from typing import Any
+
 from authlib.oauth2.rfc6749 import AuthorizationCodeMixin as _AuthorizationCodeMixin
+from authlib.oauth2.rfc6749 import OAuth2Request
 from authlib.oauth2.rfc9470 import (
     AuthorizationSessionMixin as _AuthorizationSessionMixin,
 )
 
 
 class AuthorizationCodeMixin(_AuthorizationCodeMixin):
-    def get_nonce(self):
+    def get_nonce(self) -> str | None:
         """Get "nonce" value of the authorization code object."""
         # OPs MUST support the prompt parameter, as defined in Section 3.1.2, including the specified user interface behaviors such as none and login.
         raise NotImplementedError()
 
-    def get_auth_time(self):
+    def get_auth_time(self) -> int | None:
         """Get "auth_time" value of the authorization code object."""
         # OPs MUST support returning the time at which the End-User authenticated via the auth_time Claim, when requested, as defined in Section 2.
         raise NotImplementedError()
@@ -31,7 +34,7 @@ class AuthorizationCodeMixin(_AuthorizationCodeMixin):
         """
         return None
 
-    def get_claims_request(self) -> dict | None:
+    def get_claims_request(self) -> dict[str, Any] | None:
         """Get the ``claims`` parameter of the authorization request, saved
         from ``request.claims_request``. The ``id_token`` member of this
         parameter gives the claims of the ID token. By default, there is none.
@@ -58,7 +61,7 @@ class AuthorizationSessionMixin(_AuthorizationSessionMixin):
     ``"select_account"``, the time the user selected their account.
     """
 
-    def is_account_selection_needed(self, request):
+    def is_account_selection_needed(self, request: OAuth2Request[Any, Any]) -> bool:
         """Tell if the user must select an account, for instance because
         several accounts are logged in. A client can still ask for it with
         ``prompt=select_account``. Either way, the selection is done when the

@@ -3,10 +3,13 @@
 https://openid.net/specs/openid-connect-prompt-create-1_0.html
 """
 
+from typing import Any
+from typing import ClassVar
+
 from authlib.oauth2.rfc8414.models import validate_array_value
 
 
-class OpenIDProviderMetadata(dict):
+class OpenIDProviderMetadata(dict[str, Any]):
     """Provider metadata for Initiating User Registration via OpenID Connect 1.0.
 
     This can be used with :ref:`specs/rfc8414` discovery metadata::
@@ -27,9 +30,9 @@ class OpenIDProviderMetadata(dict):
         metadata.validate(metadata_classes=[prompt_create.OpenIDProviderMetadata])
     """
 
-    REGISTRY_KEYS = ["prompt_values_supported"]
+    REGISTRY_KEYS: ClassVar[list[str]] = ["prompt_values_supported"]
 
-    def validate_prompt_values_supported(self):
+    def validate_prompt_values_supported(self) -> None:
         """Check that ``prompt_values_supported`` is a list that contains ``create``."""
         # prompt-create §4.2: "If an OpenID Provider supports this specification
         # it MUST define this metadata element in the openid-configuration file."

@@ -1,9 +1,13 @@
 import logging
+from typing import Any
+from typing import ClassVar
+from typing import Generic
 
 from joserfc import jwk
 from joserfc import jws
 from joserfc import jwt
 from joserfc.errors import JoseError
+from joserfc.jwt import ClaimsOption
 from joserfc.util import to_bytes
 
 from authlib._joserfc_helpers import import_any_key
@@ -20,13 +24,20 @@ from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import JsonResponse
 from ..rfc6749 import TokenEndpointMixin
 from ..rfc6749 import UnauthorizedClientError
+from ..rfc6749._typevars import ClientT
+from ..rfc6749._typevars import UserT
 from .assertion import sign_jwt_bearer_assertion
 
 log = logging.getLogger(__name__)
 JWT_BEARER_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 
 
-class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
+class JWTBearerGrant(
+    ClientKeysMixin,
+    BaseGrant[ClientT, UserT],
+    TokenEndpointMixin[ClientT, UserT],
+    Generic[ClientT, UserT],
+):
     """The JWT bearer authorization grant of :rfc:`7523`. The assertions are
     verified with the keys of the client, from
     :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks`. Assertions signed
@@ -34,11 +45,11 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
     returns a secret.
     """
 
-    GRANT_TYPE = JWT_BEARER_GRANT_TYPE
+    GRANT_TYPE: ClassVar[str] = JWT_BEARER_GRANT_TYPE
 
     #: Options for verifying JWT payload claims. Developers MAY
     #: overwrite this constant to create a more strict options.
-    CLAIMS_OPTIONS = {
+    CLAIMS_OPTIONS: dict[str, ClaimsOption] = {
         "iss": {"essential": True},
         "aud": {"essential": True},
         "exp": {"essential": True},
@@ -46,24 +57,24 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
 
     # A small allowance of time, typically no more than a few minutes,
     # to account for clock skew. The default is 60 seconds.
-    LEEWAY = 60
+    LEEWAY: int = 60
 
     @staticmethod
     def sign(
-        key,
-        issuer,
-        audience,
-        subject=None,
-        issued_at=None,
-        expires_at=None,
-        claims=None,
-        **kwargs,
-    ):
+        key: Any,
+        issuer: str,
+        audience: str | list[str],
+        subject: str | None = None,
+        issued_at: int | None = None,
+        expires_at: int | None = None,
+        claims: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> str:
         return sign_jwt_bearer_assertion(
             key, issuer, audience, subject, issued_at, expires_at, claims, **kwargs
         )
 
-    def verify_claims(self, claims: jwt.Claims):
+    def verify_claims(self, claims: jwt.Claims) -> None:
         options = dict(self.CLAIMS_OPTIONS)
         audiences = self.get_audiences()
         if not audiences:
@@ -79,7 +90,7 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
             log.debug("Assertion Error: %r", e)
             raise InvalidGrantError(description=e.description) from e
 
-    def process_assertion_claims(self, assertion):
+    def process_assertion_claims(self, assertion: str) -> dict[str, Any]:
         """Extract JWT payload claims from request "assertion", per
         :rfc:`7523#section-3.1`.
 
@@ -120,7 +131,9 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
         self.verify_claims(token.claims)
         return token.claims
 
-    def extract_assertion(self, assertion: str):
+    def extract_assertion(
+        self, assertion: str
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         try:
             obj = jws.extract_compact(to_bytes(assertion))
         except JoseError as e:
@@ -137,7 +150,7 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
 
         return obj.headers(), claims
 
-    def validate_token_request(self):
+    def validate_token_request(self) -> None:
         """The client makes a request to the token endpoint by sending the
         following parameters using the "application/x-www-form-urlencoded"
         format per :rfc:`7523#section-2.1`:
@@ -178,7 +191,7 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
             )
 
         log.debug("Validate token request of %s", client)
-
+        assert client is not None
         if not client.check_grant_type(self.GRANT_TYPE):
             raise UnauthorizedClientError(
                 f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"
@@ -199,9 +212,10 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
                 raise InvalidClientError(
                     description="Client has no permission to access user data"
                 )
+
             self.request.user = user
 
-    def create_token_response(self):
+    def create_token_response(self) -> JsonResponse:
         """If valid and authorized, the authorization server issues an access
         token.
         """
@@ -214,7 +228,7 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
         self.save_token(token)
         return JsonResponse(token, headers=self.TOKEN_RESPONSE_HEADER)
 
-    def resolve_issuer_client(self, issuer):
+    def resolve_issuer_client(self, issuer: str) -> ClientT | None:
         """Fetch client via "iss" in assertion claims. Developers MUST
         implement this method in subclass, e.g.::
 
@@ -227,7 +241,7 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
         """
         raise NotImplementedError()
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if overrides(cls, "resolve_client_public_key", JWTBearerGrant):
             deprecate(
@@ -238,7 +252,7 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
                 version="1.11",
             )
 
-    def resolve_client_public_key(self, client) -> jwk.Key | jwk.KeySet:
+    def resolve_client_public_key(self, client: ClientT) -> jwk.Key | jwk.KeySet:
         """Deprecated: implement
         :meth:`~authlib.oauth2.rfc6749.ClientMixin.get_jwks` instead, or
         override :meth:`resolve_client_jwks`. Override
@@ -247,7 +261,7 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
         """
         raise NotImplementedError()
 
-    def authenticate_user(self, subject):
+    def authenticate_user(self, subject: str) -> UserT | None:
         """Authenticate user with the given assertion claims. Developers MUST
         implement it in subclass, e.g.::
 
@@ -259,7 +273,7 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
         """
         raise NotImplementedError()
 
-    def get_audiences(self):
+    def get_audiences(self) -> list[str]:
         """Return a list of valid audience identifiers for this authorization
         server. Per RFC 7523 Section 3:
 
@@ -280,7 +294,7 @@ class JWTBearerGrant(ClientKeysMixin, BaseGrant, TokenEndpointMixin):
         """
         return []
 
-    def has_granted_permission(self, client, user):
+    def has_granted_permission(self, client: ClientT, user: UserT) -> bool:
         """Check if the client has permission to access the given user's resource.
         Developers MUST implement it in subclass, e.g.::
 

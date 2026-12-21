@@ -1,58 +1,84 @@
 import hashlib
 import json
+from collections.abc import Iterable
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
+from typing import Any
+from typing import ClassVar
+from typing import Generic
 
 from authlib.common.hooks import Hookable
 from authlib.consts import default_json_headers
 from authlib.deprecate import call_with_accepted_arguments
 from authlib.deprecate import deprecate
 
+from .._typevars import ClientT
+from .._typevars import UserT
 from ..authenticate_client import _validate_client
 from ..errors import InvalidRequestError
 from ..errors import InvalidScopeError
+from ..models import ClientMixin
 from ..requests import OAuth2Request
+from ..responses import OAuth2Response
 from ..util import normalize_response_type
+
+if TYPE_CHECKING:
+    from authlib.oauth2.base import OAuth2Error
+
+    from ..authorization_server import AuthorizationServer
+    from ..models import AuthorizationSessionMixin
 
 _UNSET = object()
 
 
-class BaseGrant(Hookable):
-    #: Allowed client auth methods for token endpoint
-    TOKEN_ENDPOINT_AUTH_METHODS = ["client_secret_basic"]
+class BaseGrant(Hookable, Generic[ClientT, UserT]):
+    """The base class of the grants. Its type arguments are the client and
+    user models, such as ``AuthorizationCodeGrant[Client, User, AuthCode]``."""
 
-    #: Designed for which "grant_type"
-    GRANT_TYPE = None
+    #: Allowed client auth methods for token endpoint
+    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = ["client_secret_basic"]
+
+    if TYPE_CHECKING:
+        #: Designed for which "grant_type"
+        GRANT_TYPE: ClassVar[str]
+    else:
+        GRANT_TYPE = None
 
     # NOTE: there is no charset for application/json, since
     # application/json should always in UTF-8.
     # The example on RFC is incorrect.
     # https://tools.ietf.org/html/rfc4627
-    TOKEN_RESPONSE_HEADER = default_json_headers
+    TOKEN_RESPONSE_HEADER: list[tuple[str, str]] = default_json_headers
 
-    def __init__(self, request: OAuth2Request, server):
+    def __init__(
+        self,
+        request: OAuth2Request[ClientT, UserT],
+        server: "AuthorizationServer[ClientT, UserT]",
+    ):
         super().__init__()
         #: The interactions the user must go through before the
         #: authorization response, in order, such as ``"login"`` or
         #: ``"consent"``. Extensions add theirs while the request is validated.
-        self.interactions = []
+        self.interactions: list[str] = []
         #: The :class:`~authlib.oauth2.rfc6749.AuthorizationSessionMixin`
         #: passed to ``get_consent_grant``, or ``None``.
-        self.authorization_session = None
+        self.authorization_session: AuthorizationSessionMixin | None = None
         #: Whether the request must be done without any user interaction,
         #: such as with the OpenID Connect ``prompt=none``. Its errors are
         #: then redirected even if the user is not logged in.
         self.silent = False
-        self._deferred_error = None
-        self._prompt = _UNSET
-        self.redirect_uri = None
+        self._deferred_error: OAuth2Error | None = None
+        self._prompt: object = _UNSET
+        self.redirect_uri: str | None = None
         self.request = request
         self.server = server
 
     @property
-    def client(self):
+    def client(self) -> ClientT | Any:
         return self.request.client
 
     @property
-    def prompt(self):
+    def prompt(self) -> Any:
         """The first of the :attr:`interactions`, or ``None``."""
         if self._prompt is not _UNSET:
             return self._prompt
@@ -60,7 +86,7 @@ class BaseGrant(Hookable):
         return self.interactions[0] if self.interactions else None
 
     @prompt.setter
-    def prompt(self, value):
+    def prompt(self, value: Any) -> None:
         deprecate(
             "Setting 'grant.prompt' is deprecated. Read 'grant.interactions' "
             "instead, and keep your own values in your own attributes.",
@@ -70,12 +96,12 @@ class BaseGrant(Hookable):
 
     def generate_token(
         self,
-        user=None,
-        scope=None,
-        grant_type=None,
-        expires_in=None,
-        include_refresh_token=True,
-    ):
+        user: UserT | None = None,
+        scope: str | None = None,
+        grant_type: str | None = None,
+        expires_in: int | None = None,
+        include_refresh_token: bool = True,
+    ) -> dict[str, Any]:
         if grant_type is None:
             grant_type = self.GRANT_TYPE
         return call_with_accepted_arguments(
@@ -90,7 +116,7 @@ class BaseGrant(Hookable):
             request=self.request,
         )
 
-    def authenticate_token_endpoint_client(self):
+    def authenticate_token_endpoint_client(self) -> ClientT:
         """Authenticate client with the given methods for token endpoint.
 
         For example, the client makes the following HTTP request using TLS:
@@ -116,16 +142,16 @@ class BaseGrant(Hookable):
         self.server.send_signal("after_authenticate_client", client=client, grant=self)
         return client
 
-    def save_token(self, token):
+    def save_token(self, token: dict[str, Any]) -> object:
         """A method to save token into database."""
         return self.server.save_token(token, self.request)
 
-    def validate_requested_scope(self):
+    def validate_requested_scope(self) -> None:
         """Validate if requested scope is supported by Authorization Server."""
         scope = self.request.payload.scope
         return self.server.validate_requested_scope(scope)
 
-    def resolve_scope(self, scope):
+    def resolve_scope(self, scope: str | None) -> str:
         """Resolve ``scope`` with ``client.get_allowed_scope()``.
 
         Per :rfc:`6749#section-3.3`, when ``client.get_allowed_scope()``
@@ -138,42 +164,57 @@ class BaseGrant(Hookable):
         return allowed
 
 
-class TokenEndpointMixin(Hookable):
-    #: Allowed HTTP methods of this token endpoint
-    TOKEN_ENDPOINT_HTTP_METHODS = ["POST"]
+class TokenEndpointMixin(Hookable, Generic[ClientT, UserT]):
+    # Set by BaseGrant, which is always combined with this mixin.
+    request: OAuth2Request[ClientT, UserT]
+    server: "AuthorizationServer[ClientT, UserT]"
 
-    #: Designed for which "grant_type"
-    GRANT_TYPE = None
+    if TYPE_CHECKING:
+
+        def __init__(
+            self,
+            request: OAuth2Request[ClientT, UserT],
+            server: "AuthorizationServer[ClientT, UserT]",
+        ) -> None: ...
+
+    #: Allowed HTTP methods of this token endpoint
+    TOKEN_ENDPOINT_HTTP_METHODS: ClassVar[list[str]] = ["POST"]
+
+    if TYPE_CHECKING:
+        #: Designed for which "grant_type"
+        GRANT_TYPE: ClassVar[str]
+    else:
+        GRANT_TYPE = None
 
     @classmethod
-    def check_token_endpoint(cls, request: OAuth2Request):
+    def check_token_endpoint(cls, request: OAuth2Request[Any, Any]) -> bool:
         return (
             request.payload.grant_type == cls.GRANT_TYPE
             and request.method in cls.TOKEN_ENDPOINT_HTTP_METHODS
         )
 
-    def validate_token_request(self):
+    def validate_token_request(self) -> None:
         raise NotImplementedError()
 
-    def create_token_response(self):
+    def create_token_response(self) -> OAuth2Response:
         raise NotImplementedError()
 
 
-class AuthorizationEndpointMixin(Hookable):
-    RESPONSE_TYPES = set()
-    ERROR_RESPONSE_FRAGMENT = False
+class AuthorizationEndpointMixin(Hookable, Generic[ClientT, UserT]):
+    RESPONSE_TYPES: ClassVar[set[str]] = set()
+    ERROR_RESPONSE_FRAGMENT: ClassVar[bool] = False
 
     #: Where the authorization response parameters are added to the redirect
     #: URI. Per RFC 6749 §4.1.2, the authorization code goes in the query.
-    RESPONSE_MODE = "query"
+    RESPONSE_MODE: ClassVar[str] = "query"
 
     #: The response mode chosen for this request, if it differs from
     #: ``RESPONSE_MODE``. Errors use it too.
-    response_mode = None
+    response_mode: str | None = None
 
     #: The authorization request parameters of this grant, with their JSON
     #: types. Per RFC 6749 §4.1.1 and §4.2.1.
-    AUTHORIZATION_PARAMETERS = {
+    AUTHORIZATION_PARAMETERS: ClassVar[dict[str, type]] = {
         "response_type": str,
         "client_id": str,
         "redirect_uri": str,
@@ -181,10 +222,37 @@ class AuthorizationEndpointMixin(Hookable):
         "state": str,
     }
 
-    _extension_authorization_parameters = {}
+    _extension_authorization_parameters: dict[str, type] = {}
+
+    # Set by BaseGrant, which is always combined with this mixin.
+    request: OAuth2Request[ClientT, UserT]
+    server: "AuthorizationServer[ClientT, UserT]"
+    interactions: list[str]
+    silent: bool
+    authorization_session: "AuthorizationSessionMixin | None"
+    redirect_uri: str | None
+    _deferred_error: "OAuth2Error | None"
+
+    if TYPE_CHECKING:
+
+        def __init__(
+            self,
+            request: OAuth2Request[ClientT, UserT],
+            server: "AuthorizationServer[ClientT, UserT]",
+        ) -> None: ...
+
+        @property
+        def client(self) -> ClientT | Any: ...
+
+        @property
+        def prompt(self) -> Any: ...
+
+        def validate_requested_scope(self) -> None: ...
+
+        def resolve_scope(self, scope: str | None) -> str: ...
 
     @property
-    def authorization_parameters(self):
+    def authorization_parameters(self) -> dict[str, type]:
         """The authorization request parameters of this grant, of its
         extensions and of the server extensions, with their JSON types."""
         return {
@@ -193,7 +261,7 @@ class AuthorizationEndpointMixin(Hookable):
             **self._extension_authorization_parameters,
         }
 
-    def register_authorization_parameters(self, parameters):
+    def register_authorization_parameters(self, parameters: Mapping[str, type]) -> None:
         """Add authorization request parameters to this grant. A grant
         extension calls it with the parameters it introduces::
 
@@ -207,7 +275,7 @@ class AuthorizationEndpointMixin(Hookable):
         }
 
     @classmethod
-    def is_silent_request(cls, request: OAuth2Request):
+    def is_silent_request(cls, request: OAuth2Request[Any, Any]) -> bool:
         """Tell if the request must be done without any user interaction.
 
         The server calls it when the request has an error before a grant is
@@ -221,14 +289,16 @@ class AuthorizationEndpointMixin(Hookable):
         return False
 
     @classmethod
-    def check_authorization_endpoint(cls, request: OAuth2Request):
+    def check_authorization_endpoint(cls, request: OAuth2Request[Any, Any]) -> bool:
         return normalize_response_type(request.payload.response_type) in {
             normalize_response_type(response_type)
             for response_type in cls.RESPONSE_TYPES
         }
 
     @staticmethod
-    def validate_authorization_redirect_uri(request: OAuth2Request, client):
+    def validate_authorization_redirect_uri(
+        request: OAuth2Request[Any, Any], client: ClientMixin
+    ) -> str:
         if request.payload.redirect_uri:
             if not client.check_redirect_uri(request.payload.redirect_uri):
                 raise InvalidRequestError(
@@ -243,7 +313,7 @@ class AuthorizationEndpointMixin(Hookable):
                 )
             return redirect_uri
 
-    def query_authorization_client(self):
+    def query_authorization_client(self) -> ClientT:
         """Return the client of the authorization request.
 
         Per RFC 6749 §3.2.1, the client authenticates at the token endpoint,
@@ -256,7 +326,9 @@ class AuthorizationEndpointMixin(Hookable):
             self.server.query_client, self.request.payload.client_id
         )
 
-    def validate_no_multiple_request_parameter(self, request: OAuth2Request):
+    def validate_no_multiple_request_parameter(
+        self, request: OAuth2Request[Any, Any]
+    ) -> None:
         """For the Authorization Endpoint, request and response parameters MUST NOT be included
         more than once. Per :rfc:`6749#section-3.1`.
 
@@ -264,7 +336,7 @@ class AuthorizationEndpointMixin(Hookable):
         """
         validate_no_repeated_parameter(request, self.authorization_parameters)
 
-    def get_authorization_key(self):
+    def get_authorization_key(self) -> str:
         """Return a hash of the authorization request parameters.
 
         It is the same for all the HTTP requests of one authorization
@@ -279,17 +351,17 @@ class AuthorizationEndpointMixin(Hookable):
         message = json.dumps(parameters, sort_keys=True)
         return hashlib.sha256(message.encode()).hexdigest()
 
-    def validate_authorization_request_payload(self, redirect_uri):
+    def validate_authorization_request_payload(self, redirect_uri: str) -> None:
         """Validate the requested scope of an authorization request."""
         self.validate_requested_scope()
         self.request.scope = self.resolve_scope(self.request.payload.scope)
 
-    def validate_consent_request(self):
+    def validate_consent_request(self) -> str:
         redirect_uri = self.validate_authorization_request()
         self.redirect_uri = redirect_uri
         return redirect_uri
 
-    def validate_interactions(self):
+    def validate_interactions(self) -> None:
         """Check the :attr:`interactions` of the request.
 
         It runs after :meth:`validate_consent_request`, once the extensions
@@ -315,14 +387,18 @@ class AuthorizationEndpointMixin(Hookable):
         ):
             self.interactions.append("consent")
 
-    def validate_authorization_request(self):
+    def validate_authorization_request(self) -> str:
         raise NotImplementedError()
 
-    def create_authorization_response(self, redirect_uri: str, grant_user):
+    def create_authorization_response(
+        self, redirect_uri: str, grant_user: UserT | None
+    ) -> OAuth2Response:
         raise NotImplementedError()
 
 
-def validate_no_repeated_parameter(request: OAuth2Request, parameters):
+def validate_no_repeated_parameter(
+    request: OAuth2Request[Any, Any], parameters: Iterable[str]
+) -> None:
     """Check that the request does not repeat one of the parameters.
     Per :rfc:`6749#section-3.1`.
 

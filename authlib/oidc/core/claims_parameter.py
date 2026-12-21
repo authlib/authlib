@@ -4,11 +4,16 @@ https://openid.net/specs/openid-connect-core-1_0.html#ClaimsParameter
 """
 
 import json
+from typing import Any
+from typing import cast
 
 from authlib.oauth2 import rfc9470
+from authlib.oauth2.rfc6749 import AuthorizationEndpointMixin
 from authlib.oauth2.rfc6749 import AuthorizationServer
 from authlib.oauth2.rfc6749 import InvalidRequestError
+from authlib.oauth2.rfc6749 import OAuth2Request
 
+from .grants.util import _OpenIDRequest
 from .grants.util import get_claims_parameter_acr_values
 from .grants.util import get_requested_subs
 from .grants.util import is_openid_scope
@@ -50,13 +55,17 @@ class ClaimsParameter:
     See :func:`get_requested_sub`.
     """
 
-    def __call__(self, authorization_server):
+    def __call__(self, authorization_server: AuthorizationServer[Any, Any]) -> None:
         authorization_server.register_hook(
             self.register_grant_hooks,
             after=AuthorizationServer.get_authorization_grant,
         )
 
-    def register_grant_hooks(self, authorization_server, grant):
+    def register_grant_hooks(
+        self,
+        authorization_server: AuthorizationServer[Any, Any],
+        grant: AuthorizationEndpointMixin[Any, Any],
+    ) -> None:
         """Read the ``claims`` parameter when the grant validates the request.
 
         :param authorization_server: The authorization server.
@@ -66,7 +75,9 @@ class ClaimsParameter:
             self.validate_claims_parameter, after=grant.validate_authorization_request
         )
 
-    def validate_claims_parameter(self, grant, redirect_uri):
+    def validate_claims_parameter(
+        self, grant: AuthorizationEndpointMixin[Any, Any], redirect_uri: str
+    ) -> None:
         """Set ``request.claims_request`` from the ``claims`` parameter of an
         ``openid`` request, or to ``None``.
 
@@ -81,7 +92,8 @@ class ClaimsParameter:
             object, redirected to the client
         """
         request = grant.request
-        request.claims_request = None
+        context = cast(_OpenIDRequest, request)
+        context.claims_request = None
         if not is_openid_scope(request.payload.scope):
             return
 
@@ -99,10 +111,10 @@ class ClaimsParameter:
                 redirect_fragment=grant.ERROR_RESPONSE_FRAGMENT,
             )
 
-        request.claims_request = claims_request
+        context.claims_request = claims_request
 
 
-def get_requested_acr_values(request):
+def get_requested_acr_values(request: OAuth2Request[Any, Any]) -> list[str]:
     """Return the ``acr`` values that the request asks for, in order of
     preference, or an empty list. The values of the ``acr`` claim in the
     ``id_token`` member of the ``claims`` parameter come first. Without them,
@@ -117,7 +129,7 @@ def get_requested_acr_values(request):
     return rfc9470.get_requested_acr_values(request)
 
 
-def get_requested_sub(request):
+def get_requested_sub(request: OAuth2Request[Any, Any]) -> str | None:
     """Return the ``sub`` of the user that the request asks for, or ``None``.
     The value of the ``sub`` claim in the ``id_token`` member of the
     ``claims`` parameter comes first. Without it, the ``sub`` of the
@@ -135,7 +147,7 @@ def get_requested_sub(request):
     return subs[0] if subs else None
 
 
-def _parse_claims_request(value):
+def _parse_claims_request(value: object) -> dict[str, Any] | None:
     """Return the claims parameter as a dict, or None if it is invalid. A
     request object gives it as a dict, and a query parameter as a JSON
     string."""

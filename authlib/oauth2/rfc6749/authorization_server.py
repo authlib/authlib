@@ -1,6 +1,18 @@
+from collections.abc import Callable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from functools import partial
+from typing import Any
+from typing import Generic
+from typing import Literal
+from typing import TypeVar
+from typing import cast
+from typing import get_origin
+from typing import overload
 
 from joserfc.errors import MissingKeyError
+from joserfc.jwk import Key
+from joserfc.jwk import KeySet
 
 from authlib._joserfc_helpers import select_signing_key
 from authlib.common.errors import ContinueIteration
@@ -10,9 +22,14 @@ from authlib.deprecate import deprecate
 from authlib.deprecate import deprecate_missing_arguments
 from authlib.oauth2.base import invalid_error_characters
 
+from ._typevars import ClientT
+from ._typevars import ResponseT
+from ._typevars import UserT
 from .authenticate_client import ClientAuthentication
+from .authenticate_client import _ClientAuthMethod
 from .endpoint import Endpoint
 from .endpoint import EndpointRequest
+from .endpoint import _ServerEndpoint
 from .errors import InvalidRequestError
 from .errors import InvalidScopeError
 from .errors import OAuth2Error
@@ -20,7 +37,10 @@ from .errors import UnsupportedGrantTypeError
 from .errors import UnsupportedResponseTypeError
 from .grants.base import AuthorizationEndpointMixin
 from .grants.base import BaseGrant
+from .grants.base import TokenEndpointMixin
 from .grants.base import validate_no_repeated_parameter
+from .models import AuthorizationSessionMixin
+from .models import ClientMixin
 from .requests import JsonRequest
 from .requests import OAuth2Request
 from .responses import AuthorizationResponse
@@ -31,10 +51,18 @@ from .token_endpoint import TokenEndpoint
 from .util import bind_server
 from .util import scope_to_list
 
+_TokenGenerator = Callable[..., dict[str, Any]]
+_GrantExtension = Callable[[Any], object]
+_G = TypeVar(
+    "_G", bound=AuthorizationEndpointMixin[Any, Any] | TokenEndpointMixin[Any, Any]
+)
 
-class AuthorizationServer(Hookable):
+
+class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
     """Authorization server that handles Authorization Endpoint and Token
-    Endpoint.
+    Endpoint. Its type arguments are the client and user models, such as
+    ``AuthorizationServer[Client, User]``. The framework integrations add
+    a third one, the response type of the framework.
 
     :param scopes_supported: A list of supported scopes by this authorization server.
     """
@@ -49,30 +77,44 @@ class AuthorizationServer(Hookable):
     #: ``prompt=none``, are not concerned.
     defer_anonymous_errors = True
 
-    def __init__(self, scopes_supported=None):
+    def __init__(self, scopes_supported: Sequence[str] | None = None):
         super().__init__()
-        self.scopes_supported = scopes_supported
-        self._token_generators = {}
-        self._client_auth = None
-        self._authorization_grants = []
-        self._token_grants = []
-        self._endpoints = {}
-        self._extensions = []
-        self._authorization_parameters = {}
+        self.scopes_supported: Sequence[str] | None = scopes_supported
+        self._token_generators: dict[str, _TokenGenerator] = {}
+        self._client_auth: ClientAuthentication[ClientT] | None = None
+        self._authorization_grants: list[
+            tuple[
+                type[AuthorizationEndpointMixin[ClientT, UserT]],
+                Sequence[_GrantExtension] | None,
+            ]
+        ] = []
+        self._token_grants: list[
+            tuple[
+                type[TokenEndpointMixin[ClientT, UserT]],
+                Sequence[_GrantExtension] | None,
+            ]
+        ] = []
+        self._endpoints: dict[str | None, list[_ServerEndpoint[ClientT, UserT]]] = {}
+        self._extensions: list[
+            Callable[[AuthorizationServer[ClientT, UserT]], object]
+        ] = []
+        self._authorization_parameters: dict[str, type] = {}
         deprecate_missing_arguments("method", self.generate_token, ["request"])
 
-    def query_client(self, client_id):
+    def query_client(self, client_id: str) -> ClientT | None:
         """Query OAuth client by client_id. The client model class MUST
         implement the methods described by
         :class:`~authlib.oauth2.rfc6749.ClientMixin`.
         """
         raise NotImplementedError()
 
-    def save_token(self, token, request):
+    def save_token(
+        self, token: dict[str, Any], request: OAuth2Request[ClientT, UserT]
+    ) -> object:
         """Define function to save the generated token into database."""
         raise NotImplementedError()
 
-    def resolve_jwks(self):
+    def resolve_jwks(self) -> Key | KeySet | None:
         """Return every key that the server publishes, with their private
         part: the active key, the retired keys and the next keys. The server
         signs its JWTs with them, like the ID tokens, and verifies the JWTs
@@ -92,7 +134,7 @@ class AuthorizationServer(Hookable):
         """
         return None
 
-    def resolve_signing_key(self, alg):
+    def resolve_signing_key(self, alg: str) -> Key:
         """Return the key that signs the JWTs of the server with ``alg``.
 
         By default, it returns the key of :meth:`resolve_jwks` that can sign
@@ -119,14 +161,14 @@ class AuthorizationServer(Hookable):
 
     def generate_token(
         self,
-        grant_type,
-        client,
-        user=None,
-        scope=None,
-        expires_in=None,
-        include_refresh_token=True,
-        request=None,
-    ):
+        grant_type: str,
+        client: ClientT,
+        user: UserT | None = None,
+        scope: str | None = None,
+        expires_in: int | None = None,
+        include_refresh_token: bool = True,
+        request: OAuth2Request[ClientT, UserT] | None = None,
+    ) -> dict[str, Any]:
         """Generate the token dict.
 
         :param grant_type: current requested grant_type.
@@ -158,7 +200,7 @@ class AuthorizationServer(Hookable):
             request=request,
         )
 
-    def register_token_generator(self, grant_type, func):
+    def register_token_generator(self, grant_type: str, func: _TokenGenerator) -> None:
         """Register a function as token generator for the given ``grant_type``.
         Developers MUST register a default token generator with a special
         ``grant_type=default``::
@@ -201,7 +243,12 @@ class AuthorizationServer(Hookable):
         bind_server(func, self)
         self._token_generators[grant_type] = func
 
-    def authenticate_client(self, request, methods, endpoint="token"):
+    def authenticate_client(
+        self,
+        request: OAuth2Request[ClientT, UserT],
+        methods: Sequence[str],
+        endpoint: str = "token",
+    ) -> ClientT:
         """Authenticate client via HTTP request information with the given
         methods, such as ``client_secret_basic``, ``client_secret_post``.
         """
@@ -209,7 +256,9 @@ class AuthorizationServer(Hookable):
             self._client_auth = ClientAuthentication(self.query_client)
         return self._client_auth(request, methods, endpoint)
 
-    def register_client_auth_method(self, method, func):
+    def register_client_auth_method(
+        self, method: str, func: _ClientAuthMethod[ClientT]
+    ) -> None:
         """Add more client auth method. The default methods are:
 
         * none: The client is a public client and does not have a client secret
@@ -239,11 +288,13 @@ class AuthorizationServer(Hookable):
         bind_server(func, self)
         self._client_auth.register(method, func)
 
-    def register_extension(self, extension):
+    def register_extension(
+        self, extension: Callable[["AuthorizationServer[ClientT, UserT]"], object]
+    ) -> None:
         extension(self)
         self._extensions.append(extension)
 
-    def register_authorization_parameters(self, parameters):
+    def register_authorization_parameters(self, parameters: Mapping[str, type]) -> None:
         """Add authorization request parameters to all the grants. A server
         extension calls it with the parameters it introduces::
 
@@ -254,7 +305,7 @@ class AuthorizationServer(Hookable):
         self._authorization_parameters.update(parameters)
 
     @property
-    def authorization_parameters(self):
+    def authorization_parameters(self) -> dict[str, type]:
         """The authorization request parameters known before a grant is
         chosen, with their JSON types: those of RFC 6749 and of the server
         extensions."""
@@ -263,11 +314,16 @@ class AuthorizationServer(Hookable):
             **self._authorization_parameters,
         }
 
-    def get_error_uri(self, request, error):
+    def get_error_uri(self, request: Any, error: OAuth2Error) -> str | None:
         """Return a URI for the given error, framework may implement this method."""
         return None
 
-    def set_error_response_mode(self, request, grant, error):
+    def set_error_response_mode(
+        self,
+        request: OAuth2Request[ClientT, UserT],
+        grant: AuthorizationEndpointMixin[ClientT, UserT] | None,
+        error: OAuth2Error,
+    ) -> None:
         """Set the response mode of an error of an authorization request. The
         error uses the response mode of the grant.
 
@@ -279,13 +335,13 @@ class AuthorizationServer(Hookable):
         if error.response_mode is None:
             error.response_mode = getattr(grant, "response_mode", None)
 
-    def send_signal(self, name, *args, **kwargs):
+    def send_signal(self, name: str, *args: Any, **kwargs: Any) -> None:
         """Framework integration can re-implement this method to support
         signal system.
         """
         raise NotImplementedError()
 
-    def create_oauth2_request(self, request) -> OAuth2Request:
+    def create_oauth2_request(self, request: Any) -> OAuth2Request[ClientT, UserT]:
         """This method MUST be implemented in framework integrations. It is
         used to create an OAuth2Request instance.
 
@@ -294,7 +350,7 @@ class AuthorizationServer(Hookable):
         """
         raise NotImplementedError()
 
-    def create_json_request(self, request) -> JsonRequest:
+    def create_json_request(self, request: Any) -> JsonRequest:
         """This method MUST be implemented in framework integrations. It is
         used to create an HttpRequest instance.
 
@@ -303,11 +359,16 @@ class AuthorizationServer(Hookable):
         """
         raise NotImplementedError()
 
-    def handle_response(self, status, body, headers):
+    def handle_response(
+        self,
+        status: int | None,
+        body: dict[str, Any] | str | None,
+        headers: list[tuple[str, str]],
+    ) -> ResponseT:
         """Return HTTP response. Framework MUST implement this function."""
         raise NotImplementedError()
 
-    def validate_requested_scope(self, scope):
+    def validate_requested_scope(self, scope: str | None) -> None:
         """Validate if requested scope is supported by Authorization Server.
         Developers CAN re-write this method to meet your needs.
         """
@@ -316,7 +377,11 @@ class AuthorizationServer(Hookable):
             if not set(self.scopes_supported).issuperset(scopes):
                 raise InvalidScopeError()
 
-    def register_grant(self, grant_cls, extensions=None):
+    def register_grant(
+        self,
+        grant_cls: type[BaseGrant[ClientT, UserT]],
+        extensions: Sequence[_GrantExtension] | None = None,
+    ) -> None:
         """Register a grant class into the endpoint registry. Developers
         can implement the grants in ``authlib.oauth2.rfc6749.grants`` and
         register with this method::
@@ -334,11 +399,19 @@ class AuthorizationServer(Hookable):
             bind_server(extension, self)
 
         if hasattr(grant_cls, "check_authorization_endpoint"):
-            self._authorization_grants.append((grant_cls, extensions))
+            authorization_grant_cls = cast(
+                type[AuthorizationEndpointMixin[ClientT, UserT]], grant_cls
+            )
+            self._authorization_grants.append((authorization_grant_cls, extensions))
         if hasattr(grant_cls, "check_token_endpoint"):
-            self._token_grants.append((grant_cls, extensions))
+            token_grant_cls = cast(type[TokenEndpointMixin[ClientT, UserT]], grant_cls)
+            self._token_grants.append((token_grant_cls, extensions))
 
-    def register_endpoint(self, endpoint: type[Endpoint] | Endpoint):
+    def register_endpoint(
+        self,
+        endpoint: type[_ServerEndpoint[ClientT, UserT]]
+        | _ServerEndpoint[ClientT, UserT],
+    ) -> None:
         """Add extra endpoint to authorization server. e.g.
         RevocationEndpoint::
 
@@ -346,24 +419,34 @@ class AuthorizationServer(Hookable):
 
         :param endpoint: An endpoint class or instance.
         """
-        if isinstance(endpoint, type):
-            endpoint = endpoint(self)
+        if isinstance(endpoint, type) or get_origin(endpoint) is not None:
+            endpoint_cls = cast(
+                Callable[
+                    ["AuthorizationServer[ClientT, UserT]"],
+                    _ServerEndpoint[ClientT, UserT],
+                ],
+                endpoint,
+            )
+            instance = endpoint_cls(self)
         else:
-            endpoint.server = self
+            instance = cast(_ServerEndpoint[ClientT, UserT], endpoint)
+            instance.server = self
 
-        endpoints = self._endpoints.setdefault(endpoint.ENDPOINT_NAME, [])
-        if endpoints and isinstance(endpoint, TokenEndpoint):
+        endpoints = self._endpoints.setdefault(instance.ENDPOINT_NAME, [])
+        if endpoints and isinstance(instance, TokenEndpoint):
             deprecate(
-                f"Registering several '{endpoint.ENDPOINT_NAME}' endpoints is "
+                f"Registering several '{instance.ENDPOINT_NAME}' endpoints is "
                 "deprecated. To handle several token formats, register them on "
                 "one endpoint with 'register_token_format'.",
                 version="1.11.0",
                 stacklevel=4,
             )
 
-        endpoints.append(endpoint)
+        endpoints.append(instance)
 
-    def get_authorization_grant(self, request):
+    def get_authorization_grant(
+        self, request: OAuth2Request[ClientT, UserT]
+    ) -> AuthorizationEndpointMixin[ClientT, UserT]:
         """Find the authorization grant for current request.
 
         :param request: OAuth2Request instance.
@@ -397,7 +480,12 @@ class AuthorizationServer(Hookable):
             redirect_uri=redirect_uri,
         )
 
-    def get_consent_grant(self, request=None, end_user=None, session=None):
+    def get_consent_grant(
+        self,
+        request: Any = None,
+        end_user: UserT | None = None,
+        session: AuthorizationSessionMixin | None = None,
+    ) -> AuthorizationEndpointMixin[ClientT, UserT]:
         """Validate current HTTP request for authorization page. This page
         is designed for resource owner to grant or deny the authorization.
 
@@ -461,7 +549,12 @@ class AuthorizationServer(Hookable):
 
         return grant
 
-    def _is_deferred(self, request, grant, error):
+    def _is_deferred(
+        self,
+        request: OAuth2Request[ClientT, UserT],
+        grant: AuthorizationEndpointMixin[ClientT, UserT],
+        error: OAuth2Error,
+    ) -> bool:
         """Tell if an error must wait for the login of the user before it is
         redirected. Per RFC 9700 §4.11.2.
 
@@ -477,7 +570,9 @@ class AuthorizationServer(Hookable):
             and not grant.silent
         )
 
-    def get_token_grant(self, request):
+    def get_token_grant(
+        self, request: OAuth2Request[ClientT, UserT]
+    ) -> TokenEndpointMixin[ClientT, UserT]:
         """Find the token grant for current request.
 
         :param request: OAuth2Request instance.
@@ -488,7 +583,9 @@ class AuthorizationServer(Hookable):
                 return _create_grant(grant_cls, extensions, request, self)
         raise UnsupportedGrantTypeError(request.payload.grant_type)
 
-    def validate_endpoint_request(self, name, request=None) -> EndpointRequest:
+    def validate_endpoint_request(
+        self, name: str, request: Any = None
+    ) -> EndpointRequest[ClientT, UserT]:
         """Validate endpoint request and return the validated request object.
 
         Use this for interactive endpoints where you need to handle UI
@@ -500,9 +597,12 @@ class AuthorizationServer(Hookable):
         :raises OAuth2Error: If validation fails
         :raises RuntimeError: If endpoint not found
 
-        Example::
+        The returned request has the type of the endpoint request, such as
+        :class:`~authlib.oidc.rpinitiated.EndSessionRequest`. Check it with
+        ``isinstance`` to read its own attributes. Example::
 
             req = server.validate_endpoint_request("end_session")
+            assert isinstance(req, EndSessionRequest)
             if req.needs_confirmation:
                 return render_template("confirm_logout.html", ...)
             return server.create_endpoint_response("end_session", req)
@@ -510,11 +610,21 @@ class AuthorizationServer(Hookable):
         if name not in self._endpoints:
             raise RuntimeError(f"There is no '{name}' endpoint.")
 
-        endpoint = self._endpoints[name][0]
+        endpoint = cast(Endpoint[ClientT, UserT], self._endpoints[name][0])
         request = endpoint.create_endpoint_request(request)
         return endpoint.validate_request(request)
 
-    def create_endpoint_response(self, name, request=None):
+    @overload
+    def create_endpoint_response(
+        self, name: Literal["end_session"], request: Any = None
+    ) -> ResponseT | None: ...
+
+    @overload
+    def create_endpoint_response(self, name: str, request: Any = None) -> ResponseT: ...
+
+    def create_endpoint_response(
+        self, name: str, request: Any = None
+    ) -> ResponseT | None:
         """Validate endpoint request and create endpoint response.
 
         Can be called with:
@@ -532,7 +642,7 @@ class AuthorizationServer(Hookable):
 
         # If request is already validated, create response directly
         if isinstance(request, EndpointRequest):
-            endpoint = endpoints[0]
+            endpoint = cast(Endpoint[ClientT, UserT], endpoints[0])
             try:
                 result = endpoint.create_response(request)
                 if result is None:
@@ -556,8 +666,12 @@ class AuthorizationServer(Hookable):
                 return self.handle_error_response(endpoint_request, error)
 
     def create_authorization_response(
-        self, request=None, grant_user=None, grant=None, error=None
-    ):
+        self,
+        request: Any = None,
+        grant_user: UserT | None = None,
+        grant: AuthorizationEndpointMixin[ClientT, UserT] | None = None,
+        error: OAuth2Error | None = None,
+    ) -> ResponseT:
         """Validate authorization request and create authorization response.
 
         :param request: HTTP request instance.
@@ -622,7 +736,13 @@ class AuthorizationServer(Hookable):
 
         return response
 
-    def _create_grant_response(self, request, grant, grant_user, error=None):
+    def _create_grant_response(
+        self,
+        request: OAuth2Request[ClientT, UserT],
+        grant: AuthorizationEndpointMixin[ClientT, UserT],
+        grant_user: UserT | None,
+        error: OAuth2Error | None = None,
+    ) -> ResponseT:
         """Return the authorization response of a grant, or its error."""
         if grant._deferred_error is not None:
             return self.handle_error_response(request, grant._deferred_error)
@@ -640,7 +760,7 @@ class AuthorizationServer(Hookable):
             _check_error_redirect(grant.authorization_session, grant.request, error)
             return self.handle_error_response(request, error)
 
-    def create_token_response(self, request=None):
+    def create_token_response(self, request: Any = None) -> ResponseT:
         """Validate token request and create token response.
 
         :param request: HTTP request instance
@@ -657,7 +777,9 @@ class AuthorizationServer(Hookable):
         except OAuth2Error as error:
             return self.handle_error_response(request, error)
 
-    def encode_response(self, response):
+    def encode_response(
+        self, response: OAuth2Response
+    ) -> tuple[int | None, dict[str, Any] | str | None, list[tuple[str, str]]]:
         """Turn a response into the arguments of :meth:`handle_response`.
 
         :param response: an :class:`~authlib.oauth2.rfc6749.OAuth2Response`
@@ -668,7 +790,9 @@ class AuthorizationServer(Hookable):
 
         return response.status_code, response.body, response.headers
 
-    def encode_authorization_response(self, response):
+    def encode_authorization_response(
+        self, response: AuthorizationResponse
+    ) -> OAuth2Response:
         """Encode an authorization response according to its response mode.
 
         :param response: an :class:`~authlib.oauth2.rfc6749.AuthorizationResponse`
@@ -677,7 +801,7 @@ class AuthorizationServer(Hookable):
         """
         return _encode_redirect(response)
 
-    def handle_error_response(self, request, error):
+    def handle_error_response(self, request: Any, error: OAuth2Error) -> ResponseT:
         if error.redirect_uri:
             response_mode = error.response_mode or (
                 "fragment" if error.redirect_fragment else "query"
@@ -688,10 +812,12 @@ class AuthorizationServer(Hookable):
             return self._send_response(response)
 
         status_code, body, headers = error(self.get_error_uri(request, error))
-        response = JsonResponse(body, status_code=status_code, headers=headers)
+        response = JsonResponse(
+            cast(dict[str, Any], body), status_code=status_code, headers=headers
+        )
         return self._send_response(response)
 
-    def _send_response(self, result):
+    def _send_response(self, result: OAuth2Response | tuple[Any, ...]) -> ResponseT:
         """Send a response, or a legacy ``(status_code, body, headers)`` tuple."""
         if not isinstance(result, OAuth2Response):
             deprecate(
@@ -703,7 +829,9 @@ class AuthorizationServer(Hookable):
         return self.handle_response(*self.encode_response(result))
 
 
-def _get_error_redirect_uri(request, client):
+def _get_error_redirect_uri(
+    request: OAuth2Request[Any, Any], client: ClientMixin
+) -> str | None:
     """Return the redirect URI for the errors of an authorization request, or
     None when the errors must not be redirected."""
     # Per RFC 6749 §4.1.2.1, if the request fails due to a missing, invalid,
@@ -717,7 +845,9 @@ def _get_error_redirect_uri(request, client):
         return None
 
 
-def _get_error_response_fragment(server, request):
+def _get_error_response_fragment(
+    server: AuthorizationServer[Any, Any], request: OAuth2Request[Any, Any]
+) -> bool:
     """Tell if the errors of an authorization request go in the fragment,
     before its grant is created."""
     for grant_cls, _ in server._authorization_grants:
@@ -727,7 +857,9 @@ def _get_error_response_fragment(server, request):
     return False
 
 
-def _application_error(error, grant):
+def _application_error(
+    error: OAuth2Error, grant: AuthorizationEndpointMixin[Any, Any]
+) -> OAuth2Error:
     """Return a copy of an application error, redirected like the errors of
     the grant."""
     copied = type(error).__new__(type(error))
@@ -738,7 +870,12 @@ def _application_error(error, grant):
     return copied
 
 
-def _create_grant(grant_cls, extensions, request, server):
+def _create_grant(
+    grant_cls: type[_G],
+    extensions: Sequence[_GrantExtension] | None,
+    request: OAuth2Request[Any, Any],
+    server: AuthorizationServer[Any, Any],
+) -> _G:
     grant = grant_cls(request, server)
     if extensions:
         for ext in extensions:
@@ -746,18 +883,24 @@ def _create_grant(grant_cls, extensions, request, server):
     return grant
 
 
-class _ErrorGrant(BaseGrant, AuthorizationEndpointMixin):
+class _ErrorGrant(BaseGrant[Any, Any], AuthorizationEndpointMixin[Any, Any]):
     """The grant of an authorization request that has an error before a
     grant is found, such as ``unsupported_response_type`` or an error of a
     request object. For an anonymous user, it keeps the error until the
     login. Per RFC 9700 §4.11.2."""
 
-    def __init__(self, request, server):
+    def __init__(
+        self, request: OAuth2Request[Any, Any], server: AuthorizationServer[Any, Any]
+    ):
         super().__init__(request, server)
         self.silent = _is_silent_request(server, request)
 
 
-def _create_error_grant(server, request, session):
+def _create_error_grant(
+    server: AuthorizationServer[Any, Any],
+    request: OAuth2Request[Any, Any],
+    session: AuthorizationSessionMixin | None,
+) -> _ErrorGrant:
     """Return a grant for an error raised before a grant is found."""
     grant = _ErrorGrant(request, server)
     grant.authorization_session = session
@@ -765,7 +908,11 @@ def _create_error_grant(server, request, session):
     return grant
 
 
-def _identify_request(grant, request, session):
+def _identify_request(
+    grant: AuthorizationEndpointMixin[Any, Any],
+    request: OAuth2Request[Any, Any],
+    session: AuthorizationSessionMixin | None,
+) -> None:
     """Set the key of the authorization request, and let the session load
     its start time."""
     request.authorization_key = grant.get_authorization_key()
@@ -773,7 +920,9 @@ def _identify_request(grant, request, session):
         request._request_time_loader = partial(_load_request_time, grant, session)
 
 
-def _is_silent_request(server, request):
+def _is_silent_request(
+    server: AuthorizationServer[Any, Any], request: OAuth2Request[Any, Any]
+) -> bool:
     """Tell if a registered authorization grant, or one of its extensions,
     says that the request must be done without any user interaction."""
     for grant_cls, extensions in server._authorization_grants:
@@ -785,7 +934,11 @@ def _is_silent_request(server, request):
     return False
 
 
-def _check_error_redirect(session, request, error):
+def _check_error_redirect(
+    session: AuthorizationSessionMixin | None,
+    request: OAuth2Request[Any, Any],
+    error: OAuth2Error,
+) -> None:
     """Return the error without redirection when the authorization session
     does not trust the redirect URI."""
     if (
@@ -796,7 +949,11 @@ def _check_error_redirect(session, request, error):
         error.redirect_uri = None
 
 
-def _load_request_time(grant, session, request):
+def _load_request_time(
+    grant: AuthorizationEndpointMixin[Any, Any],
+    session: AuthorizationSessionMixin,
+    request: OAuth2Request[Any, Any],
+) -> float | None:
     """Read the start time of the request from the authorization session,
     unless the request is silent."""
     if grant.silent:
@@ -805,7 +962,7 @@ def _load_request_time(grant, session, request):
     return session.get_request_time(request)
 
 
-def _keep_request_time(request):
+def _keep_request_time(request: OAuth2Request[Any, Any]) -> float | None:
     """Read the start time of the request from the authorization session, so
     that the session keeps it until the user comes back from the
     interactions."""
