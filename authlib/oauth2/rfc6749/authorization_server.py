@@ -770,7 +770,7 @@ def _identify_request(grant, request, session):
     its start time."""
     request.authorization_key = grant.get_authorization_key()
     if session is not None:
-        request._request_time_loader = partial(_load_request_time, grant)
+        request._request_time_loader = partial(_load_request_time, grant, session)
 
 
 def _is_silent_request(server, request):
@@ -796,13 +796,13 @@ def _check_error_redirect(session, request, error):
         error.redirect_uri = None
 
 
-def _load_request_time(grant, request):
+def _load_request_time(grant, session, request):
     """Read the start time of the request from the authorization session,
     unless the request is silent."""
     if grant.silent:
         return None
 
-    return grant.authorization_session.get_request_time(request)
+    return session.get_request_time(request)
 
 
 def _keep_request_time(request):
