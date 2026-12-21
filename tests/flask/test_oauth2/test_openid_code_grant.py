@@ -399,6 +399,23 @@ def test_refresh_token_offline_access_only_needs_refresh_token_grant(
     assert "refresh_token" not in resp
 
 
+def test_refresh_token_offline_access_only_class_attribute(
+    app, test_client, server, db, client
+):
+    """refresh_token_offline_access_only can be set as a class attribute."""
+    enable_refresh_tokens(
+        app, server, db, client, ["authorization_code", "refresh_token"]
+    )
+
+    class OfflineOpenIDCode(OpenIDCode):
+        refresh_token_offline_access_only = True
+
+    server.register_grant(AuthorizationCodeGrant, [OfflineOpenIDCode()])
+    resp = exchange_code_for_token(test_client, {"scope": "openid profile"})
+    assert "access_token" in resp
+    assert "refresh_token" not in resp
+
+
 def test_openid_code_without_super_init(test_client, server):
     """A subclass of OpenIDCode that does not call its __init__ still
     works."""

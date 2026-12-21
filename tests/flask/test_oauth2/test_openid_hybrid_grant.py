@@ -668,14 +668,13 @@ def test_code_id_token(test_client):
     [("openid offline_access", True), ("openid profile", False)],
 )
 def test_code_id_token_refresh_token_offline_access_only(
-    app, test_client, server, db, client, scope, issued
+    app, test_client, server, db, client, monkeypatch, scope, issued
 ):
     """refresh_token_offline_access_only also applies to the code of the
     hybrid flow."""
     app.config.update({"OAUTH2_REFRESH_TOKEN_GENERATOR": True})
     server.load_config(app.config)
-    _, extensions = server._token_grants[0]
-    extensions[0].refresh_token_offline_access_only = True
+    monkeypatch.setattr(_OpenIDCode, "refresh_token_offline_access_only", True)
     client.set_client_metadata(
         {
             **client.client_metadata,

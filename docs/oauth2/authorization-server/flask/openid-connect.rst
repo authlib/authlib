@@ -213,6 +213,8 @@ refresh token only when the ``offline_access`` scope is granted:
 The client also needs the ``refresh_token`` grant type, and the server needs
 ``OAUTH2_REFRESH_TOKEN_GENERATOR``. Requests without the ``openid`` scope are
 not affected. The option also applies to the codes of the hybrid flow.
+The implicit flow returns no code and no refresh token, so ``offline_access``
+gives no offline access there, as Section 11 requires.
 
 Your application handles the consent. Keep ``offline_access`` in the scope
 that you save in the authorization code only when the user consents to it.

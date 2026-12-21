@@ -193,9 +193,10 @@ class OpenIDCode(OpenIDToken):
 
     refresh_token_offline_access_only = False
 
-    def __init__(self, require_nonce=False, refresh_token_offline_access_only=False):
+    def __init__(self, require_nonce=False, refresh_token_offline_access_only=None):
         self.require_nonce = require_nonce
-        self.refresh_token_offline_access_only = refresh_token_offline_access_only
+        if refresh_token_offline_access_only is not None:
+            self.refresh_token_offline_access_only = refresh_token_offline_access_only
 
     def exists_nonce(self, nonce, request):
         """Check if the given nonce is existing in your database. Developers
@@ -309,11 +310,11 @@ class OpenIDCode(OpenIDToken):
         :param original: the ``should_issue_refresh_token`` method of the grant
         :param client: the authenticated client
         :param authorization_code: the authorization code being exchanged
-        :return: bool
         """
         scopes = scope_to_list(authorization_code.get_scope())
         if is_openid_scope(scopes) and "offline_access" not in scopes:
             return False
+
         return original(client, authorization_code)
 
     def __call__(self, grant):
@@ -324,6 +325,7 @@ class OpenIDCode(OpenIDToken):
                 self.should_issue_refresh_token,
                 replace=grant.should_issue_refresh_token,
             )
+
         grant.register_hook(
             self.set_request_authentication,
             before=grant.create_authorization_response,
