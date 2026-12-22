@@ -17,7 +17,7 @@ from .encoding import to_unicode
 
 always_safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-"
 urlencoded = set(always_safe) | set("=&;:%+~,*@!()/?")
-INVALID_HEX_PATTERN = re.compile(r"%[^0-9A-Fa-f]|%[0-9A-Fa-f][^0-9A-Fa-f]")
+INVALID_HEX_PATTERN = re.compile(r"%(?![0-9A-Fa-f]{2})")
 
 
 def url_encode(params: Iterable[tuple[Any, Any]]) -> str:

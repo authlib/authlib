@@ -2,6 +2,7 @@ import pytest
 
 from authlib.common.urls import extract_params
 from authlib.common.urls import is_valid_url
+from authlib.common.urls import url_decode
 
 
 @pytest.mark.parametrize(
@@ -116,3 +117,13 @@ def test_extract_params(raw, expected):
 def test_extract_params_unsupported(raw):
     """Anything that is not a string, dict or sequence of pairs is rejected."""
     assert extract_params(raw) is None
+
+
+@pytest.mark.parametrize("query", ["a=1%", "a=1%A", "a=1%G0", "a=1%5H", "a=%"])
+def test_url_decode_rejects_invalid_hex_encoding(query):
+    with pytest.raises(ValueError, match="Invalid hex encoding"):
+        url_decode(query)
+
+
+def test_url_decode_accepts_valid_hex_encoding():
+    assert url_decode("a=1%20b&c=%2F") == [("a", "1 b"), ("c", "/")]

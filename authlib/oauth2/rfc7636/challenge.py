@@ -15,8 +15,8 @@ from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import OAuth2Request
 from ..rfc6749 import TokenEndpointMixin
 
-CODE_VERIFIER_PATTERN = re.compile(r"^[a-zA-Z0-9\-._~]{43,128}$")
-CODE_CHALLENGE_PATTERN = re.compile(r"^[a-zA-Z0-9\-._~]{43,128}$")
+CODE_VERIFIER_PATTERN = re.compile(r"^[a-zA-Z0-9\-._~]{43,128}\Z")
+CODE_CHALLENGE_PATTERN = re.compile(r"^[a-zA-Z0-9\-._~]{43,128}\Z")
 
 
 def create_s256_code_challenge(code_verifier: str) -> str:
