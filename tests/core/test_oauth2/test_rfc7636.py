@@ -42,3 +42,14 @@ def test_code_challenge_on_custom_grant():
         ("validate_code_challenge", None),
         ("validate_code_verifier", None),
     ]
+
+
+def test_pkce_patterns_reject_trailing_newline():
+    from authlib.oauth2.rfc7636.challenge import CODE_CHALLENGE_PATTERN
+    from authlib.oauth2.rfc7636.challenge import CODE_VERIFIER_PATTERN
+
+    valid = "a" * 43
+    assert CODE_VERIFIER_PATTERN.match(valid) is not None
+    assert CODE_CHALLENGE_PATTERN.match(valid) is not None
+    assert CODE_VERIFIER_PATTERN.match(valid + "\n") is None
+    assert CODE_CHALLENGE_PATTERN.match(valid + "\n") is None
