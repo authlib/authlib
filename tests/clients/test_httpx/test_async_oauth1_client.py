@@ -5,6 +5,7 @@ import pytest
 from httpx2 import ASGITransport
 
 from authlib.integrations.httpx_client import SIGNATURE_TYPE_BODY
+from authlib.integrations.httpx_client import SIGNATURE_TYPE_HEADER
 from authlib.integrations.httpx_client import SIGNATURE_TYPE_QUERY
 from authlib.integrations.httpx_client import AsyncOAuth1Client
 from authlib.integrations.httpx_client import OAuthError
@@ -207,3 +208,22 @@ async def test_get_via_query():
     assert "oauth_token=foo" in url
     assert "oauth_consumer_key=id" in url
     assert "oauth_signature=" in url
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "signature_type", [SIGNATURE_TYPE_HEADER, SIGNATURE_TYPE_QUERY]
+)
+async def test_post_json_body_is_sent(signature_type):
+    async def assert_func(request):
+        assert await request.body() == b'{"a":1}'
+        assert request.headers["Content-Length"] == "7"
+        await assert_valid_signature(request)
+
+    transport = ASGITransport(AsyncMockDispatch(b"hello", assert_func=assert_func))
+    async with AsyncOAuth1Client(
+        "id", "secret", signature_type=signature_type, transport=transport
+    ) as client:
+        response = await client.post("https://resource.test/", json={"a": 1})
+
+    assert response.content == b"hello"

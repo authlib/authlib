@@ -4,6 +4,7 @@ import pytest
 from httpx2 import WSGITransport
 
 from authlib.integrations.httpx_client import SIGNATURE_TYPE_BODY
+from authlib.integrations.httpx_client import SIGNATURE_TYPE_HEADER
 from authlib.integrations.httpx_client import SIGNATURE_TYPE_QUERY
 from authlib.integrations.httpx_client import OAuth1Client
 from authlib.integrations.httpx_client import OAuthError
@@ -199,3 +200,21 @@ def test_get_via_query():
     assert "oauth_token=foo" in url
     assert "oauth_consumer_key=id" in url
     assert "oauth_signature=" in url
+
+
+@pytest.mark.parametrize(
+    "signature_type", [SIGNATURE_TYPE_HEADER, SIGNATURE_TYPE_QUERY]
+)
+def test_post_json_body_is_sent(signature_type):
+    def assert_func(request):
+        assert request.get_data() == b'{"a":1}'
+        assert request.headers["Content-Length"] == "7"
+        assert_valid_signature(request)
+
+    transport = WSGITransport(MockDispatch(b"hello", assert_func=assert_func))
+    with OAuth1Client(
+        "id", "secret", signature_type=signature_type, transport=transport
+    ) as client:
+        response = client.post("https://resource.test/", json={"a": 1})
+
+    assert response.content == b"hello"
