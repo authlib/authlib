@@ -30,6 +30,9 @@ class OAuth1Auth(Auth, ClientAuth):
         url, headers, body = self.prepare(
             request.method, str(request.url), request.headers, request.content
         )
+        if not body:
+            body = request.content
+
         headers["Content-Length"] = str(len(body))
         yield build_request(
             url=url, headers=headers, body=body, initial_request=request
