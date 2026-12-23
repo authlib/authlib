@@ -6,6 +6,8 @@ from itertools import cycle
 import httpx2
 import pytest
 from httpx2 import ASGITransport
+from joserfc import jwk
+from joserfc import jwt
 from starlette.config import Config
 from starlette.datastructures import URL
 from starlette.middleware.sessions import SessionMiddleware
@@ -16,6 +18,7 @@ from authlib.common.urls import urlparse
 from authlib.integrations.base_client import MismatchingIssuerError
 from authlib.integrations.starlette_client import OAuth
 from authlib.integrations.starlette_client import OAuthError
+from tests.util import HMAC_SECRET
 
 from ..asgi_helper import AsyncMockDispatch
 from ..asgi_helper import AsyncPathMapDispatch
@@ -156,6 +159,39 @@ async def test_oauth1_authorize():
     req.scope["query_string"] = "oauth_token=foo&oauth_verifier=baz"
     token = await client.authorize_access_token(req)
     assert token["oauth_token"] == "a"
+
+
+@pytest.mark.asyncio
+async def test_oauth2_authorize_request_object():
+    """The nonce and the state saved in the session are those of the request
+    object."""
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret=HMAC_SECRET,
+        api_base_url="https://resource.test/api",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        client_kwargs={"scope": "openid profile"},
+    )
+    key = jwk.OctKey.import_key(HMAC_SECRET)
+
+    req = Request({"type": "http", "session": {}})
+    resp = await client.authorize_redirect(
+        req,
+        "https://client.test/callback",
+        request_object_key=key,
+        request_object_alg="HS256",
+    )
+    assert resp.status_code == 302
+    query = dict(url_decode(urlparse.urlparse(resp.headers["Location"]).query))
+    assert set(query) == {"client_id", "response_type", "scope", "state", "request"}
+    claims = jwt.decode(query["request"], key, algorithms=["HS256"]).claims
+    assert claims["state"] == query["state"]
+    assert claims["redirect_uri"] == "https://client.test/callback"
+    data = req.session[f"_state_dev_{query['state']}"]["data"]
+    assert claims["nonce"] == data["nonce"]
 
 
 @pytest.mark.asyncio

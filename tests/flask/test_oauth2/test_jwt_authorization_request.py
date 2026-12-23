@@ -5,6 +5,7 @@ import pytest
 from joserfc import jwk
 from joserfc import jwt
 
+from authlib.common.security import generate_token
 from authlib.common.urls import add_params_to_uri
 from authlib.common.urls import url_decode
 from authlib.common.urls import url_encode
@@ -12,6 +13,7 @@ from authlib.common.urls import urlparse
 from authlib.deprecate import AuthlibDeprecationWarning
 from authlib.oauth2 import rfc7591
 from authlib.oauth2 import rfc9101
+from authlib.oauth2.client import OAuth2Client
 from authlib.oauth2.multiple_response_types import MultipleResponseTypes
 from authlib.oauth2.rfc6749.grants import (
     AuthorizationCodeGrant as _AuthorizationCodeGrant,
@@ -29,6 +31,7 @@ from .models import Client
 from .models import CodeGrantMixin
 from .models import exists_nonce
 from .models import save_authorization_code
+from .oauth2_server import create_basic_header
 from .oauth2_server import register_form_post
 
 authorize_url = "/oauth/authorize"
@@ -186,6 +189,90 @@ def test_request_parameter_get(test_client, server):
     )
     rv = test_client.get(url)
     assert rv.data == b"login"
+
+
+def test_request_object_created_by_the_client(test_client, server):
+    """The server accepts the request object that OAuth2Client creates."""
+    register_request_object_extension(server)
+    oauth_client = OAuth2Client(
+        None,
+        client_id="client-id",
+        scope="profile",
+        redirect_uri="https://client.test",
+    )
+    url, _ = oauth_client.create_authorization_url(
+        authorize_url,
+        request_object_key=jwk.import_key(read_file_path("jwk_private.json")),
+    )
+    rv = test_client.get(url)
+    assert rv.data == b"login"
+
+
+def test_authorization_code_flow_with_request_object(test_client, server):
+    """The client sends a request object, then the code is exchanged for a token,
+    with the PKCE parameters that only the request object carries."""
+    register_request_object_extension(server)
+    oauth_client = OAuth2Client(
+        None,
+        client_id="client-id",
+        scope="profile",
+        redirect_uri="https://client.test",
+        code_challenge_method="S256",
+    )
+    code_verifier = generate_token(48)
+    url, state = oauth_client.create_authorization_url(
+        authorize_url,
+        code_verifier=code_verifier,
+        request_object_key=jwk.import_key(read_file_path("jwk_private.json")),
+    )
+    assert "code_challenge" not in url
+
+    rv = test_client.get(url)
+    assert rv.data == b"login"
+
+    rv = test_client.post(url, data={"user_id": "1"})
+    assert rv.status_code == 303
+    query = dict(url_decode(urlparse.urlparse(rv.location).query))
+    assert query["state"] == state
+
+    data = {
+        "grant_type": "authorization_code",
+        "code": query["code"],
+        "redirect_uri": "https://client.test",
+    }
+    headers = create_basic_header("client-id", "client-secret")
+    rv = test_client.post(
+        "/oauth/token", data={**data, "code_verifier": "x" * 48}, headers=headers
+    )
+    assert rv.json["error"] == "invalid_grant"
+
+    rv = test_client.post(url, data={"user_id": "1"})
+    query = dict(url_decode(urlparse.urlparse(rv.location).query))
+    rv = test_client.post(
+        "/oauth/token",
+        data={**data, "code": query["code"], "code_verifier": code_verifier},
+        headers=headers,
+    )
+    assert "access_token" in rv.json
+
+
+@pytest.mark.usefixtures("error_page")
+def test_request_object_created_with_another_key(test_client, server):
+    """The server rejects a request object that the client did not sign with
+    its registered key."""
+    register_request_object_extension(server)
+    oauth_client = OAuth2Client(
+        None,
+        client_id="client-id",
+        scope="profile",
+        redirect_uri="https://client.test",
+    )
+    url, _ = oauth_client.create_authorization_url(
+        authorize_url,
+        request_object_key=jwk.RSAKey.generate_key(2048),
+    )
+    rv = test_client.get(url)
+    assert rv.json["error"] == "invalid_request_object"
 
 
 @ignore_alg_none_warning

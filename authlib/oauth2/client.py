@@ -26,6 +26,7 @@ from .rfc6749.parameters import prepare_grant_uri
 from .rfc6749.parameters import prepare_token_request
 from .rfc7009 import prepare_revoke_token_request
 from .rfc7636 import create_s256_code_challenge
+from .rfc9101 import sign_request_object
 
 # Per RFC 7636 §4.2, with "plain" the code_challenge is the code_verifier.
 _CODE_CHALLENGE_METHODS: dict[str, Callable[[str], str]] = {
@@ -274,6 +275,11 @@ class OAuth2Client(Generic[TokenResultT, ResponseResultT]):
         url: str | URLObject,
         state: str | None = None,
         code_verifier: str | None = None,
+        *,
+        request_object_key: Any = None,
+        request_object_alg: str = "RS256",
+        request_object_audience: str | list[str] | None = None,
+        request_object_header: Mapping[str, Any] | None = None,
         **kwargs: Any,
     ) -> tuple[str, str]:
         """Generate an authorization URL and state.
@@ -282,6 +288,19 @@ class OAuth2Client(Generic[TokenResultT, ResponseResultT]):
         :param state: An optional state string for CSRF protection. If not
                       given it will be generated for you.
         :param code_verifier: An optional code_verifier for code challenge.
+        :param request_object_key: A key to sign the authorization request
+            parameters in a JWT, sent as the ``request`` parameter
+            (:rfc:`RFC9101 <9101>`). Use the client secret with an HMAC
+            algorithm, and a private key otherwise.
+            The URL then only holds ``client_id``, ``response_type``,
+            ``scope``, ``state`` and ``request``. The server only reads the
+            parameters of the request object.
+        :param request_object_alg: The algorithm that signs the request
+            object. Defaults to ``RS256``.
+        :param request_object_audience: The ``aud`` claim of the request
+            object, usually the issuer of the authorization server.
+        :param request_object_header: Extra header parameters of the request
+            object, such as ``{"typ": "oauth-authz-req+jwt"}``.
         :param kwargs: Extra parameters to include.
         :return: authorization_url, state
         """
@@ -310,6 +329,25 @@ class OAuth2Client(Generic[TokenResultT, ResponseResultT]):
         for k in self.EXTRA_AUTHORIZE_PARAMS:
             if k not in kwargs and k in self.metadata:
                 kwargs[k] = self.metadata[k]
+
+        if request_object_key is not None:
+            # The request object holds all the parameters. Only the
+            # parameters that OAuth 2.0 and OpenID Connect require stay in
+            # the URL (RFC9101 section 5, OpenID Connect Core section 6.1).
+            request_object = sign_request_object(
+                request_object_key,
+                cast(str, self.client_id),
+                {"response_type": response_type, "state": state, **kwargs},
+                alg=request_object_alg,
+                audience=request_object_audience,
+                header=request_object_header,
+            )
+            kwargs = {
+                key: value
+                for key, value in kwargs.items()
+                if key == "scope" and value is not None
+            }
+            kwargs["request"] = request_object
 
         uri = prepare_grant_uri(
             url,
