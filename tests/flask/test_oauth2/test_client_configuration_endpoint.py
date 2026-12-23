@@ -701,3 +701,18 @@ def test_revoke_access_token_legacy_signature(test_client, app, server, token):
     rv = test_client.get("/legacy_configure_client/invalid_client_id", headers=headers)
     assert rv.status_code == 401
     assert token.revoked
+
+
+def test_update_invalid_redirect_uri(test_client, client, token):
+    """An invalid redirect URI is refused with ``invalid_redirect_uri``, per
+    :rfc:`7592#section-2.2`."""
+    headers = {"Authorization": f"bearer {token.access_token}"}
+    body = {
+        "client_id": client.client_id,
+        "client_name": "NewAuthlib",
+        "redirect_uris": ["https://client.test/cb#a"],
+    }
+    rv = test_client.put("/configure_client/client-id", json=body, headers=headers)
+    resp = json.loads(rv.data)
+    assert rv.status_code == 400
+    assert resp["error"] == "invalid_redirect_uri"

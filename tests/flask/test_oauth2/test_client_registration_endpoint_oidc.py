@@ -634,7 +634,7 @@ def test_redirect_uri(test_client):
         "/create_client", json=body, headers={"Authorization": "bearer abc"}
     )
     resp = json.loads(rv.data)
-    assert resp["error"] in "invalid_client_metadata"
+    assert resp["error"] == "invalid_redirect_uri"
 
 
 def test_backchannel_logout_uri(test_client, monkeypatch):

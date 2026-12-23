@@ -558,7 +558,6 @@ def test_jwks_rejects_private_keys(test_client, jwks):
         {"grant_types": 5},
         {"grant_types": "authorization_code"},
         {"response_types": [5]},
-        {"redirect_uris": [5]},
         {"token_endpoint_auth_method": ["none"]},
         {"client_name": {"en": "Client"}},
         {"jwks": []},
@@ -709,3 +708,15 @@ def test_validate_jwks_private_key(test_client):
         resp = json.loads(rv.data)
         assert resp["error"] == "invalid_client_metadata"
         assert "jwks" in resp["error_description"]
+
+
+@pytest.mark.parametrize("redirect_uri", ["https://client.test/cb#a", 5])
+def test_invalid_redirect_uri(test_client, redirect_uri):
+    """An invalid redirect URI is refused with ``invalid_redirect_uri``, per
+    :rfc:`7591#section-3.2.2`."""
+    headers = {"Authorization": "bearer abc"}
+    body = {"client_name": "Authlib", "redirect_uris": [redirect_uri]}
+    rv = test_client.post("/create_client", json=body, headers=headers)
+    resp = json.loads(rv.data)
+    assert rv.status_code == 400
+    assert resp["error"] == "invalid_redirect_uri"
