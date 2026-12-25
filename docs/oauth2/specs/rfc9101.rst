@@ -142,6 +142,43 @@ instead of fetching the document again.
 
 Authlib does not keep request objects yet, see :issue:`971`.
 
+Sending request objects
+-----------------------
+
+A client can send its authorization request as a request object. Pass the key
+that signs it to ``create_authorization_url``. With an HMAC algorithm such as
+``HS256``, the key is the client secret. Otherwise it is a private key. The
+algorithm is chosen from the type of the key, and ``request_object_alg``
+overrides it::
+
+    from joserfc.jwk import RSAKey
+
+    key = RSAKey.import_key(private_key_pem)
+    uri, state = client.create_authorization_url(
+        "https://server.example.com/authorize",
+        request_object_key=key,
+        request_object_audience="https://server.example.com",
+    )
+
+All the parameters, such as ``redirect_uri``, ``state``, ``nonce`` and the PKCE
+challenge, are claims of the request object. It also has the ``iss``, ``iat``,
+``nbf``, ``exp`` and ``jti`` claims. It expires after 300 seconds, which
+``request_object_expires_in`` changes. The clients of the framework
+integrations, such as ``oauth.register(...)`` in Flask, use the ``issuer`` of
+the server metadata as ``aud``, unless ``request_object_audience`` is given.
+
+The URL holds ``client_id``, ``response_type``, ``scope``, ``state`` and
+``request``, as :rfc:`9101` and OpenID Connect Core §6.1 require. The ``none``
+algorithm is not accepted.
+
+:func:`sign_request_object` builds the request object alone. Some servers
+require the ``typ`` header, which can be added with ``request_object_header``::
+
+    request_object_header={"typ": "oauth-authz-req+jwt"}
+
+Sending the request object by reference with ``request_uri`` is not supported
+yet.
+
 API Reference
 -------------
 
@@ -150,6 +187,8 @@ API Reference
 .. autoclass:: JWTAuthenticationRequest
     :member-order: bysource
     :members:
+
+.. autofunction:: sign_request_object
 
 .. autoclass:: ClientMetadataClaims
     :member-order: bysource

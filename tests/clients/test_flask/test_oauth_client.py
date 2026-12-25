@@ -342,6 +342,48 @@ def test_oauth2_authorize_cache():
         assert client.token is None
 
 
+def test_oauth2_authorize_request_object():
+    """The nonce and the state saved in the session are those of the request
+    object."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    oauth = OAuth(app)
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret=HMAC_SECRET,
+        api_base_url="https://resource.test/api",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        issuer="https://provider.test",
+        client_kwargs={"scope": "openid profile"},
+    )
+    key = jwk.OctKey.import_key(HMAC_SECRET)
+
+    with app.test_request_context():
+        resp = client.authorize_redirect(
+            "https://client.test/callback",
+            request_object_key=key,
+        )
+        assert resp.status_code == 302
+        query = dict(url_decode(urlparse.urlparse(resp.headers["Location"]).query))
+        assert set(query) == {
+            "client_id",
+            "response_type",
+            "scope",
+            "state",
+            "request",
+        }
+        claims = jwt.decode(query["request"], key, algorithms=["HS256"]).claims
+        assert claims["state"] == query["state"]
+        assert claims["redirect_uri"] == "https://client.test/callback"
+        assert claims["scope"] == "openid profile"
+        assert claims["iss"] == "dev"
+        assert claims["aud"] == "https://provider.test"
+        data = session[f"_state_dev_{query['state']}"]["data"]
+        assert claims["nonce"] == data["nonce"]
+
+
 class StrictCache(SimpleCache):
     def delete(self, key):
         raise ValueError(f"Invalid cache key: {key!r}")
