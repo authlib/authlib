@@ -173,6 +173,7 @@ async def test_oauth2_authorize_request_object():
         api_base_url="https://resource.test/api",
         access_token_url="https://provider.test/token",
         authorize_url="https://provider.test/authorize",
+        issuer="https://provider.test",
         client_kwargs={"scope": "openid profile"},
     )
     key = jwk.OctKey.import_key(HMAC_SECRET)
@@ -182,7 +183,6 @@ async def test_oauth2_authorize_request_object():
         req,
         "https://client.test/callback",
         request_object_key=key,
-        request_object_alg="HS256",
     )
     assert resp.status_code == 302
     query = dict(url_decode(urlparse.urlparse(resp.headers["Location"]).query))
@@ -190,6 +190,7 @@ async def test_oauth2_authorize_request_object():
     claims = jwt.decode(query["request"], key, algorithms=["HS256"]).claims
     assert claims["state"] == query["state"]
     assert claims["redirect_uri"] == "https://client.test/callback"
+    assert claims["aud"] == "https://provider.test"
     data = req.session[f"_state_dev_{query['state']}"]["data"]
     assert claims["nonce"] == data["nonce"]
 

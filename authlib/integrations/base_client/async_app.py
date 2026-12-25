@@ -147,6 +147,7 @@ class AsyncOAuth2Mixin(OAuth2Base, Generic[ResponseT]):
         if self.authorize_params:
             kwargs.update(self.authorize_params)
 
+        self._default_request_object_audience(metadata, kwargs)
         async with self._get_oauth_client() as client:
             if redirect_uri is not None:
                 client.redirect_uri = redirect_uri

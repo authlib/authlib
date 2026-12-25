@@ -277,7 +277,8 @@ class OAuth2Client(Generic[TokenResultT, ResponseResultT]):
         code_verifier: str | None = None,
         *,
         request_object_key: Any = None,
-        request_object_alg: str = "RS256",
+        request_object_alg: str | None = None,
+        request_object_expires_in: int = 300,
         request_object_audience: str | list[str] | None = None,
         request_object_header: Mapping[str, Any] | None = None,
         **kwargs: Any,
@@ -296,7 +297,9 @@ class OAuth2Client(Generic[TokenResultT, ResponseResultT]):
             ``scope``, ``state`` and ``request``. The server only reads the
             parameters of the request object.
         :param request_object_alg: The algorithm that signs the request
-            object. Defaults to ``RS256``.
+            object. It is chosen from the type of the key when not given.
+        :param request_object_expires_in: Lifetime of the request object in
+            seconds, default is 300.
         :param request_object_audience: The ``aud`` claim of the request
             object, usually the issuer of the authorization server.
         :param request_object_header: Extra header parameters of the request
@@ -341,6 +344,7 @@ class OAuth2Client(Generic[TokenResultT, ResponseResultT]):
                 alg=request_object_alg,
                 audience=request_object_audience,
                 header=request_object_header,
+                expires_in=request_object_expires_in,
             )
             kwargs = {
                 key: value

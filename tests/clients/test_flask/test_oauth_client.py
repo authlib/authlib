@@ -355,6 +355,7 @@ def test_oauth2_authorize_request_object():
         api_base_url="https://resource.test/api",
         access_token_url="https://provider.test/token",
         authorize_url="https://provider.test/authorize",
+        issuer="https://provider.test",
         client_kwargs={"scope": "openid profile"},
     )
     key = jwk.OctKey.import_key(HMAC_SECRET)
@@ -363,8 +364,6 @@ def test_oauth2_authorize_request_object():
         resp = client.authorize_redirect(
             "https://client.test/callback",
             request_object_key=key,
-            request_object_alg="HS256",
-            request_object_audience="https://provider.test",
         )
         assert resp.status_code == 302
         query = dict(url_decode(urlparse.urlparse(resp.headers["Location"]).query))
