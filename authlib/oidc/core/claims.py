@@ -80,12 +80,13 @@ class IDToken(JWTClaims):
         when auth_time is requested as an Essential Claim, then this Claim is
         REQUIRED; otherwise, its inclusion is OPTIONAL.
         """
-        auth_time = self.get("auth_time")
-        if self.params.get("max_age") and not auth_time:
+        if self.params.get("max_age") is not None and "auth_time" not in self:
             raise MissingClaimError("auth_time")
 
-        if auth_time and not isinstance(auth_time, (int, float)):
-            raise InvalidClaimError("auth_time")
+        if "auth_time" in self:
+            auth_time = self["auth_time"]
+            if isinstance(auth_time, bool) or not isinstance(auth_time, (int, float)):
+                raise InvalidClaimError("auth_time")
 
     def validate_nonce(self) -> None:
         """String value used to associate a Client session with an ID Token,
@@ -116,8 +117,7 @@ class IDToken(JWTClaims):
         meanings of the values used, which may be context-specific. The amr
         value is an array of case sensitive strings.
         """
-        amr = self.get("amr")
-        if amr and not isinstance(self["amr"], list):
+        if "amr" in self and not isinstance(self["amr"], list):
             raise InvalidClaimError("amr")
 
     def validate_azp(self) -> None:
@@ -132,11 +132,10 @@ class IDToken(JWTClaims):
         aud = self.get("aud")
         client_id = self.params.get("client_id")
         required = bool(client_id) and isinstance(aud, list) and len(aud) > 1
-        azp = self.get("azp")
-        if required and not azp:
+        if required and "azp" not in self:
             raise MissingClaimError("azp")
 
-        if azp and client_id and azp != client_id:
+        if "azp" in self and client_id and self["azp"] != client_id:
             raise InvalidClaimError("azp")
 
     def validate_at_hash(self) -> None:
@@ -149,9 +148,11 @@ class IDToken(JWTClaims):
         base64url encode them. The at_hash value is a case sensitive string.
         """
         access_token = self.params.get("access_token")
-        at_hash = self.get("at_hash")
-        if at_hash and access_token:
-            if not _verify_hash(at_hash, access_token, self.header["alg"]):
+        if access_token and "at_hash" in self:
+            at_hash = self["at_hash"]
+            if not isinstance(at_hash, str) or not _verify_hash(
+                at_hash, access_token, self.header["alg"]
+            ):
                 raise InvalidClaimError("at_hash")
 
 
@@ -247,11 +248,13 @@ class HybridIDToken(ImplicitIDToken):
         id_token token, this is REQUIRED; otherwise, its inclusion is OPTIONAL.
         """
         code = self.params.get("code")
-        c_hash = self.get("c_hash")
         if code:
-            if not c_hash:
+            if "c_hash" not in self:
                 raise MissingClaimError("c_hash")
-            if not _verify_hash(c_hash, code, self.header["alg"]):
+            c_hash = self["c_hash"]
+            if not isinstance(c_hash, str) or not _verify_hash(
+                c_hash, code, self.header["alg"]
+            ):
                 raise InvalidClaimError("c_hash")
 
 
