@@ -81,6 +81,7 @@ class ClientMetadataClaims(BaseClaims):
         "request_object_encryption_alg": str,
         "request_object_encryption_enc": str,
         "request_uris": [str],
+        "redirect_uris": [str],
         "response_types": [str],
         "grant_types": [str],
     }
@@ -214,6 +215,18 @@ class ClientMetadataClaims(BaseClaims):
         if self.get("token_endpoint_auth_signing_alg") == "none":
             raise InvalidClaimError("token_endpoint_auth_signing_alg")
 
+    def _uses_implicit_grant(self) -> bool:
+        grant_types = self.get("grant_types") or []
+        if "implicit" in grant_types:
+            return True
+
+        response_types = self.get("response_types") or []
+        return any(
+            word in ("token", "id_token")
+            for response_type in response_types
+            for word in response_type.split()
+        )
+
     def validate_application_type(self) -> None:
         """Kind of the application.
 
@@ -230,8 +243,43 @@ class ClientMetadataClaims(BaseClaims):
         Client ID across different types of Clients.
         """
         self.setdefault("application_type", "web")
-        if self.get("application_type") not in ("web", "native"):
+        application_type = self.get("application_type")
+        if application_type not in ("web", "native"):
             raise InvalidClaimError("application_type")
+
+        redirect_uris = self.get("redirect_uris")
+        if not redirect_uris:
+            return
+
+        if application_type == "web" and not self._uses_implicit_grant():
+            return
+
+        for uri in redirect_uris:
+            try:
+                parsed = urlparse(uri)
+            except ValueError:
+                raise InvalidClaimError("redirect_uris") from None
+
+            if application_type == "web":
+                hostname = (
+                    parsed.hostname.strip().rstrip(".") if parsed.hostname else ""
+                )
+                if (
+                    parsed.scheme not in ("http", "https")
+                    or not hostname
+                    or hostname == "localhost"
+                    or not is_secure_transport(uri, allow_loopback=False)
+                ):
+                    raise InvalidClaimError("redirect_uris")
+            else:
+                # Per RFC 8252 §7.2, native clients may also use https redirect
+                # URIs in addition to custom schemes and loopback http URIs, so
+                # only non-loopback http URIs are rejected.
+                if parsed.scheme == "http" and (
+                    not parsed.hostname
+                    or not is_secure_transport(uri, allow_loopback=True)
+                ):
+                    raise InvalidClaimError("redirect_uris")
 
     def validate_sector_identifier_uri(self) -> None:
         """URL using the https scheme to be used in calculating Pseudonymous Identifiers
