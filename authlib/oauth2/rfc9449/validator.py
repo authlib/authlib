@@ -331,8 +331,13 @@ class DPoPProofValidator:
         if access_token is not None:
             if "ath" not in claims:
                 raise invalid("DPoP proof missing 'ath' claim")
-            if not isinstance(claims["ath"], str) or not hmac.compare_digest(
-                claims["ath"], hash_access_token(access_token)
+            # compare_digest raises TypeError on non-ASCII strings
+            if (
+                not isinstance(claims["ath"], str)
+                or not claims["ath"].isascii()
+                or not hmac.compare_digest(
+                    claims["ath"], hash_access_token(access_token)
+                )
             ):
                 raise invalid("DPoP 'ath' claim does not match the access token")
 

@@ -49,6 +49,10 @@ class HMACDPoPNonceGenerator(DPoPNonceGenerator):
         return self._compute(self._counter())
 
     def check(self, nonce: str) -> bool:
+        # compare_digest raises TypeError on these
+        if not isinstance(nonce, str) or not nonce.isascii():
+            return False
+
         # The window before covers a nonce issued just before a rollover; the
         # window after covers a server whose clock runs slightly behind the one
         # that issued the nonce.

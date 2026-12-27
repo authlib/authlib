@@ -242,6 +242,16 @@ def test_ath_required_and_checked(key):
         )
 
 
+def test_non_ascii_ath_rejected(key):
+    proof = make_proof(key, "GET", RESOURCE, ath="☃")
+    with pytest.raises(InvalidDPoPProofError, match="ath"):
+        DPoPProofValidator().validate_proof(
+            make_request(proof, "GET", RESOURCE),
+            access_token="an-access-token",
+            for_resource=True,
+        )
+
+
 def test_nonce_required_when_generator_configured(key):
     generator = HMACDPoPNonceGenerator("secret")
     validator = DPoPProofValidator(nonce_generator=generator)
@@ -264,6 +274,19 @@ def test_wrong_nonce_rejected(key):
     proof = make_proof(key, "POST", TOKEN_ENDPOINT, nonce="not-a-real-nonce")
     with pytest.raises(UseDPoPNonceError):
         validator.validate_proof(make_request(proof))
+
+
+@pytest.mark.parametrize("nonce", ["☃", 5, None, ["x"]])
+def test_malformed_nonce_rejected(key, nonce):
+    generator = HMACDPoPNonceGenerator("secret")
+    validator = DPoPProofValidator(nonce_generator=generator)
+    proof = make_proof(key, "POST", TOKEN_ENDPOINT, nonce=nonce)
+    with pytest.raises(UseDPoPNonceError):
+        validator.validate_proof(make_request(proof))
+
+
+def test_nonce_generator_rejects_lone_surrogate():
+    assert not HMACDPoPNonceGenerator("secret").check("\ud800")
 
 
 def test_nonce_generator_is_deterministic_across_instances():
