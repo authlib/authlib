@@ -157,6 +157,10 @@ Per :rfc:`RFC 9700 §2.1.1 <9700#section-2.1.1>`, clients should use ``S256``. T
 A request without ``code_challenge_method`` is then rejected, because the
 method defaults to ``plain`` (:rfc:`RFC 7636 §4.3 <7636#section-4.3>`).
 
+Without ``SUPPORTED_CODE_CHALLENGE_METHOD`` on the subclass, the extension
+follows the ``code_challenge_methods_supported`` metadata of the server. See
+:ref:`specs/rfc8414`.
+
 Using RFC 7636 in the OpenID Connect Hybrid Flow
 ------------------------------------------------
 

@@ -35,6 +35,7 @@ class RefreshTokenGrant(
     """
 
     GRANT_TYPE: ClassVar[str] = "refresh_token"
+    _ACCEPT_PUBLIC_CLIENTS: ClassVar[bool] = True
 
     #: The authorization server MAY issue a new refresh token
     INCLUDE_NEW_REFRESH_TOKEN: bool = False

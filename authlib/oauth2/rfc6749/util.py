@@ -20,6 +20,49 @@ def bind_server(obj: Any, server: "AuthorizationServer[Any, Any] | None") -> Non
         obj.server = server
 
 
+class _DefaultMethods(list[str]):
+    """The default methods of a grant, an endpoint or an extension. The
+    server metadata replaces them. A plain list, set by a developer, wins
+    over the metadata."""
+
+
+def resolve_supported_methods(
+    server: "AuthorizationServer[Any, Any]", methods: list[str], metadata_key: str
+) -> list[str]:
+    """Return the methods that the server accepts: the ones set explicitly,
+    then the ones of the server metadata, then the default ones.
+
+    :param server: the authorization server
+    :param methods: the class attribute that lists the methods
+    :param metadata_key: the name of the server metadata value
+    """
+    if not isinstance(methods, _DefaultMethods):
+        return methods
+
+    published = (server.get_server_metadata() or {}).get(metadata_key)
+    return methods if published is None else published
+
+
+def resolve_client_auth_methods(
+    server: "AuthorizationServer[Any, Any]",
+    methods: list[str],
+    endpoint: str,
+    accept_public_clients: bool,
+) -> list[str]:
+    """Return the client authentication methods that an endpoint accepts.
+
+    The server metadata applies to a whole endpoint. A published ``none`` is
+    ignored by the grants and endpoints that need client authentication.
+    """
+    supported = resolve_supported_methods(
+        server, methods, f"{endpoint}_endpoint_auth_methods_supported"
+    )
+    if supported is methods or accept_public_clients:
+        return supported
+
+    return [method for method in supported if method != "none"]
+
+
 _Scopes = (
     list[str]
     | list[bytes]

@@ -117,6 +117,7 @@ def _grant(form, scope=None):
     g = _TestIDJAGGrant.__new__(_TestIDJAGGrant)
     g.request = req
     g.server = Mock()
+    g.server.get_server_metadata.return_value = {}
     g.server.authenticate_client.return_value = _TestIDJAGGrant._clients["app-456"]
     return g
 

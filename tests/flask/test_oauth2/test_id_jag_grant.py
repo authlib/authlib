@@ -437,7 +437,13 @@ def test_id_jag_requires_matching_client_authentication(
     assert Token.query.one().client_id == "client-id"
 
 
-def test_public_client_cannot_redeem_id_jag_by_default(test_client, client, db):
+@pytest.mark.parametrize("published", [None, ["client_secret_basic", "none"]])
+def test_public_client_cannot_redeem_id_jag_by_default(
+    test_client, server, client, db, monkeypatch, published
+):
+    """The grant ignores a 'none' method published for the other grants."""
+    metadata = {"token_endpoint_auth_methods_supported": published}
+    monkeypatch.setattr(server, "get_server_metadata", lambda: metadata)
     client.client_secret = ""
     client.set_client_metadata(
         {

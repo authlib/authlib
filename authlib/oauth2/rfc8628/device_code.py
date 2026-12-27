@@ -11,6 +11,7 @@ from ..rfc6749.errors import AccessDeniedError
 from ..rfc6749.errors import InvalidGrantError
 from ..rfc6749.errors import InvalidRequestError
 from ..rfc6749.errors import UnauthorizedClientError
+from ..rfc6749.util import _DefaultMethods
 from .errors import AuthorizationPendingError
 from .errors import ExpiredTokenError
 from .errors import SlowDownError
@@ -70,11 +71,10 @@ class DeviceCodeGrant(
     """
 
     GRANT_TYPE: ClassVar[str] = DEVICE_CODE_GRANT_TYPE
-    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = [
-        "client_secret_basic",
-        "client_secret_post",
-        "none",
-    ]
+    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = _DefaultMethods(
+        ["client_secret_basic", "client_secret_post", "none"]
+    )
+    _ACCEPT_PUBLIC_CLIENTS: ClassVar[bool] = True
 
     def validate_token_request(self) -> None:
         """After displaying instructions to the user, the client creates an

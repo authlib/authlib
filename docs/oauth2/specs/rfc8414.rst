@@ -5,6 +5,52 @@ RFC 8414: OAuth 2.0 Authorization Server Metadata
 
 .. module:: authlib.oauth2.rfc8414
 
+Follow the Server Metadata
+--------------------------
+
+Return the metadata of the server from
+:meth:`AuthorizationServer.get_server_metadata() <authlib.oauth2.rfc6749.AuthorizationServer.get_server_metadata>`.
+The server then accepts the methods that it publishes:
+
+.. code-block:: python
+
+    from authlib.integrations.flask_oauth2 import AuthorizationServer
+
+    class MyAuthorizationServer(AuthorizationServer):
+        def get_server_metadata(self):
+            return {
+                "issuer": "https://provider.test",
+                "token_endpoint_auth_methods_supported": ["client_secret_basic", "none"],
+                "revocation_endpoint_auth_methods_supported": ["client_secret_basic"],
+                "introspection_endpoint_auth_methods_supported": ["client_secret_basic"],
+                "code_challenge_methods_supported": ["S256"],
+            }
+
+Return the same values in your metadata document. These values replace the
+default methods of the classes:
+
+=================================================  ===================================
+Metadata                                           Default methods
+=================================================  ===================================
+``token_endpoint_auth_methods_supported``          ``TOKEN_ENDPOINT_AUTH_METHODS`` of
+                                                   the grants
+``revocation_endpoint_auth_methods_supported``     ``CLIENT_AUTH_METHODS`` of the
+                                                   revocation endpoint
+``introspection_endpoint_auth_methods_supported``  ``CLIENT_AUTH_METHODS`` of the
+                                                   introspection endpoint
+``code_challenge_methods_supported``               ``SUPPORTED_CODE_CHALLENGE_METHOD``
+                                                   of ``CodeChallenge``
+=================================================  ===================================
+
+- When a subclass sets one of these attributes, it wins over the metadata. Keep
+  both in line.
+- When the metadata has no value, the default methods of the class apply.
+- The introspection endpoint, and the grants that need client authentication,
+  such as the client credentials grant, ignore a published ``none``. To accept
+  public clients in a custom grant, set ``TOKEN_ENDPOINT_AUTH_METHODS``.
+- Register the other client authentication methods, such as
+  ``private_key_jwt``, with ``register_client_auth_method``.
+
 
 API Reference
 -------------

@@ -76,6 +76,10 @@ Set ``CLIENT_AUTH_METHODS`` on the subclass to allow fewer methods::
     class MyRevocationEndpoint(RevocationEndpoint):
         CLIENT_AUTH_METHODS = ["client_secret_basic"]
 
+Without ``CLIENT_AUTH_METHODS`` on the subclass, the endpoint follows the
+``revocation_endpoint_auth_methods_supported`` metadata of the server. See
+:ref:`specs/rfc8414`.
+
 
 API Reference
 -------------

@@ -51,6 +51,7 @@ class ResourceOwnerPasswordCredentialsGrant(
     """
 
     GRANT_TYPE: ClassVar[str] = "password"
+    _ACCEPT_PUBLIC_CLIENTS: ClassVar[bool] = True
 
     def validate_token_request(self) -> None:
         """The client makes a request to the token endpoint by adding the

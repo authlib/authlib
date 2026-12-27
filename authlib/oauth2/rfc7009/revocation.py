@@ -1,4 +1,5 @@
 from typing import Any
+from typing import ClassVar
 from typing import Generic
 from typing import cast
 
@@ -12,6 +13,7 @@ from ..rfc6749 import UnsupportedTokenTypeError
 from ..rfc6749._typevars import ClientT
 from ..rfc6749._typevars import TokenT
 from ..rfc6749._typevars import UserT
+from ..rfc6749.util import _DefaultMethods
 
 
 class RevocationTokenFormat(TokenFormat):
@@ -46,7 +48,10 @@ class RevocationEndpoint(
     #: confidential clients, and per :rfc:`RFC 7009 §5 <7009#section-5>`,
     #: public clients can revoke their tokens too. A client can restrict its
     #: own method with ``check_endpoint_auth_method``.
-    CLIENT_AUTH_METHODS = ["client_secret_basic", "client_secret_post", "none"]
+    CLIENT_AUTH_METHODS: list[str] = _DefaultMethods(
+        ["client_secret_basic", "client_secret_post", "none"]
+    )
+    _ACCEPT_PUBLIC_CLIENTS: ClassVar[bool] = True
 
     def authenticate_token(
         self, request: OAuth2Request[ClientT, UserT], client: ClientT

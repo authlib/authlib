@@ -14,6 +14,8 @@ from ..rfc6749 import InvalidGrantError
 from ..rfc6749 import InvalidRequestError
 from ..rfc6749 import OAuth2Request
 from ..rfc6749 import TokenEndpointMixin
+from ..rfc6749.util import _DefaultMethods
+from ..rfc6749.util import resolve_supported_methods
 
 CODE_VERIFIER_PATTERN = re.compile(r"^[a-zA-Z0-9\-._~]{43,128}$")
 CODE_CHALLENGE_PATTERN = re.compile(r"^[a-zA-Z0-9\-._~]{43,128}$")
@@ -62,8 +64,9 @@ class CodeChallenge:
 
     #: defaults to "plain" if not present in the request
     DEFAULT_CODE_CHALLENGE_METHOD: str = "plain"
-    #: supported ``code_challenge_method``
-    SUPPORTED_CODE_CHALLENGE_METHOD: list[str] = ["plain", "S256"]
+    #: supported ``code_challenge_method``. When a subclass does not set it,
+    #: the ``code_challenge_methods_supported`` server metadata replaces it.
+    SUPPORTED_CODE_CHALLENGE_METHOD: list[str] = _DefaultMethods(["plain", "S256"])
 
     CODE_CHALLENGE_METHODS: dict[str, Callable[[str, str], bool]] = {
         "plain": compare_plain_code_challenge,
@@ -121,11 +124,26 @@ class CodeChallenge:
         # Per RFC 7636 §4.3, a missing code_challenge_method means "plain".
         # Per RFC 6749 §3.1, an empty parameter is a missing one.
         method = method or self.DEFAULT_CODE_CHALLENGE_METHOD
-        if method not in self.SUPPORTED_CODE_CHALLENGE_METHOD:
+        if method not in self._get_supported_methods(grant):
             raise InvalidRequestError("Unsupported 'code_challenge_method'")
 
         if len(request.payload.datalist.get("code_challenge_method", [])) > 1:
             raise InvalidRequestError("Multiple 'code_challenge_method' in request.")
+
+    def _get_supported_methods(
+        self, grant: AuthorizationEndpointMixin[Any, Any]
+    ) -> list[str]:
+        supported = resolve_supported_methods(
+            grant.server,
+            self.SUPPORTED_CODE_CHALLENGE_METHOD,
+            "code_challenge_methods_supported",
+        )
+        if supported is self.SUPPORTED_CODE_CHALLENGE_METHOD:
+            return supported
+
+        # A code issued with a method that the extension cannot verify could
+        # never be exchanged.
+        return [method for method in supported if method in self.CODE_CHALLENGE_METHODS]
 
     def validate_code_verifier(
         self, grant: TokenEndpointMixin[Any, Any], result: object

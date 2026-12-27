@@ -114,6 +114,32 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
         """Define function to save the generated token into database."""
         raise NotImplementedError()
 
+    def get_server_metadata(self) -> dict[str, Any]:
+        """Return the metadata that the server publishes, per :rfc:`8414`.
+        The server reads these values from it:
+
+        - ``token_endpoint_auth_methods_supported``
+        - ``revocation_endpoint_auth_methods_supported``
+        - ``introspection_endpoint_auth_methods_supported``
+        - ``code_challenge_methods_supported``
+
+        They replace the default methods of the grants, of the endpoints and
+        of :class:`~authlib.oauth2.rfc7636.CodeChallenge`::
+
+            def get_server_metadata(self):
+                return {
+                    "token_endpoint_auth_methods_supported": ["client_secret_post"],
+                    "code_challenge_methods_supported": ["S256"],
+                }
+
+        The methods set on a subclass, such as ``TOKEN_ENDPOINT_AUTH_METHODS``,
+        win over the metadata. Without a value in the metadata, the default
+        methods apply. This method is called during the requests.
+
+        :return: a dict of server metadata
+        """
+        return {}
+
     def resolve_jwks(self) -> Key | KeySet | None:
         """Return every key that the server publishes, with their private
         part: the active key, the retired keys and the next keys. The server

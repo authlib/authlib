@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import ClassVar
 from typing import Generic
 
 from ._typevars import ClientT
@@ -8,7 +9,9 @@ from ._typevars import UserT
 from .endpoint import Endpoint
 from .requests import OAuth2Request
 from .responses import OAuth2Response
+from .util import _DefaultMethods
 from .util import bind_server
+from .util import resolve_client_auth_methods
 
 if TYPE_CHECKING:
     from .authorization_server import AuthorizationServer
@@ -46,7 +49,9 @@ class TokenEndpoint(Endpoint[ClientT, UserT], Generic[ClientT, UserT, TokenT]):
     #: Token types that :meth:`query_token` can find
     SUPPORTED_TOKEN_TYPES: tuple[str, ...] = ("access_token", "refresh_token")
     #: Allowed client authenticate methods
-    CLIENT_AUTH_METHODS: list[str] = ["client_secret_basic"]
+    CLIENT_AUTH_METHODS: list[str] = _DefaultMethods(["client_secret_basic"])
+    #: Whether the endpoint follows a ``none`` method of the server metadata
+    _ACCEPT_PUBLIC_CLIENTS: ClassVar[bool] = False
 
     def __init__(self, server: "AuthorizationServer[ClientT, UserT] | None" = None):
         super().__init__(server)
@@ -69,11 +74,17 @@ class TokenEndpoint(Endpoint[ClientT, UserT], Generic[ClientT, UserT, TokenT]):
     def authenticate_endpoint_client(
         self, request: OAuth2Request[ClientT, UserT]
     ) -> ClientT:
-        """Authenticate client for endpoint with ``CLIENT_AUTH_METHODS``."""
+        """Authenticate client for endpoint with ``CLIENT_AUTH_METHODS`` when
+        a subclass sets it, or with the server metadata of the endpoint, such
+        as ``revocation_endpoint_auth_methods_supported``."""
         assert self.ENDPOINT_NAME is not None
-        client = self.server.authenticate_client(
-            request, self.CLIENT_AUTH_METHODS, self.ENDPOINT_NAME
+        methods = resolve_client_auth_methods(
+            self.server,
+            self.CLIENT_AUTH_METHODS,
+            self.ENDPOINT_NAME,
+            self._ACCEPT_PUBLIC_CLIENTS,
         )
+        client = self.server.authenticate_client(request, methods, self.ENDPOINT_NAME)
         request.client = client
         return client
 
