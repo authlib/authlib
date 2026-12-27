@@ -54,6 +54,9 @@ expose that ``request`` to Authlib. According to the documentation on
 
 All other APIs are the same with Starlette.
 
+To run several instances of your application, see :ref:`starlette_client_cache`.
+To keep your own data during the login, see :ref:`starlette_client_own_data`.
+
 We have a blog post about how to create Google login in FastAPI:
 
 https://blog.authlib.org/2020/fastapi-google-login
