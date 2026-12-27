@@ -121,6 +121,9 @@ class BaseGrant(Hookable, Generic[ClientT, UserT]):
             request=self.request,
         )
 
+    def _accept_public_clients(self) -> bool:
+        return self._ACCEPT_PUBLIC_CLIENTS
+
     def authenticate_token_endpoint_client(self) -> ClientT:
         """Authenticate client with the given methods for token endpoint.
 
@@ -149,7 +152,7 @@ class BaseGrant(Hookable, Generic[ClientT, UserT]):
             self.server,
             self.TOKEN_ENDPOINT_AUTH_METHODS,
             "token",
-            self._ACCEPT_PUBLIC_CLIENTS,
+            self._accept_public_clients(),
         )
         client = self.server.authenticate_client(self.request, methods)
         self.server.send_signal("after_authenticate_client", client=client, grant=self)

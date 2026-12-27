@@ -209,8 +209,24 @@ URL MAY be used. The example also accepts the issuer identifier. The list
 must not be empty. Client
 assertions are rejected with ``invalid_client`` if it is empty.
 
-No grant accepts this method yet. Add it to the
-``TOKEN_ENDPOINT_AUTH_METHODS`` of the grants that accept it:
+No grant accepts this method yet. Publish it in the metadata of the server, see
+:ref:`specs/rfc8414`:
+
+.. code-block:: python
+
+    from authlib.integrations.flask_oauth2 import AuthorizationServer
+
+    class MyAuthorizationServer(AuthorizationServer):
+        def get_server_metadata(self):
+            return {
+                # and the other values of your server metadata
+                "token_endpoint_auth_methods_supported": [
+                    "client_secret_basic",
+                    "client_assertion_jwt",
+                ],
+            }
+
+Or add it to the ``TOKEN_ENDPOINT_AUTH_METHODS`` of the grants that accept it:
 
 .. code-block:: python
 

@@ -10,24 +10,97 @@ Follow the Server Metadata
 
 Return the metadata of the server from
 :meth:`AuthorizationServer.get_server_metadata() <authlib.oauth2.rfc6749.AuthorizationServer.get_server_metadata>`.
-The server then accepts the methods that it publishes:
+The server then accepts the methods that it publishes. This example uses Flask,
+and serves the same metadata at the well-known URL:
+
+.. invisible-code-block: python
+
+    query_client = server.query_client
+    save_token = server.save_token
 
 .. code-block:: python
 
+    from flask import jsonify
     from authlib.integrations.flask_oauth2 import AuthorizationServer
+    from authlib.oauth2.rfc8414 import AuthorizationServerMetadata, get_well_known_url
+
+    metadata = AuthorizationServerMetadata({
+        "issuer": "https://provider.test",
+        "authorization_endpoint": "https://provider.test/oauth/authorize",
+        "token_endpoint": "https://provider.test/oauth/token",
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "client_credentials"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post", "none"],
+        "revocation_endpoint_auth_methods_supported": ["client_secret_post"],
+        "introspection_endpoint_auth_methods_supported": ["client_secret_post"],
+        "code_challenge_methods_supported": ["S256"],
+    })
+    metadata.validate()
 
     class MyAuthorizationServer(AuthorizationServer):
         def get_server_metadata(self):
-            return {
-                "issuer": "https://provider.test",
-                "token_endpoint_auth_methods_supported": ["client_secret_basic", "none"],
-                "revocation_endpoint_auth_methods_supported": ["client_secret_basic"],
-                "introspection_endpoint_auth_methods_supported": ["client_secret_basic"],
-                "code_challenge_methods_supported": ["S256"],
-            }
+            return metadata
 
-Return the same values in your metadata document. These values replace the
-default methods of the classes:
+    server = MyAuthorizationServer(app, query_client=query_client, save_token=save_token)
+
+    @app.route(get_well_known_url(metadata["issuer"]))
+    def server_metadata():
+        return jsonify(server.get_server_metadata())
+
+The grants do not need a subclass to accept the published methods:
+
+.. code-block:: python
+
+    from authlib.oauth2.rfc6749 import grants
+
+    # accepts client_secret_post, but not client_secret_basic
+    server.register_grant(grants.ClientCredentialsGrant)
+
+.. invisible-code-block: python
+
+    @app.route("/oauth/token", methods=["POST"])
+    def issue_token():
+        return server.create_token_response()
+
+    def request_token(**kwargs):
+        data = {"grant_type": "client_credentials", **kwargs.pop("data", {})}
+        return app.test_client().post("/oauth/token", data=data, **kwargs)
+
+    response = app.test_client().get("/.well-known/oauth-authorization-server")
+    assert response.json == metadata
+
+    client = create_client(
+        grant_types=["client_credentials"],
+        token_endpoint_auth_method="client_secret_post",
+    )
+    credentials = {"client_id": "client-id", "client_secret": "client-secret"}
+    response = request_token(data=credentials)
+    assert response.status_code == 200, response.json
+
+    client.set_client_metadata(
+        {**client.client_metadata, "token_endpoint_auth_method": "client_secret_basic"}
+    )
+    db.session.commit()
+    response = request_token(auth=("client-id", "client-secret"))
+    assert response.json["error"] == "invalid_client"
+
+To accept other methods in one grant, set them on a subclass. They win over the
+metadata. Here the server logs a warning, because its metadata does not list
+``client_secret_basic``:
+
+.. code-block:: python
+
+    class MyClientCredentialsGrant(grants.ClientCredentialsGrant):
+        TOKEN_ENDPOINT_AUTH_METHODS = ["client_secret_basic"]
+
+.. invisible-code-block: python
+
+    server._token_grants.clear()
+    server.register_grant(MyClientCredentialsGrant)
+    response = request_token(auth=("client-id", "client-secret"))
+    assert response.status_code == 200, response.json
+
+These metadata values replace the default methods of the classes:
 
 =================================================  ===================================
 Metadata                                           Default methods
@@ -43,13 +116,23 @@ Metadata                                           Default methods
 =================================================  ===================================
 
 - When a subclass sets one of these attributes, it wins over the metadata. Keep
-  both in line.
+  both in line. The server logs a warning when it accepts a method that the
+  metadata does not list.
 - When the metadata has no value, the default methods of the class apply.
 - The introspection endpoint, and the grants that need client authentication,
   such as the client credentials grant, ignore a published ``none``. To accept
   public clients in a custom grant, set ``TOKEN_ENDPOINT_AUTH_METHODS``.
+- The device authorization endpoint of :ref:`specs/rfc8628` does not follow the
+  metadata, because RFC 8414 has no value for it. Set ``CLIENT_AUTH_METHODS`` on
+  the endpoint.
+- The refresh token grant follows a published ``none`` only with
+  ``INCLUDE_NEW_REFRESH_TOKEN``. Per
+  :rfc:`RFC 9700 §4.14.2 <9700#section-4.14.2>`, the refresh tokens of public
+  clients must be sender-constrained or use rotation. Revoke the old refresh
+  token in ``revoke_old_credential``.
 - Register the other client authentication methods, such as
-  ``private_key_jwt``, with ``register_client_auth_method``.
+  ``private_key_jwt``, with ``register_client_auth_method``. The server ignores
+  the published methods that are not registered, and logs a warning.
 
 
 API Reference

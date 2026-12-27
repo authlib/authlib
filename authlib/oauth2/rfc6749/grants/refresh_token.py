@@ -35,10 +35,14 @@ class RefreshTokenGrant(
     """
 
     GRANT_TYPE: ClassVar[str] = "refresh_token"
-    _ACCEPT_PUBLIC_CLIENTS: ClassVar[bool] = True
 
     #: The authorization server MAY issue a new refresh token
     INCLUDE_NEW_REFRESH_TOKEN: bool = False
+
+    def _accept_public_clients(self) -> bool:
+        # Per RFC 9700 §4.14.2, the refresh tokens of public clients MUST be
+        # sender-constrained or use rotation.
+        return self.INCLUDE_NEW_REFRESH_TOKEN
 
     def _validate_request_client(self) -> ClientT:
         # require client authentication for confidential clients or for any

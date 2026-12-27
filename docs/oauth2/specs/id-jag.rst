@@ -180,6 +180,10 @@ Custom methods, such as ``private_key_jwt``, must also be registered with the
 authorization server. The draft recommends confidential clients; ``none`` is
 not enabled by default.
 
+Without ``TOKEN_ENDPOINT_AUTH_METHODS`` on the subclass, the grant follows the
+``token_endpoint_auth_methods_supported`` metadata of the server, except
+``none``. See :ref:`specs/rfc8414`.
+
 Users
 ~~~~~
 

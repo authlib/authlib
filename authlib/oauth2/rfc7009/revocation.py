@@ -43,6 +43,7 @@ class RevocationEndpoint(
 
     #: Endpoint name to be registered
     ENDPOINT_NAME = "revocation"
+    _METADATA_NAME: ClassVar[str | None] = "revocation"
 
     #: Per :rfc:`RFC 7009 §2.1 <7009#section-2.1>`, the server authenticates
     #: confidential clients, and per :rfc:`RFC 7009 §5 <7009#section-5>`,

@@ -145,6 +145,10 @@ and OpenID Connect, including ``client_secret_jwt`` and ``private_key_jwt``.
 They can be found in sections :ref:`jwt_client_authentication` and
 :ref:`oidc_client_authentication`.
 
+With Authlib, each grant and endpoint of an authorization server has default
+methods. To change them, set them on a subclass, or publish them in the
+metadata of the server, see :ref:`specs/rfc8414`.
+
 Token Scopes
 ------------
 

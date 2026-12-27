@@ -44,6 +44,9 @@ class ClientAuthentication(Generic[ClientT]):
     def register(self, method: str, func: _ClientAuthMethod[ClientT]) -> None:
         self._methods[method] = func
 
+    def has_method(self, method: str) -> bool:
+        return method in self._methods
+
     def authenticate(
         self,
         request: OAuth2Request[ClientT, Any],

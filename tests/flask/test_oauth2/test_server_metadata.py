@@ -9,11 +9,13 @@ from authlib.common.urls import urlparse
 from authlib.integrations.sqla_oauth2 import create_query_token_func
 from authlib.integrations.sqla_oauth2 import create_revocation_endpoint
 from authlib.oauth2.rfc6749 import grants
+from authlib.oauth2.rfc6749.util import _DefaultMethods
 from authlib.oauth2.rfc7636 import CodeChallenge
 from authlib.oauth2.rfc7662 import IntrospectionEndpoint as _IntrospectionEndpoint
 
 from .models import CodeGrantMixin
 from .models import Token
+from .models import User
 from .models import db
 from .models import save_authorization_code
 from .oauth2_server import create_basic_header
@@ -191,9 +193,28 @@ def test_client_credentials_ignores_published_none(
     assert json.loads(rv.data)["error"] == "invalid_client"
 
 
-def test_published_method_not_registered(publish, register_client, client_credentials):
-    """A published method that the server cannot check is a configuration error."""
+def test_published_method_not_registered(
+    publish, register_client, client_credentials, caplog
+):
+    """A published method that the server cannot check is ignored."""
     publish(token_endpoint_auth_methods_supported=["private_key_jwt"])
+    register_client("client_secret_basic")
+
+    rv = client_credentials(create_basic_header("client-id", "client-secret"))
+    assert rv.status_code == 401
+    assert json.loads(rv.data)["error"] == "invalid_client"
+    assert "Ignore 'private_key_jwt'" in caplog.text
+
+
+def test_explicit_method_not_registered(
+    server, publish, register_client, client_credentials, monkeypatch
+):
+    """A method set on a grant but not registered is a configuration error."""
+    monkeypatch.setattr(
+        grants.ClientCredentialsGrant,
+        "TOKEN_ENDPOINT_AUTH_METHODS",
+        ["private_key_jwt"],
+    )
     register_client("client_secret_basic")
 
     with pytest.raises(RuntimeError, match="private_key_jwt"):
@@ -372,3 +393,152 @@ def test_revocation_endpoint_follows_published_none(
     rv = revoke(client_id="client-id")
     assert rv.status_code == 200
     assert token.is_revoked()
+
+
+def test_introspection_endpoint_with_published_token_type(publish, introspect, token):
+    """Per RFC 8414 §2, the metadata of the introspection endpoint can list
+    access token types."""
+    publish(
+        introspection_endpoint_auth_methods_supported=["client_secret_basic", "Bearer"]
+    )
+    rv = introspect(create_basic_header("client-id", "client-secret"))
+    assert json.loads(rv.data) == {"active": True}
+
+    rv = introspect(create_basic_header("client-id", "invalid-secret"))
+    assert rv.status_code == 401
+    assert json.loads(rv.data)["error"] == "invalid_client"
+
+
+def test_renamed_endpoint_follows_metadata(server, app, publish, test_client, client):
+    class RenamedIntrospectionEndpoint(IntrospectionEndpoint):
+        ENDPOINT_NAME = "my_introspection"
+
+    server.register_endpoint(RenamedIntrospectionEndpoint)
+
+    @app.route("/oauth/my-introspect", methods=["POST"])
+    def my_introspect():
+        return server.create_endpoint_response("my_introspection")
+
+    publish(introspection_endpoint_auth_methods_supported=["client_secret_post"])
+    rv = test_client.post(
+        "/oauth/my-introspect",
+        data={"token": "a1"},
+        headers=create_basic_header("client-id", "client-secret"),
+    )
+    assert json.loads(rv.data)["error"] == "invalid_client"
+
+
+@pytest.mark.parametrize("rotation", [True, False])
+def test_refresh_token_follows_published_none_with_rotation(
+    server, publish, client, token, test_client, rotation
+):
+    """Per RFC 9700 §4.14.2, the refresh tokens of public clients MUST be
+    sender-constrained or use rotation."""
+
+    class RefreshTokenGrant(grants.RefreshTokenGrant):
+        INCLUDE_NEW_REFRESH_TOKEN = rotation
+
+        def authenticate_refresh_token(self, refresh_token):
+            return Token.query.filter_by(refresh_token=refresh_token).first()
+
+        def authenticate_user(self, refresh_token):
+            return db.session.get(User, refresh_token.user_id)
+
+        def revoke_old_credential(self, refresh_token):
+            refresh_token.refresh_token_revoked_at = 1
+
+    server.register_grant(RefreshTokenGrant)
+    publish(token_endpoint_auth_methods_supported=["client_secret_basic", "none"])
+    client.set_client_metadata(
+        {
+            "scope": "profile",
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["refresh_token"],
+        }
+    )
+    db.session.commit()
+
+    rv = test_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": "r1",
+            "client_id": "client-id",
+        },
+    )
+    if rotation:
+        assert "access_token" in json.loads(rv.data)
+    else:
+        assert json.loads(rv.data)["error"] == "invalid_client"
+
+
+def test_default_methods_changed_in_place_win(
+    publish, register_client, client_credentials, monkeypatch, caplog
+):
+    methods = _DefaultMethods(["client_secret_basic"])
+    monkeypatch.setattr(
+        grants.ClientCredentialsGrant, "TOKEN_ENDPOINT_AUTH_METHODS", methods
+    )
+    methods.append("client_secret_post")
+    publish(token_endpoint_auth_methods_supported=["client_secret_basic"])
+    register_client("client_secret_post")
+
+    rv = client_credentials(**post_credentials)
+    assert rv.status_code == 200
+    assert "The server accepts ['client_secret_post']" in caplog.text
+
+
+def test_no_warning_for_a_grant_with_fewer_methods(
+    publish, register_client, client_credentials, monkeypatch, caplog
+):
+    """A grant can accept fewer methods than the server publishes."""
+    monkeypatch.setattr(
+        grants.ClientCredentialsGrant,
+        "TOKEN_ENDPOINT_AUTH_METHODS",
+        ["client_secret_basic"],
+    )
+    publish(
+        token_endpoint_auth_methods_supported=["client_secret_basic", "private_key_jwt"]
+    )
+    register_client("client_secret_basic")
+
+    rv = client_credentials(create_basic_header("client-id", "client-secret"))
+    assert rv.status_code == 200
+    assert "The server accepts" not in caplog.text
+
+
+def test_empty_published_client_auth_methods(
+    publish, register_client, client_credentials
+):
+    """An empty list accepts no method. It is not a missing value."""
+    publish(token_endpoint_auth_methods_supported=[])
+    register_client("client_secret_basic")
+
+    rv = client_credentials(create_basic_header("client-id", "client-secret"))
+    assert json.loads(rv.data)["error"] == "invalid_client"
+
+
+def test_empty_published_code_challenge_methods(publish, authorize):
+    """An empty list accepts no method. It is not a missing value."""
+    publish(code_challenge_methods_supported=[])
+
+    response = authorize(code_challenge_method="S256")
+    assert response["error_description"] == "Unsupported 'code_challenge_method'"
+
+
+def test_renamed_revocation_endpoint_follows_metadata(
+    server, app, publish, test_client, client, token
+):
+    class RenamedRevocationEndpoint(create_revocation_endpoint(db.session, Token)):
+        ENDPOINT_NAME = "my_revocation"
+
+    server.register_endpoint(RenamedRevocationEndpoint)
+
+    @app.route("/oauth/my-revoke", methods=["POST"])
+    def my_revoke():
+        return server.create_endpoint_response("my_revocation")
+
+    publish(revocation_endpoint_auth_methods_supported=["client_secret_basic"])
+    rv = test_client.post("/oauth/my-revoke", data={"token": "a1", **post_credentials})
+    assert json.loads(rv.data)["error"] == "invalid_client"
+    assert not token.is_revoked()

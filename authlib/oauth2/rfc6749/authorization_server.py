@@ -134,7 +134,8 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
 
         The methods set on a subclass, such as ``TOKEN_ENDPOINT_AUTH_METHODS``,
         win over the metadata. Without a value in the metadata, the default
-        methods apply. This method is called during the requests.
+        methods apply. The published methods that are not registered on the
+        server are ignored. This method is called during the requests.
 
         :return: a dict of server metadata
         """
@@ -313,6 +314,16 @@ class AuthorizationServer(Hookable, Generic[ClientT, UserT, ResponseT]):
 
         bind_server(func, self)
         self._client_auth.register(method, func)
+
+    def has_client_auth_method(self, method: str) -> bool:
+        """Tell whether a client authentication method is registered.
+
+        :param method: Name of the Auth method
+        """
+        if self._client_auth is None:
+            self._client_auth = ClientAuthentication(self.query_client)
+
+        return self._client_auth.has_method(method)
 
     def register_extension(
         self, extension: Callable[["AuthorizationServer[ClientT, UserT]"], object]

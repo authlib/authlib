@@ -1,5 +1,7 @@
 import base64
 import binascii
+import logging
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import overload
@@ -12,6 +14,8 @@ if TYPE_CHECKING:
 
     from .authorization_server import AuthorizationServer
 
+log = logging.getLogger(__name__)
+
 
 def bind_server(obj: Any, server: "AuthorizationServer[Any, Any] | None") -> None:
     """Give the authorization server to an object registered on it, when the
@@ -23,7 +27,15 @@ def bind_server(obj: Any, server: "AuthorizationServer[Any, Any] | None") -> Non
 class _DefaultMethods(list[str]):
     """The default methods of a grant, an endpoint or an extension. The
     server metadata replaces them. A plain list, set by a developer, wins
-    over the metadata."""
+    over the metadata, like a default list that a developer changed."""
+
+    def __init__(self, methods: Iterable[str]):
+        super().__init__(methods)
+        self._initial = list(self)
+
+    @property
+    def unchanged(self) -> bool:
+        return self == self._initial
 
 
 def resolve_supported_methods(
@@ -36,11 +48,22 @@ def resolve_supported_methods(
     :param methods: the class attribute that lists the methods
     :param metadata_key: the name of the server metadata value
     """
-    if not isinstance(methods, _DefaultMethods):
+    published = (server.get_server_metadata() or {}).get(metadata_key)
+    if published is None:
         return methods
 
-    published = (server.get_server_metadata() or {}).get(metadata_key)
-    return methods if published is None else published
+    if isinstance(methods, _DefaultMethods) and methods.unchanged:
+        return published
+
+    unpublished = [method for method in methods if method not in published]
+    if unpublished:
+        log.warning(
+            "The server accepts %s, but its '%s' metadata does not list them.",
+            unpublished,
+            metadata_key,
+        )
+
+    return methods
 
 
 def resolve_client_auth_methods(
@@ -52,15 +75,33 @@ def resolve_client_auth_methods(
     """Return the client authentication methods that an endpoint accepts.
 
     The server metadata applies to a whole endpoint. A published ``none`` is
-    ignored by the grants and endpoints that need client authentication.
+    ignored by the grants and endpoints that need client authentication. The
+    published methods that are not registered on the server are ignored too:
+    the metadata of an introspection endpoint can list access token types,
+    per :rfc:`8414#section-2`.
     """
-    supported = resolve_supported_methods(
-        server, methods, f"{endpoint}_endpoint_auth_methods_supported"
-    )
-    if supported is methods or accept_public_clients:
-        return supported
+    metadata_key = f"{endpoint}_endpoint_auth_methods_supported"
+    published = resolve_supported_methods(server, methods, metadata_key)
+    if published is methods:
+        return methods
 
-    return [method for method in supported if method != "none"]
+    supported = []
+    for method in published:
+        if method == "none" and not accept_public_clients:
+            continue
+
+        if not server.has_client_auth_method(method):
+            log.warning(
+                "Ignore '%s' of the '%s' metadata. Register it with "
+                "'register_client_auth_method'.",
+                method,
+                metadata_key,
+            )
+            continue
+
+        supported.append(method)
+
+    return supported
 
 
 _Scopes = (

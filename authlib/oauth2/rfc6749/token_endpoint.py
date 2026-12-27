@@ -52,6 +52,9 @@ class TokenEndpoint(Endpoint[ClientT, UserT], Generic[ClientT, UserT, TokenT]):
     CLIENT_AUTH_METHODS: list[str] = _DefaultMethods(["client_secret_basic"])
     #: Whether the endpoint follows a ``none`` method of the server metadata
     _ACCEPT_PUBLIC_CLIENTS: ClassVar[bool] = False
+    #: The endpoint in the names of the server metadata, when a subclass
+    #: changes ``ENDPOINT_NAME``
+    _METADATA_NAME: ClassVar[str | None] = None
 
     def __init__(self, server: "AuthorizationServer[ClientT, UserT] | None" = None):
         super().__init__(server)
@@ -81,7 +84,7 @@ class TokenEndpoint(Endpoint[ClientT, UserT], Generic[ClientT, UserT, TokenT]):
         methods = resolve_client_auth_methods(
             self.server,
             self.CLIENT_AUTH_METHODS,
-            self.ENDPOINT_NAME,
+            self._METADATA_NAME or self.ENDPOINT_NAME,
             self._ACCEPT_PUBLIC_CLIENTS,
         )
         client = self.server.authenticate_client(request, methods, self.ENDPOINT_NAME)

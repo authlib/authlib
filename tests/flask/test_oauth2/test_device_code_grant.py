@@ -419,3 +419,22 @@ def test_device_authorize_resolves_scope(test_client, client, monkeypatch):
     rv = test_client.post("/device_authorize", data={"client_id": "client-id"})
     assert rv.status_code == 400
     assert json.loads(rv.data)["error"] == "invalid_scope"
+
+
+def test_public_client_with_published_methods(test_client, server, monkeypatch):
+    """The grant accepts public clients only if the server publishes 'none'."""
+    published = ["client_secret_basic"]
+    metadata = {"token_endpoint_auth_methods_supported": published}
+    monkeypatch.setattr(server, "get_server_metadata", lambda: metadata)
+    data = {
+        "grant_type": DeviceCodeGrant.GRANT_TYPE,
+        "device_code": "valid-device",
+        "client_id": "client-id",
+    }
+
+    rv = test_client.post("/oauth/token", data=data)
+    assert json.loads(rv.data)["error"] == "invalid_client"
+
+    published.append("none")
+    rv = test_client.post("/oauth/token", data=data)
+    assert "access_token" in json.loads(rv.data)
