@@ -20,7 +20,9 @@ from ..errors import InvalidScopeError
 from ..models import ClientMixin
 from ..requests import OAuth2Request
 from ..responses import OAuth2Response
+from ..util import _DefaultMethods
 from ..util import normalize_response_type
+from ..util import resolve_client_auth_methods
 
 if TYPE_CHECKING:
     from authlib.oauth2.base import OAuth2Error
@@ -36,7 +38,10 @@ class BaseGrant(Hookable, Generic[ClientT, UserT]):
     user models, such as ``AuthorizationCodeGrant[Client, User, AuthCode]``."""
 
     #: Allowed client auth methods for token endpoint
-    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = ["client_secret_basic"]
+    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = _DefaultMethods(["client_secret_basic"])
+
+    #: Whether the grant follows a ``none`` method of the server metadata
+    _ACCEPT_PUBLIC_CLIENTS: ClassVar[bool] = False
 
     if TYPE_CHECKING:
         #: Designed for which "grant_type"
@@ -116,6 +121,9 @@ class BaseGrant(Hookable, Generic[ClientT, UserT]):
             request=self.request,
         )
 
+    def _accept_public_clients(self) -> bool:
+        return self._ACCEPT_PUBLIC_CLIENTS
+
     def authenticate_token_endpoint_client(self) -> ClientT:
         """Authenticate client with the given methods for token endpoint.
 
@@ -134,11 +142,19 @@ class BaseGrant(Hookable, Generic[ClientT, UserT]):
         Default available methods are: "none", "client_secret_basic" and
         "client_secret_post".
 
+        The methods are ``TOKEN_ENDPOINT_AUTH_METHODS`` when a subclass sets
+        it, or the ``token_endpoint_auth_methods_supported`` metadata of the
+        server.
+
         :return: client
         """
-        client = self.server.authenticate_client(
-            self.request, self.TOKEN_ENDPOINT_AUTH_METHODS
+        methods = resolve_client_auth_methods(
+            self.server,
+            self.TOKEN_ENDPOINT_AUTH_METHODS,
+            "token",
+            self._accept_public_clients(),
         )
+        client = self.server.authenticate_client(self.request, methods)
         self.server.send_signal("after_authenticate_client", client=client, grant=self)
         return client
 

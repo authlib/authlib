@@ -16,6 +16,7 @@ from ..errors import UnauthorizedClientError
 from ..requests import OAuth2Request
 from ..responses import AuthorizationResponse
 from ..responses import JsonResponse
+from ..util import _DefaultMethods
 from .base import AuthorizationEndpointMixin
 from .base import BaseGrant
 from .base import TokenEndpointMixin
@@ -64,10 +65,10 @@ class AuthorizationCodeGrant(
     """
 
     #: Allowed client auth methods for token endpoint
-    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = [
-        "client_secret_basic",
-        "client_secret_post",
-    ]
+    TOKEN_ENDPOINT_AUTH_METHODS: list[str] = _DefaultMethods(
+        ["client_secret_basic", "client_secret_post"]
+    )
+    _ACCEPT_PUBLIC_CLIENTS: ClassVar[bool] = True
 
     #: Generated "code" length
     AUTHORIZATION_CODE_LENGTH: int = 48

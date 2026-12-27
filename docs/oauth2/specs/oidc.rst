@@ -189,8 +189,26 @@ with the keys of the client for ``private_key_jwt``. See :ref:`signing_keys`.
 server cannot store it as a hash.
 
 ``get_audiences`` and ``validate_jti`` work as in
-:ref:`RFC 7523 <jwt_client_authentication>`. Add the methods to the grants
-that accept them:
+:ref:`RFC 7523 <jwt_client_authentication>`. Publish the methods in the
+metadata of the server, see :ref:`specs/rfc8414`:
+
+.. code-block:: python
+
+    from authlib.integrations.flask_oauth2 import AuthorizationServer
+
+    class MyAuthorizationServer(AuthorizationServer):
+        def get_server_metadata(self):
+            return {
+                # and the other values of your server metadata
+                "token_endpoint_auth_methods_supported": [
+                    "client_secret_basic",
+                    "client_secret_jwt",
+                    "private_key_jwt",
+                ],
+                "token_endpoint_auth_signing_alg_values_supported": ["HS256", "RS256"],
+            }
+
+Or add them to the grants that accept them:
 
 .. code-block:: python
 

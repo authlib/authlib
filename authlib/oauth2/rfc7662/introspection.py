@@ -1,5 +1,6 @@
 import functools
 from typing import Any
+from typing import ClassVar
 from typing import Generic
 from typing import cast
 
@@ -45,6 +46,7 @@ class IntrospectionEndpoint(
 
     #: Endpoint name to be registered
     ENDPOINT_NAME = "introspection"
+    _METADATA_NAME: ClassVar[str | None] = "introspection"
 
     def authenticate_token(
         self, request: OAuth2Request[ClientT, UserT], client: ClientT

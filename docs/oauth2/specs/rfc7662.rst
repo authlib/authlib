@@ -137,9 +137,11 @@ search. :meth:`~IntrospectionEndpoint.query_token` must only search the given
 type. If it returns a refresh token for ``access_token``, the endpoint handles
 it as an access token, and a resource server can introspect it.
 
-The ``introspection_endpoint_auth_methods_supported`` metadata of
-:ref:`specs/rfc8414` is not computed. Keep it in line with the
-:attr:`~IntrospectionEndpoint.CLIENT_AUTH_METHODS` of the endpoint.
+The endpoint accepts the methods of the
+``introspection_endpoint_auth_methods_supported`` metadata of the server, except
+``none``. See :ref:`specs/rfc8414`. If you set
+:attr:`~IntrospectionEndpoint.CLIENT_AUTH_METHODS` on the endpoint, it wins over
+the metadata, so keep both in line.
 
 After the registration, we can create a response with:
 

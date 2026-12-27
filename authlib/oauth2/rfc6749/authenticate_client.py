@@ -44,6 +44,9 @@ class ClientAuthentication(Generic[ClientT]):
     def register(self, method: str, func: _ClientAuthMethod[ClientT]) -> None:
         self._methods[method] = func
 
+    def has_method(self, method: str) -> bool:
+        return method in self._methods
+
     def authenticate(
         self,
         request: OAuth2Request[ClientT, Any],
@@ -51,7 +54,13 @@ class ClientAuthentication(Generic[ClientT]):
         endpoint: str,
     ) -> ClientT:
         for method in methods:
-            func = self._methods[method]
+            func = self._methods.get(method)
+            if func is None:
+                raise RuntimeError(
+                    f"The client authentication method '{method}' is not registered. "
+                    "Register it with 'register_client_auth_method'."
+                )
+
             client = func(self.query_client, request)
             if not client or not client.check_endpoint_auth_method(method, endpoint):
                 continue

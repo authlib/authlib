@@ -89,6 +89,9 @@ clients:
 
         # ... the methods of the previous example
 
+Instead of setting ``TOKEN_ENDPOINT_AUTH_METHODS`` on each grant, you can
+publish the methods in the metadata of the server, see :ref:`specs/rfc8414`.
+
 Reused Codes
 ~~~~~~~~~~~~
 

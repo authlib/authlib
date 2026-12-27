@@ -322,3 +322,27 @@ def test_default_scope_given_once(test_client, server, client, monkeypatch):
         headers=headers,
     )
     assert json.loads(rv.data)["error"] == "invalid_scope"
+
+
+def test_public_client_with_published_none(
+    test_client, server, client, db, monkeypatch
+):
+    """The grant accepts public clients if the server publishes 'none'."""
+    register_password_grant(server)
+    metadata = {"token_endpoint_auth_methods_supported": ["none"]}
+    monkeypatch.setattr(server, "get_server_metadata", lambda: metadata)
+    client.set_client_metadata(
+        {**client.client_metadata, "token_endpoint_auth_method": "none"}
+    )
+    db.session.commit()
+
+    rv = test_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "password",
+            "username": "foo",
+            "password": "ok",
+            "client_id": "client-id",
+        },
+    )
+    assert "access_token" in json.loads(rv.data)
