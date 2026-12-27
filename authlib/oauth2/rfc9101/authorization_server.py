@@ -135,6 +135,10 @@ class JWTAuthenticationRequest(ClientKeysMixin, Generic[ClientT]):
         authorization_server: AuthorizationServer[Any, Any],
         request: OAuth2Request[Any, Any],
     ) -> None:
+        # Another extension, such as RFC 9126, already resolved and checked it.
+        if request.source:
+            return
+
         client = _validate_client(
             authorization_server.query_client, request.payload.client_id
         )

@@ -107,6 +107,10 @@ class OAuth2Request(Generic[ClientT, UserT]):
         self.token_format: TokenFormat | None = None
         self.credential: Any = None
         self._scope: str | None = None
+        #: The endpoint that handles the request, if it set itself here.
+        self.endpoint: Any = None
+        #: The extension that resolved the request parameters, or ``None``.
+        self.source: str | None = None
 
     if TYPE_CHECKING:
 
