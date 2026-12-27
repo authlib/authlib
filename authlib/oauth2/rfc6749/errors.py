@@ -39,6 +39,7 @@ from authlib.oauth2.base import quoted_string
 
 __all__ = [
     "OAuth2Error",
+    "ForbiddenError",
     "InsecureTransportError",
     "InvalidRequestError",
     "InvalidClientError",
@@ -194,17 +195,26 @@ class AccessDeniedError(OAuth2Error):
 class ForbiddenError(OAuth2Error):
     status_code = 401
 
-    def __init__(self, auth_type: str | None = None, realm: str | None = None):
-        super().__init__()
+    def __init__(
+        self,
+        auth_type: str | None = None,
+        realm: str | None = None,
+        description: str | None = None,
+        status_code: int | None = None,
+    ):
+        super().__init__(description=description, status_code=status_code)
         self.auth_type = auth_type
         self.realm = realm
+
+    def get_extras(self) -> list[str]:
+        return []
 
     def get_headers(self) -> list[tuple[str, str]]:
         headers = super().get_headers()
         if not self.auth_type:
             return headers
 
-        extras = []
+        extras = self.get_extras()
         if self.realm:
             extras.append(f"realm={quoted_string(self.realm)}")
 

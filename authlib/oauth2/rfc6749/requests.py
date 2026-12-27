@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 
 
 class OAuth2Payload:
+    _dpop_jkt: str | None = None
+
     @property
     def data(self) -> Mapping[str, Any]:
         raise NotImplementedError()
@@ -54,6 +56,16 @@ class OAuth2Payload:
     @property
     def state(self) -> str | None:
         return self.data.get("state")
+
+    @property
+    def dpop_jkt(self) -> str | None:
+        if self._dpop_jkt:
+            return self._dpop_jkt
+        return self.data.get("dpop_jkt")
+
+    @dpop_jkt.setter
+    def dpop_jkt(self, value: str | None) -> None:
+        self._dpop_jkt = value
 
 
 class BasicOAuth2Payload(OAuth2Payload):

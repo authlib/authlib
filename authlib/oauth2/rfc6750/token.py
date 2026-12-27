@@ -45,6 +45,7 @@ class BearerTokenGenerator(Generic[ClientT, UserT]):
         seconds or a function that receives ``client`` and ``grant_type``.
     """
 
+    TOKEN_TYPE = "Bearer"
     #: default expires_in value
     DEFAULT_EXPIRES_IN: int = 3600
     #: default expires_in value differentiate by grant_type
@@ -149,7 +150,7 @@ class BearerTokenGenerator(Generic[ClientT, UserT]):
             request=request,
         )
         token: dict[str, Any] = {
-            "token_type": "Bearer",
+            "token_type": self.TOKEN_TYPE,
             "access_token": access_token,
         }
         if expires_in:

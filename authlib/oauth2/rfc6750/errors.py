@@ -32,9 +32,11 @@ class _BearerError(OAuth2Error):
         state: str | None = None,
         realm: str | None = None,
         extra_attributes: dict[str, Any] | None = None,
+        token_type: str = "Bearer",
     ):
         super().__init__(description, uri, status_code, state)
         self.realm = realm
+        self.token_type = token_type
         self.extra_attributes: dict[str, Any] = extra_attributes or {}
 
     def get_headers(self) -> list[tuple[str, str]]:
@@ -63,7 +65,7 @@ class _BearerError(OAuth2Error):
         if self.uri and " " not in self.uri and not invalid_error_characters(self.uri):
             extras.append(f'error_uri="{self.uri}"')
 
-        headers.append(("WWW-Authenticate", "Bearer " + ", ".join(extras)))
+        headers.append(("WWW-Authenticate", f"{self.token_type} " + ", ".join(extras)))
         return headers
 
 
