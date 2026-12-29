@@ -6,6 +6,8 @@ from itertools import cycle
 import httpx2
 import pytest
 from httpx2 import ASGITransport
+from joserfc import jwk
+from joserfc import jwt
 from starlette.config import Config
 from starlette.datastructures import URL
 from starlette.middleware.sessions import SessionMiddleware
@@ -13,9 +15,12 @@ from starlette.requests import Request
 
 from authlib.common.urls import url_decode
 from authlib.common.urls import urlparse
+from authlib.integrations.base_client import InvalidIDTokenError
 from authlib.integrations.base_client import MismatchingIssuerError
 from authlib.integrations.starlette_client import OAuth
 from authlib.integrations.starlette_client import OAuthError
+from authlib.oidc.core.grants.util import create_half_hash
+from tests.util import HMAC_SECRET
 
 from ..asgi_helper import AsyncMockDispatch
 from ..asgi_helper import AsyncPathMapDispatch
@@ -1363,3 +1368,70 @@ async def test_logout_redirect_with_extra_params():
     assert "client_id=dev" in url
     assert "logout_hint=user%40example.com" in url
     assert "ui_locales=fr" in url
+
+
+@pytest.mark.parametrize(
+    "environ,kwargs,should_succeed",
+    [
+        ({}, {}, False),
+        ({}, {"verify_nonce": False}, True),
+        ({"DEV_VERIFY_NONCE": "false"}, {}, True),
+        ({"DEV_VERIFY_NONCE": "0"}, {}, True),
+    ],
+    ids=["default", "register", "config-false", "config-zero"],
+)
+@pytest.mark.asyncio
+async def test_openid_authorize_verify_nonce(environ, kwargs, should_succeed):
+    """Nonce verification can be skipped via register or Starlette config."""
+    config = Config(environ={"DEV_CLIENT_ID": "dev", **environ})
+    oauth = OAuth(config)
+    key = jwk.import_key(HMAC_SECRET, "oct")
+
+    token = get_bearer_token()
+    now = int(time.time())
+    claims = {
+        "sub": "123",
+        "iss": "https://provider.test",
+        "aud": "dev",
+        "iat": now,
+        "auth_time": now,
+        "exp": now + 3600,
+        "at_hash": create_half_hash(token["access_token"], "HS256").decode("utf-8"),
+    }
+    token["id_token"] = jwt.encode({"alg": "HS256"}, claims, key)
+
+    transport = ASGITransport(AsyncPathMapDispatch({"/token": {"body": token}}))
+    client = oauth.register(
+        "dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        jwks={"keys": [key.as_dict()]},
+        id_token_signing_alg_values_supported=["HS256"],
+        client_kwargs={"scope": "openid profile", "transport": transport},
+        **kwargs,
+    )
+
+    req = Request({"type": "http", "session": {}})
+    resp = await client.authorize_redirect(req, "https://client.test/callback")
+    state = dict(url_decode(urlparse.urlparse(resp.headers["Location"]).query))["state"]
+
+    req2 = Request(
+        {
+            "type": "http",
+            "session": req.session,
+            "query_string": f"code=a&state={state}",
+        }
+    )
+    if should_succeed:
+        auth_token = await client.authorize_access_token(req2)
+        assert auth_token["userinfo"]["sub"] == "123"
+    else:
+        with pytest.raises(InvalidIDTokenError, match="nonce"):
+            await client.authorize_access_token(req2)
+
+
+def test_register_with_invalid_verify_nonce():
+    config = Config(environ={"DEV_VERIFY_NONCE": "invalid"})
+    oauth = OAuth(config)
+    with pytest.raises(ValueError, match="Not a valid bool"):
+        oauth.register("dev", client_id="dev")

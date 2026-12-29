@@ -15,8 +15,6 @@ from authlib.common.security import generate_token
 from authlib.common.urls import add_params_to_uri
 from authlib.oauth2.claims import ClaimsOption
 from authlib.oauth2.claims import JWTClaims
-from authlib.oidc.core import CodeIDToken
-from authlib.oidc.core import ImplicitIDToken
 from authlib.oidc.core import RefreshIDToken
 from authlib.oidc.core import UserInfo
 
@@ -31,6 +29,7 @@ from .sync_openid import _get_userinfo_algorithms
 from .sync_openid import _is_jwt_response
 from .sync_openid import _may_refresh_jwk_set
 from .sync_openid import _parse_json_userinfo
+from .sync_openid import _prepare_id_token_validation
 from .sync_openid import _validate_signed_userinfo
 
 __all__ = ["AsyncOpenIDMixin"]
@@ -41,6 +40,7 @@ class AsyncOpenIDMixin:
     #: an ID token or a signed UserInfo response with an unknown ``kid``.
     jwks_refresh_interval: float = 60
     _jwk_set_refreshed_at: float | None = None
+    verify_nonce: bool = True
 
     if TYPE_CHECKING:
         # AsyncOAuth2Mixin provides them.
@@ -133,18 +133,16 @@ class AsyncOpenIDMixin:
         if "id_token" not in token:
             return None
 
-        claims_params: dict[str, Any] = dict(
-            nonce=nonce,
-            client_id=self.client_id,
+        resolved_claims_cls, claims_params = _prepare_id_token_validation(
+            token, nonce, self.client_id, self.verify_nonce, claims_cls
         )
-        if "access_token" in token:
-            claims_params["access_token"] = token["access_token"]
-
-        if claims_cls is None:
-            claims_cls = CodeIDToken if "access_token" in token else ImplicitIDToken
 
         return await self._validate_id_token(
-            token["id_token"], claims_cls, claims_options, claims_params, leeway
+            token["id_token"],
+            resolved_claims_cls,
+            claims_options,
+            claims_params,
+            leeway,
         )
 
     async def parse_refreshed_id_token(

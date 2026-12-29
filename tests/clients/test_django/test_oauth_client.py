@@ -8,6 +8,7 @@ from joserfc import jwt
 
 from authlib.common.urls import url_decode
 from authlib.common.urls import urlparse
+from authlib.integrations.base_client import InvalidIDTokenError
 from authlib.integrations.django_client import OAuth
 from authlib.integrations.django_client import OAuthError
 from authlib.oidc.core.grants.util import create_half_hash
@@ -639,3 +640,51 @@ def test_userinfo_sub_mismatch_with_fetched_token(factory):
         send.return_value.headers = {"Content-Type": "application/json"}
         with pytest.raises(OAuthError, match="sub"):
             client.userinfo(request=request)
+
+
+@pytest.mark.parametrize("verify_nonce", [True, False])
+def test_openid_authorize_verify_nonce(factory, verify_nonce):
+    """Nonce verification can be skipped via register in Django."""
+    request = factory.get("/login")
+    request.session = factory.session
+    secret_key = jwk.import_key(HMAC_SECRET, "oct")
+
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        jwks={"keys": [secret_key.as_dict()]},
+        id_token_signing_alg_values_supported=["HS256"],
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        client_kwargs={"scope": "openid profile"},
+        verify_nonce=verify_nonce,
+    )
+
+    resp = client.authorize_redirect(request, "https://client.test/callback")
+    state = dict(url_decode(urlparse.urlparse(resp.get("Location")).query))["state"]
+
+    token = get_bearer_token()
+    now = int(time.time())
+    claims = {
+        "sub": "123",
+        "iss": "https://provider.test",
+        "aud": "dev",
+        "iat": now,
+        "auth_time": now,
+        "exp": now + 3600,
+        "at_hash": create_half_hash(token["access_token"], "HS256").decode("utf-8"),
+    }
+    token["id_token"] = jwt.encode({"alg": "HS256"}, claims, secret_key)
+
+    with mock.patch("requests.sessions.Session.send") as send:
+        send.return_value = mock_send_value(token)
+        request2 = factory.get(f"/authorize?state={state}&code=foo")
+        request2.session = request.session
+
+        if verify_nonce:
+            with pytest.raises(InvalidIDTokenError, match="nonce"):
+                client.authorize_access_token(request2)
+        else:
+            auth_token = client.authorize_access_token(request2)
+            assert auth_token["userinfo"]["sub"] == "123"

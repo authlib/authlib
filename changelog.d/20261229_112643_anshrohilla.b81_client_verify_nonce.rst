@@ -1,0 +1,6 @@
+Added
+~~~~~
+
+- Added the ``verify_nonce`` parameter to OAuth client registration and
+  configuration so applications can disable OpenID Connect ``nonce``
+  verification for providers that omit it from ID tokens. :issue:`763`
