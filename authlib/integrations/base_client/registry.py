@@ -36,9 +36,10 @@ OAUTH_CLIENT_PARAMS = (
     "server_metadata_url",
     "issuer",
     "encode_client_credentials",
+    "verify_nonce",
 )
 
-_BOOLEAN_PARAMS = {"encode_client_credentials"}
+_BOOLEAN_PARAMS = {"encode_client_credentials", "verify_nonce"}
 _BOOLEAN_VALUES = {"true": True, "1": True, "false": False, "0": False}
 
 

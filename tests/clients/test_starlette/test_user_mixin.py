@@ -194,6 +194,41 @@ async def test_parse_id_token_nonce_supported(token_nonce):
 
 
 @pytest.mark.asyncio
+async def test_parse_id_token_verify_nonce_disabled():
+    token = get_bearer_token()
+    now = int(time.time())
+    claims = {
+        "sub": "123",
+        "iss": "https://provider.test",
+        "aud": "dev",
+        "iat": now,
+        "auth_time": now,
+        "exp": now + 3600,
+        "at_hash": create_half_hash(token["access_token"], "HS256").decode("utf-8"),
+    }
+    token["id_token"] = jwt.encode({"alg": "HS256"}, claims, secret_key)
+
+    oauth = OAuth()
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        client_secret="dev",
+        fetch_token=get_bearer_token,
+        jwks={"keys": [secret_key.as_dict()]},
+        issuer="https://provider.test",
+        id_token_signing_alg_values_supported=["HS256"],
+        verify_nonce=False,
+    )
+    assert (await client.parse_id_token(token, nonce="n")).sub == "123"
+
+    token["id_token"] = jwt.encode(
+        {"alg": "HS256"}, {**claims, "iss": "https://other.test"}, secret_key
+    )
+    with raises_id_token_error(InvalidClaimError):
+        await client.parse_id_token(token, nonce="n")
+
+
+@pytest.mark.asyncio
 async def test_runtime_error_fetch_jwks_uri():
     token = get_bearer_token()
     now = int(time.time())

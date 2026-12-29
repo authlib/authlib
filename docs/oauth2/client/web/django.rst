@@ -137,7 +137,10 @@ check. Applications requiring a provider-specific compatibility exception must
 implement that policy explicitly for the trusted provider; do not derive it from
 claims in the received token. Passing ``nonce=None`` to ``parse_id_token()`` omits
 nonce validation and should only be used when the application has deliberately
-chosen a flow without an expected nonce.
+chosen a flow without an expected nonce. For providers that omit the
+``nonce`` claim from ID Tokens (such as LinkedIn), pass ``verify_nonce=False``
+when registering the client to skip nonce verification while still validating
+the token signature and remaining claims.
 
 The ID Token signature is checked with the algorithms of the provider
 ``id_token_signing_alg_values_supported`` metadata, or ``RS256`` when this

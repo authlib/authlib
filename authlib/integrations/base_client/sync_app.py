@@ -250,6 +250,7 @@ class OAuth2Base:
         compliance_fix: Callable[[Any], Any] | None = None,
         client_auth_methods: Iterable[Any] | None = None,
         user_agent: str | None = None,
+        verify_nonce: bool = True,
         **kwargs: Any,
     ):
         self.framework = framework
@@ -268,6 +269,7 @@ class OAuth2Base:
         self._fetch_token = fetch_token
         self._update_token = update_token
         self._user_agent = user_agent or default_user_agent
+        self.verify_nonce = verify_nonce
 
         self._server_metadata_url = server_metadata_url
         self._register_kwargs = kwargs

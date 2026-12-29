@@ -11,6 +11,7 @@ from joserfc import jwt
 
 from authlib.common.urls import url_decode
 from authlib.common.urls import urlparse
+from authlib.integrations.base_client import InvalidIDTokenError
 from authlib.integrations.base_client import MismatchingIssuerError
 from authlib.integrations.flask_client import FlaskOAuth2App
 from authlib.integrations.flask_client import OAuth
@@ -1646,3 +1647,78 @@ def test_openid_authorize_redirect_with_scope_set():
 
     assert set(query_data["scope"].split()) == {"openid", "profile"}
     assert query_data["nonce"]
+
+
+@pytest.mark.parametrize(
+    "config,kwargs,should_succeed",
+    [
+        ({}, {}, False),
+        ({}, {"verify_nonce": False}, True),
+        ({"DEV_VERIFY_NONCE": False}, {}, True),
+        ({"DEV_VERIFY_NONCE": "False"}, {}, True),
+        (
+            {"DEV_VERIFY_NONCE": False},
+            {"verify_nonce": True, "overwrite": True},
+            True,
+        ),
+    ],
+    ids=["default", "register", "config", "config-string", "overwrite"],
+)
+def test_openid_authorize_verify_nonce(config, kwargs, should_succeed):
+    """Nonce verification can be skipped via register or app config."""
+    app = Flask(__name__)
+    app.secret_key = "!"
+    app.config.update(config)
+    oauth = OAuth(app)
+    key = jwk.import_key(HMAC_SECRET, "oct")
+
+    client = oauth.register(
+        "dev",
+        client_id="dev",
+        access_token_url="https://provider.test/token",
+        authorize_url="https://provider.test/authorize",
+        client_kwargs={"scope": "openid profile"},
+        jwks={"keys": [key.as_dict()]},
+        id_token_signing_alg_values_supported=["HS256"],
+        **kwargs,
+    )
+
+    with app.test_request_context():
+        resp = client.authorize_redirect("https://client.test/callback")
+        state = dict(url_decode(urlparse.urlparse(resp.headers["Location"]).query))[
+            "state"
+        ]
+        session_data = session[f"_state_dev_{state}"]
+
+    token = get_bearer_token()
+    now = int(time.time())
+    claims = {
+        "sub": "123",
+        "iss": "https://provider.test",
+        "aud": "dev",
+        "iat": now,
+        "auth_time": now,
+        "exp": now + 3600,
+        "at_hash": create_half_hash(token["access_token"], "HS256").decode("utf-8"),
+    }
+    token["id_token"] = jwt.encode({"alg": "HS256"}, claims, key)
+
+    with app.test_request_context(path=f"/?code=a&state={state}"):
+        session[f"_state_dev_{state}"] = session_data
+        with mock.patch("requests.sessions.Session.send") as send:
+            send.return_value = mock_send_value(token)
+            if should_succeed:
+                auth_token = client.authorize_access_token()
+                assert auth_token["userinfo"]["sub"] == "123"
+            else:
+                with pytest.raises(InvalidIDTokenError, match="nonce"):
+                    client.authorize_access_token()
+
+
+def test_register_with_invalid_verify_nonce():
+    app = Flask(__name__)
+    app.secret_key = "!"
+    app.config["DEV_VERIFY_NONCE"] = "invalid"
+    oauth = OAuth(app)
+    with pytest.raises(ValueError, match="Not a valid bool"):
+        oauth.register("dev", client_id="dev")

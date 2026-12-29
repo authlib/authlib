@@ -170,11 +170,33 @@ def _may_refresh_jwk_set(client: _JWKSetClient) -> bool:
     return True
 
 
+def _prepare_id_token_validation(
+    token: Mapping[str, Any],
+    nonce: str | None,
+    client_id: str | None,
+    verify_nonce: bool,
+    claims_cls: type[JWTClaims] | None,
+) -> tuple[type[JWTClaims], dict[str, Any]]:
+    """Build ID token validation claims class and verification params."""
+    claims_params: dict[str, Any] = dict(
+        nonce=nonce if verify_nonce else None,
+        client_id=client_id,
+    )
+    if "access_token" in token:
+        claims_params["access_token"] = token["access_token"]
+
+    if claims_cls is None:
+        claims_cls = CodeIDToken if "access_token" in token else ImplicitIDToken
+
+    return claims_cls, claims_params
+
+
 class OpenIDMixin:
     #: Minimum number of seconds between two fetches of the JWK set caused by
     #: an ID token or a signed UserInfo response with an unknown ``kid``.
     jwks_refresh_interval: float = 60
     _jwk_set_refreshed_at: float | None = None
+    verify_nonce: bool = True
 
     if TYPE_CHECKING:
         # OAuth2Mixin provides them.
@@ -272,18 +294,16 @@ class OpenIDMixin:
         if "id_token" not in token:
             return None
 
-        claims_params: dict[str, Any] = dict(
-            nonce=nonce,
-            client_id=self.client_id,
+        resolved_claims_cls, claims_params = _prepare_id_token_validation(
+            token, nonce, self.client_id, self.verify_nonce, claims_cls
         )
-        if "access_token" in token:
-            claims_params["access_token"] = token["access_token"]
-
-        if claims_cls is None:
-            claims_cls = CodeIDToken if "access_token" in token else ImplicitIDToken
 
         return self._validate_id_token(
-            token["id_token"], claims_cls, claims_options, claims_params, leeway
+            token["id_token"],
+            resolved_claims_cls,
+            claims_options,
+            claims_params,
+            leeway,
         )
 
     def parse_refreshed_id_token(
