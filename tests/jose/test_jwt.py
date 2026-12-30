@@ -426,3 +426,15 @@ def test_with_ec():
 
     claims = jwt.decode(data, pub_key)
     assert claims["name"] == "hi"
+
+
+def test_unsecured_none_alg_refused_by_default():
+    # Regression test for CVE-2026-28802
+    token = (
+        urlsafe_b64encode(b'{"alg":"none"}')
+        + b"."
+        + urlsafe_b64encode(b'{"sub":"x"}')
+        + b"."
+    )
+    with pytest.raises(UnsupportedAlgorithmError):
+        jwt.decode(token, "secret")

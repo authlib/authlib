@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from authlib.jose import JsonWebKey
 from authlib.jose import JsonWebSignature
 from authlib.jose import errors
 from authlib.jose.rfc7518.jwe_zips import DeflateZipAlgorithm
@@ -404,3 +405,16 @@ def test_deserialize_json_max_signatures():
 
     rv = jws.deserialize_json(data, "secret")
     assert rv["payload"] == b"hello"
+
+
+def test_embedded_jwk_header_not_trusted_when_key_is_none():
+    # Regression test for CVE-2026-27962
+    key = JsonWebKey.generate_key("RSA", 2048, is_private=True)
+    jws = JsonWebSignature(["RS256"])
+    token = jws.serialize_compact(
+        {"alg": "RS256", "jwk": key.as_dict(is_private=False)},
+        b"x",
+        key,
+    )
+    with pytest.raises((AttributeError, ValueError, errors.JoseError)):
+        jws.deserialize_compact(token, None)
