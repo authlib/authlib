@@ -70,6 +70,7 @@ clients = [
     {include-group = "django"},
     "anyio>=3.4",
     "cachelib>=0.9",
+    "fastapi>=0.110",
     "httpx2>=2.0",
     "requests>=2.27",
     "starlette[full]>=0.24",
