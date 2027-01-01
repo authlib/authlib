@@ -200,6 +200,20 @@ def test_token_from_fragment(token):
     assert token == token
 
 
+def test_token_from_fragment_error_response():
+    """The error of an implicit response is reported to the application."""
+    sess = OAuth2Session("foo")
+    response_url = (
+        "https://client.test/cb#error=access_denied"
+        "&error_description=The+user+said+no&state=saved"
+    )
+    with pytest.raises(OAuthError) as exc_info:
+        sess.fetch_token(authorization_response=response_url, state="saved")
+
+    assert exc_info.value.error == "access_denied"
+    assert exc_info.value.description == "The user said no"
+
+
 def test_fetch_token_from_fragment_is_expired():
     """The token of an implicit response is an OAuth2Token, like the token of
     the token endpoint."""

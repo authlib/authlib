@@ -215,11 +215,13 @@ def parse_implicit_response(uri: str, state: str | None = None) -> dict[str, str
     fragment = urlparse.urlparse(uri).fragment
     params = dict(urlparse.parse_qsl(fragment, keep_blank_values=True))
 
-    if "access_token" not in params:
-        raise MissingTokenException()
+    # Per RFC 6749 §4.2.2.1, an error response has no access token.
+    if "error" not in params:
+        if "access_token" not in params:
+            raise MissingTokenException()
 
-    if "token_type" not in params:
-        raise MissingTokenTypeException()
+        if "token_type" not in params:
+            raise MissingTokenTypeException()
 
     if state and params.get("state", None) != state:
         raise MismatchingStateException()
