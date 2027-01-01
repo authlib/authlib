@@ -61,6 +61,16 @@ def test_parse_implicit_response():
     assert rv == {"access_token": "a", "token_type": "bearer", "state": "c"}
 
 
+def test_parse_implicit_error_response():
+    """An error response has no access token, but its state is still checked."""
+    url = "https://provider.test/#error=access_denied&state=c"
+    rv = parameters.parse_implicit_response(url, "c")
+    assert rv == {"error": "access_denied", "state": "c"}
+
+    with pytest.raises(errors.MismatchingStateException):
+        parameters.parse_implicit_response(url, "abc")
+
+
 def test_prepare_grant_uri():
     grant_uri = parameters.prepare_grant_uri(
         "https://provider.test/authorize", "dev", "code", max_age=0, resource=["a", "b"]
