@@ -359,6 +359,18 @@ class OAuth2Base:
         return params
 
     @staticmethod
+    def _default_request_object_audience(
+        metadata: dict[str, Any], kwargs: dict[str, Any]
+    ) -> None:
+        """Use the issuer of the server as the audience of a request object."""
+        if (
+            kwargs.get("request_object_key") is not None
+            and "request_object_audience" not in kwargs
+            and metadata.get("issuer")
+        ):
+            kwargs["request_object_audience"] = metadata["issuer"]
+
+    @staticmethod
     def _create_oauth2_authorization_url(
         client: Any, authorization_endpoint: str, **kwargs: Any
     ) -> dict[str, Any]:
@@ -449,6 +461,7 @@ class OAuth2Mixin(_RequestMixin, OAuth2Base, Generic[ResponseResultT]):
         if self.authorize_params:
             kwargs.update(self.authorize_params)
 
+        self._default_request_object_audience(metadata, kwargs)
         with self._get_oauth_client() as client:
             if redirect_uri is not None:
                 client.redirect_uri = redirect_uri
