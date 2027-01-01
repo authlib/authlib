@@ -28,6 +28,7 @@ from ..rfc6749.requests import JsonRequest
 from ..rfc6750 import InvalidTokenError
 from .claims import ClientMetadataClaims
 from .errors import InvalidClientMetadataError
+from .errors import InvalidRedirectURIError
 from .errors import InvalidSoftwareStatementError
 from .errors import UnapprovedSoftwareStatementError
 
@@ -122,6 +123,8 @@ class ClientRegistrationEndpoint(Generic[ClientT]):
             try:
                 claims.validate()
             except JoseError as error:
+                if getattr(error, "claim", None) == "redirect_uris":
+                    raise InvalidRedirectURIError(error.description) from error
                 raise InvalidClientMetadataError(error.description) from error
 
             client_metadata.update(**claims.get_registered_claims())

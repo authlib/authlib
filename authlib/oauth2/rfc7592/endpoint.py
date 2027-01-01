@@ -17,6 +17,7 @@ from ..rfc6749._typevars import ClientT
 from ..rfc6749.requests import JsonRequest
 from ..rfc6750 import InvalidTokenError
 from ..rfc7591 import InvalidClientMetadataError
+from ..rfc7591 import InvalidRedirectURIError
 from ..rfc7591._client import RegisteredClient
 from ..rfc7591.claims import ClientMetadataClaims
 from ..rfc7591.endpoint import _get_json_object
@@ -178,6 +179,8 @@ class ClientConfigurationEndpoint(Generic[ClientT]):
             try:
                 claims.validate()
             except JoseError as error:
+                if getattr(error, "claim", None) == "redirect_uris":
+                    raise InvalidRedirectURIError(error.description) from error
                 raise InvalidClientMetadataError(error.description) from error
 
             client_metadata.update(**claims.get_registered_claims())
