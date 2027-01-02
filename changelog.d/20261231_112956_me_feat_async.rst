@@ -1,0 +1,9 @@
+Added
+~~~~~
+
+- Asynchronous OAuth 2.0 server implementation in ``authlib.oauth2.aio``
+  and the Starlette/FastAPI integration in
+  ``authlib.integrations.starlette_oauth2``.
+- FastAPI resource protector integration in
+  ``authlib.integrations.fastapi_oauth2`` with ``Depends`` support and
+  OAuth 2.0 exception handling.

@@ -30,6 +30,8 @@ How-to
 
     flask
     django
+    starlette
+    fastapi
 
 Reference
 ---------
