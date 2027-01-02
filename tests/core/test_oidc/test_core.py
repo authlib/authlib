@@ -62,9 +62,18 @@ def test_validate_auth_time():
     with pytest.raises(MissingClaimError):
         claims.validate(1000)
 
-    claims["auth_time"] = "foo"
-    with pytest.raises(InvalidClaimError):
+    claims.params = {"max_age": 0}
+    with pytest.raises(MissingClaimError):
         claims.validate(1000)
+
+    claims["auth_time"] = 0
+    claims.validate(1000)
+
+    claims.params = {}
+    for invalid_auth_time in ("foo", "", False, True, [], None):
+        claims["auth_time"] = invalid_auth_time
+        with pytest.raises(InvalidClaimError):
+            claims.validate(1000)
 
 
 @pytest.mark.parametrize(
@@ -130,19 +139,20 @@ def test_validate_nonce():
 
 
 def test_validate_amr():
-    claims = CodeIDToken(
-        {
-            "iss": "1",
-            "sub": "1",
-            "aud": "1",
-            "exp": 10000,
-            "iat": 100,
-            "amr": "invalid",
-        },
-        {},
-    )
-    with pytest.raises(InvalidClaimError):
-        claims.validate(1000)
+    for invalid_amr in ("invalid", "", 0, False, {}, None):
+        claims = CodeIDToken(
+            {
+                "iss": "1",
+                "sub": "1",
+                "aud": "1",
+                "exp": 10000,
+                "iat": 100,
+                "amr": invalid_amr,
+            },
+            {},
+        )
+        with pytest.raises(InvalidClaimError):
+            claims.validate(1000)
 
 
 @pytest.mark.parametrize("aud", ["1", ["1", "3"]])
@@ -176,8 +186,27 @@ def test_validate_azp():
     with pytest.raises(InvalidClaimError):
         claims.validate(1000)
 
+    claims["azp"] = ""
+    with pytest.raises(InvalidClaimError):
+        claims.validate(1000)
+
     claims["azp"] = "2"
     claims.validate(1000)
+
+    single_aud = CodeIDToken(
+        {
+            "iss": "1",
+            "sub": "1",
+            "aud": "2",
+            "azp": "",
+            "exp": 10000,
+            "iat": 100,
+        },
+        {},
+        params={"client_id": "2"},
+    )
+    with pytest.raises(InvalidClaimError):
+        single_aud.validate(1000)
 
 
 def test_validate_at_hash():
@@ -202,6 +231,11 @@ def test_validate_at_hash():
     claims.header = {"alg": "HS256"}
     with pytest.raises(InvalidClaimError):
         claims.validate(1000)
+
+    for invalid_at_hash in ("", None, 123):
+        claims["at_hash"] = invalid_at_hash
+        with pytest.raises(InvalidClaimError):
+            claims.validate(1000)
 
 
 @pytest.mark.parametrize(
@@ -252,11 +286,18 @@ def test_implicit_id_token():
             "iat": 100,
             "nonce": "a",
         },
-        {},
+        {"alg": "HS256"},
     )
     claims.params = {"access_token": "a"}
     with pytest.raises(MissingClaimError):
         claims.validate(1000)
+
+    claims["at_hash"] = ""
+    with pytest.raises(InvalidClaimError):
+        claims.validate(1000)
+
+    claims["at_hash"] = create_half_hash("a", "HS256").decode()
+    claims.validate(1000)
 
 
 def test_hybrid_id_token():
@@ -286,6 +327,14 @@ def test_hybrid_id_token():
     claims.header = {"alg": "HS256"}
     with pytest.raises(InvalidClaimError):
         claims.validate(1000)
+
+    for invalid_c_hash in ("", None, 123):
+        claims["c_hash"] = invalid_c_hash
+        with pytest.raises(InvalidClaimError):
+            claims.validate(1000)
+
+    claims["c_hash"] = create_half_hash("a", "HS256").decode()
+    claims.validate(1000)
 
 
 def test_get_claim_cls_by_response_type():
