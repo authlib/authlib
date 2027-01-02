@@ -10,6 +10,7 @@ from authlib.common.encoding import to_bytes
 from authlib.common.encoding import to_unicode
 from authlib.common.encoding import urlsafe_b64encode
 from authlib.jose import JsonWebEncryption
+from authlib.jose import JsonWebKey
 from authlib.jose import OctKey
 from authlib.jose import OKPKey
 from authlib.jose import errors
@@ -17,6 +18,7 @@ from authlib.jose.drafts import register_jwe_draft
 from authlib.jose.errors import DecodeError
 from authlib.jose.errors import InvalidAlgorithmForMultipleRecipientsMode
 from authlib.jose.errors import InvalidHeaderParameterNameError
+from authlib.jose.errors import UnsupportedAlgorithmError
 from authlib.jose.util import extract_header
 from tests.util import read_file_path
 
@@ -1655,3 +1657,19 @@ def test_generic_deserialize_for_json_serialization_string():
 
     rv = jwe.deserialize(data_as_string, bob_key, sender_key=alice_key)
     assert rv["payload"] == b"hello"
+
+
+def test_rsa1_5_rejected_unless_explicitly_allowed():
+    # Regression test for CVE-2026-28490
+    key = JsonWebKey.generate_key("RSA", 2048, is_private=True)
+    explicit_jwe = JsonWebEncryption(["RSA1_5", "A128CBC-HS256"])
+    token = explicit_jwe.serialize_compact(
+        {"alg": "RSA1_5", "enc": "A128CBC-HS256"},
+        b"x",
+        key,
+    )
+    with pytest.raises(UnsupportedAlgorithmError):
+        JsonWebEncryption().deserialize_compact(token, key)
+
+    rv = explicit_jwe.deserialize_compact(token, key)
+    assert rv["payload"] == b"x"
